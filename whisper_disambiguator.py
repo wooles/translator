@@ -209,6 +209,30 @@ class WhisperDisambiguator:
     DEICTIC_A = ["are", "ano", "asoko", "atchi", "あれ", "あの", "あそこ", "あっち"]
 
     @classmethod
+    def _match_sentence_final_particle(cls, particle: str, jp_lower: str) -> bool:
+        """
+        Matches sentence-final feminine/masculine particles strictly at clause or
+        sentence boundaries so mid-word substrings (e.g. 'のよ' in 'のように',
+        'こと' in 'のことを', 'わ' in 'わかる', 'wa' in 'watashi', 'kai' in 'sekai')
+        never emit false positive gender signals.
+        """
+        if not particle or not jp_lower:
+            return False
+        has_cjk = any(
+            '\u3040' <= c <= '\u309f' or '\u30a0' <= c <= '\u30ff' or '\u4e00' <= c <= '\u9fff'
+            for c in particle
+        )
+        esc = re.escape(particle)
+        if has_cjk:
+            return bool(re.search(rf"{esc}(?=$|[\s.,。、！？!?…」』\)\]~〜])", jp_lower))
+        return bool(
+            re.search(
+                rf"(?:^|[\s,、。!?！？]){esc}(?=$|[\s.,、。!?！？…」』\)\]~〜])",
+                jp_lower,
+            )
+        )
+
+    @classmethod
     def disambiguate_line(
         cls,
         whisper_text: str = "",
@@ -250,8 +274,14 @@ class WhisperDisambiguator:
         # -------------------------------------------------------------
         has_male_1st = any(cls._match_jp_token(m, jp_lower) for m in cls.MALE_1ST_PERSON)
         has_female_1st = any(cls._match_jp_token(m, jp_lower) for m in cls.FEMALE_1ST_PERSON)
-        has_female_particles = any(m in jp_lower for m in cls.FEMALE_SENTENCE_PARTICLES)
-        has_male_particles = any(m in jp_lower for m in cls.MALE_SENTENCE_PARTICLES)
+        has_female_particles = any(
+            cls._match_sentence_final_particle(m, jp_lower)
+            for m in cls.FEMALE_SENTENCE_PARTICLES
+        )
+        has_male_particles = any(
+            cls._match_sentence_final_particle(m, jp_lower)
+            for m in cls.MALE_SENTENCE_PARTICLES
+        )
 
         has_young_boy_jp = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.YOUNG_BOY_JP_MARKERS)
         has_young_boy_en = any(re.search(rf"\b{re.escape(m)}\b", en_lower) for m in cls.YOUNG_BOY_EN_MARKERS)

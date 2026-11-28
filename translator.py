@@ -3104,6 +3104,82 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
     text = re.sub(r"[ \t]+", " ", text).strip()
     return text
 
+def _capitalize_leading_dialogue_char(text: str) -> str:
+    """
+    Capitalizes the first alphabetic character after leading ASS override tags,
+    whitespace, and optional dialogue dash ('- '), while preserving ellipses ('...' / '…').
+    Used after dropping isolated paralinguistic clutter (OBS-29).
+    """
+    if not text or not isinstance(text, str):
+        return text
+    m = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", text)
+    prefix = m.group(1) if m else ""
+    rest = text[len(prefix):]
+    if not rest or rest.startswith("...") or rest.startswith("…"):
+        return text
+    if rest[0].islower():
+        return f"{prefix}{rest[0].upper()}{rest[1:]}"
+    return text
+
+
+def _parse_dramatic_sequence_range_ms(tr_str: str) -> Optional[Tuple[int, int]]:
+    """Parses DramaticSequence.time_range ('MM:SS-MM:SS' or 'HH:MM:SS-HH:MM:SS') into milliseconds."""
+    if not tr_str or ("-" not in tr_str and "–" not in tr_str):
+        return None
+    parts = re.split(r"[-–]", tr_str)
+    if len(parts) != 2:
+        return None
+
+    def _to_ms(t_part: str) -> Optional[int]:
+        subparts = t_part.strip().split(":")
+        try:
+            if len(subparts) == 2:
+                return int(float(subparts[0])) * 60000 + int(float(subparts[1])) * 1000
+            if len(subparts) == 3:
+                return int(float(subparts[0])) * 3600000 + int(float(subparts[1])) * 60000 + int(float(subparts[2])) * 1000
+        except Exception:
+            return None
+        return None
+
+    s_ms = _to_ms(parts[0])
+    e_ms = _to_ms(parts[1])
+    if s_ms is not None and e_ms is not None and e_ms >= s_ms:
+        return s_ms, e_ms
+    return None
+
+
+def _get_active_dramatic_sequence(episode_profile: Any, event_or_item: Any) -> Optional[Any]:
+    """Returns the DramaticSequence covering event_or_item's timestamp, or None."""
+    if not episode_profile or event_or_item is None:
+        return None
+    seqs = (
+        episode_profile.get("dramatic_sequences")
+        if isinstance(episode_profile, dict)
+        else getattr(episode_profile, "dramatic_sequences", None)
+    )
+    if not seqs:
+        return None
+    if isinstance(event_or_item, dict):
+        ev_s = int(event_or_item.get("start_ms", event_or_item.get("start", 0)) or 0)
+        ev_e = int(event_or_item.get("end_ms", event_or_item.get("end", ev_s)) or 0)
+    else:
+        ev_s = int(getattr(event_or_item, "start", 0) or 0)
+        ev_e = int(getattr(event_or_item, "end", ev_s) or 0)
+    mid = (ev_s + ev_e) // 2
+    overlap_candidate = None
+    for seq in seqs:
+        tr_str = seq.get("time_range", "") if isinstance(seq, dict) else getattr(seq, "time_range", "")
+        ms_range = _parse_dramatic_sequence_range_ms(tr_str)
+        if not ms_range:
+            continue
+        s_ms, e_ms = ms_range
+        if s_ms <= mid <= e_ms:
+            return seq
+        if overlap_candidate is None and ((s_ms <= ev_s <= e_ms) or (s_ms <= ev_e <= e_ms) or (ev_s <= s_ms and ev_e >= e_ms)):
+            overlap_candidate = seq
+    return overlap_candidate
+
+
 def is_song_line(ev: Any, text: str) -> bool:
     """Detects whether subtitle line is part of a song (OP/ED/Theme/Song/Karaoke) or musical note text."""
     if not text:
@@ -3120,8 +3196,14 @@ def is_song_line(ev: Any, text: str) -> bool:
     if style_name in ["sign", "signs", "title", "top", "caption", "typesetting", "location", "header", "on-screen"]:
         return False
 
-    # 2. Check for explicit musical note symbols in the original text
-    if any(sym in text for sym in ["♪", "♫", "🎶", "♬"]):
+    # 2. Check for explicit musical note symbols in the original text (OBS-26: mixed dash-dialogue is NOT a song)
+    song_syms = ("♪", "♫", "🎶", "♬")
+    if any(sym in text for sym in song_syms):
+        rows = [r.strip() for r in re.split(r"\\N|\\n|\n", text) if r.strip()]
+        stripped_rows = [re.sub(r"^(?:\{[^}]*\}|\s)+", "", r) for r in rows]
+        is_dash_dialogue = len(rows) >= 2 and all(sr.startswith(("-", "–", "—")) for sr in stripped_rows)
+        if is_dash_dialogue and not all(any(sym in r for sym in song_syms) for r in rows):
+            return False
         return True
 
     # 3. Match song-specific style names (OP_Roman, ED_Kanji, Theme, Song, Karaoke)
@@ -4179,6 +4261,42 @@ class MultimodalTranslator:
 
             self.character_registry[clean_name] = new_desc
 
+    def _actor_has_verified_gender(self, actor_name: Optional[str]) -> bool:
+        """
+        Returns True only if actor_name has an explicitly confirmed MALE/FEMALE gender
+        in SeriesBible, character_registry, or actor_gender_consensus (never UNKNOWN).
+        """
+        raw_name = str(actor_name or "").strip()
+        clean_name = extract_clean_speaker_name(raw_name).strip() if raw_name else ""
+        if not clean_name or is_generic_actor_or_category(clean_name):
+            return False
+
+        sb_inst = getattr(self, "series_bible", None)
+        if sb_inst:
+            if hasattr(sb_inst, "resolve_character_record"):
+                rec = sb_inst.resolve_character_record(clean_name)
+                rec_g = rec.get("gender") if isinstance(rec, dict) else getattr(rec, "gender", None)
+                if str(rec_g or "").strip().upper() in ("MALE", "FEMALE"):
+                    return True
+            if hasattr(sb_inst, "get_character_gender"):
+                if str(sb_inst.get_character_gender(clean_name) or "").strip().upper() in ("MALE", "FEMALE"):
+                    return True
+
+        creg = getattr(self, "character_registry", None)
+        if creg:
+            from series_memory import resolve_actor_gender
+            if resolve_actor_gender(clean_name, creg, None) in ("MALE", "FEMALE"):
+                return True
+
+        agc = getattr(self, "actor_gender_consensus", None) or {}
+        for key in (raw_name, clean_name):
+            if key and key in agc:
+                val = agc[key]
+                g_val = val.get("gender") if isinstance(val, dict) else val
+                if str(g_val or "").strip().upper() in ("MALE", "FEMALE", "MĘŻCZYZNA", "KOBIETA"):
+                    return True
+        return False
+
     def _precompute_episode_scene_genders(
         self,
         events: List[Any],
@@ -4194,6 +4312,8 @@ class MultimodalTranslator:
            and audio transcriptions to assign a scene-level gender ('FEMALE' -> 'kobieta',
            'MALE' -> 'mężczyzna') to every event index in that scene.
         """
+        if episode_profile is not None:
+            self._active_episode_profile = episode_profile
         if not events:
             return {}
 
@@ -4607,7 +4727,17 @@ class MultimodalTranslator:
             character_registry=self.character_registry,
             series_bible=getattr(self, "series_bible", None)
         )
-        jp_female_marker = (wdd_tag.speaker_gender == "FEMALE") or any(m in jp_text for m in ["atashi", "あたし", "atai", "あtai", "kashira", "かしら", "わよ", "wayo"])
+        jp_female_marker = (
+            (wdd_tag.speaker_gender == "FEMALE")
+            or any(
+                WhisperDisambiguator._match_jp_token(m, jp_text)
+                for m in ["atashi", "あたし", "atai", "あたい"]
+            )
+            or any(
+                WhisperDisambiguator._match_sentence_final_particle(m, jp_text)
+                for m in ["kashira", "かしら", "わよ", "wayo"]
+            )
+        )
         jp_male_marker = (wdd_tag.speaker_gender == "MALE") or any(m in jp_text for m in ["ore", "俺", "boku", "僕"])
 
         # Persist definitive Japanese acoustic pronoun evidence to Character Registry and Series Bible
@@ -4712,7 +4842,12 @@ class MultimodalTranslator:
                         has_female_audio = True
 
                 if has_female_audio and (is_cont or not is_boy_or_crossgender):
-                    alerts.append(f"[TELEMETRIA: mówca='{spk_clean}', płeć=kobieta, źródło=prymat_akustyczny_seiyū]")
+                    _primacy_src = (
+                        "whisper_marker"
+                        if (jp_female_marker and acoustic_gender != "kobieta" and not tag_is_fem)
+                        else "f0_audio"
+                    )
+                    alerts.append(f"[TELEMETRIA: mówca='{spk_clean}', płeć=kobieta, źródło=prymat_akustyczny_seiyū:{_primacy_src}]")
                     return "kobieta", alerts
 
             if (phase1_is_male and res_g == "kobieta") or (phase1_is_female and res_g == "mężczyzna"):
@@ -5699,7 +5834,18 @@ class MultimodalTranslator:
                 # Standard 9.5 (Operacja 2C.1, R3.2): Wywołanie arbitrate_event_telemetry
                 raw_ass_actor_f1 = str(getattr(event, "name", None) or "").strip()
                 has_explicit_named_actor_f1 = bool(raw_ass_actor_f1) and not is_generic_actor_or_category(raw_ass_actor_f1)
-                is_fem_scene_check = (getattr(self, "episode_scene_genders", {}).get(original_idx) == "kobieta") or getattr(self, "scene_is_female_only", False)
+                eff_ep_prof_f1 = episode_profile if episode_profile is not None else getattr(self, "_active_episode_profile", None)
+                active_seq_f1 = _get_active_dramatic_sequence(eff_ep_prof_f1, event)
+                seq_blocks_fem_f1 = (
+                    active_seq_f1 is not None
+                    and not bool(active_seq_f1.get("female_only_scene", False) if isinstance(active_seq_f1, dict) else getattr(active_seq_f1, "female_only_scene", False))
+                    and not self._actor_has_verified_gender(raw_ass_actor_f1)
+                )
+                is_fem_scene_check = (
+                    False
+                    if seq_blocks_fem_f1
+                    else ((getattr(self, "episode_scene_genders", {}).get(original_idx) == "kobieta") or getattr(self, "scene_is_female_only", False))
+                )
                 disc_telem = SceneDiscourseGraph.arbitrate_event_telemetry(
                     event=event,
                     series_bible=getattr(self, "series_bible", None),
@@ -7080,8 +7226,6 @@ class MultimodalTranslator:
             )
 
             # Standard 9.5 (Operacja 2C.1, R3.2): Bezpośrednie wywołanie arbitrate_event_telemetry
-            is_fem_scene = (getattr(self, "episode_scene_genders", {}).get(orig_idx) == "kobieta") or getattr(self, "scene_is_female_only", False)
-
             # Operacja 2B.5: Ochrona jawnego aktora z kolumny Name pliku .ass przed nadpisaniem
             clean_ass_actor = raw_ass_actor
             effective_raw_actor = raw_speaker_name or event.name
@@ -7093,6 +7237,19 @@ class MultimodalTranslator:
                         effective_raw_actor = clean_ass_actor
 
             has_eff_named_actor = bool(effective_raw_actor) and not is_generic_actor_or_category(effective_raw_actor)
+            eff_ep_prof_f2 = episode_profile if episode_profile is not None else getattr(self, "_active_episode_profile", None)
+            active_seq_f2 = _get_active_dramatic_sequence(eff_ep_prof_f2, event)
+            seq_blocks_fem_f2 = (
+                active_seq_f2 is not None
+                and not bool(active_seq_f2.get("female_only_scene", False) if isinstance(active_seq_f2, dict) else getattr(active_seq_f2, "female_only_scene", False))
+                and not self._actor_has_verified_gender(effective_raw_actor)
+            )
+            is_fem_scene = (
+                False
+                if seq_blocks_fem_f2
+                else ((getattr(self, "episode_scene_genders", {}).get(orig_idx) == "kobieta") or getattr(self, "scene_is_female_only", False))
+            )
+
             disc_telem = SceneDiscourseGraph.arbitrate_event_telemetry(
                 event=event,
                 series_bible=sb_inst,
@@ -7125,16 +7282,7 @@ class MultimodalTranslator:
                 speaker_gender = "mężczyzna" if p0_spk_gram == "MASCULINE" else "kobieta"
                 spk_conf = 1.0
                 arb_alerts = []
-                has_named_rec = False
-                if sb_inst and has_eff_named_actor:
-                    if hasattr(sb_inst, "resolve_character_record") and sb_inst.resolve_character_record(effective_raw_actor) is not None:
-                        has_named_rec = True
-                    elif hasattr(sb_inst, "get_character_gender") and sb_inst.get_character_gender(effective_raw_actor) in ("MALE", "FEMALE"):
-                        has_named_rec = True
-                if not has_named_rec and effective_raw_actor and effective_raw_actor in getattr(self, "character_registry", {}):
-                    has_named_rec = True
-                if not has_named_rec and effective_raw_actor and effective_raw_actor in (getattr(self, "actor_gender_consensus", None) or {}):
-                    has_named_rec = True
+                has_named_rec = bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor))
                 if vtype.get("is_sign"):
                     speaker_gender_source = "sign"
                 elif has_named_rec or not is_fem_scene:
@@ -7167,9 +7315,11 @@ class MultimodalTranslator:
                     speaker_gender_source = "whisper_marker"
                 elif "źródło=f0_audio" in alerts_joined or "odsłuch_f0_whisper" in alerts_joined:
                     speaker_gender_source = "f0_audio"
+                elif "prymat_akustyczny" in alerts_joined:
+                    speaker_gender_source = "whisper_marker" if "whisper_marker" in alerts_joined else "f0_audio"
                 elif "mówca_sceny=" in alerts_joined or "baza_wiedzy_scena=" in alerts_joined:
                     speaker_gender_source = "scene_female_only" if speaker_gender == "kobieta" else "p0_bible"
-                elif any(k in alerts_joined for k in ("rekord_p0", "weto_kanonu", "prymat_akustyczny", "rola_chłopięca")):
+                elif any(k in alerts_joined for k in ("rekord_p0", "weto_kanonu", "rola_chłopięca")):
                     speaker_gender_source = "p0_bible"
                 elif "faza1_draft" in alerts_joined or "wizja_faza1" in alerts_joined:
                     speaker_gender_source = "f1_draft"
@@ -7985,31 +8135,35 @@ class MultimodalTranslator:
         curr_item: Dict[str, Any]
     ) -> bool:
         """
-        Standard 11.2.23 / 12.2.3 (DEF-03 + Q4/OBS-18): Wykrywa wejście nowego mówcy
-        rozpoczynające się małą literą (zmiana znanego aktora lub pauza sceniczna >= 3500 ms bez aktora).
+        Standard 11.2.23 / 12.2.3 / 12.2.6 (DEF-03 + Q4/OBS-18 + OBS-31): Wykrywa wejście nowego mówcy
+        rozpoczynające się małą literą (zmiana znanego aktora z fallbackiem do raw_actor,
+        pauza sceniczna >= 3500 ms lub nakładka czasowa <= -300 ms przy nieznanym mówcy).
         """
         if not prev_item or not curr_item or curr_item.get("is_sign"):
             return False
         _UNKNOWN_SPK = frozenset({"", "unknown", "/", "postać"})
-        spk_prev = (prev_item.get("speaker_name") or prev_item.get("speaker") or prev_item.get("actor") or "").strip().lower()
-        spk_curr = (curr_item.get("speaker_name") or curr_item.get("speaker") or curr_item.get("actor") or "").strip().lower()
-        has_known_pair = bool(
-            spk_prev and spk_curr
-            and spk_prev not in _UNKNOWN_SPK
-            and spk_curr not in _UNKNOWN_SPK
-        )
+
+        def _resolve_spk(it: Dict[str, Any]) -> str:
+            for key in ("speaker_name", "speaker", "actor", "raw_actor"):
+                val = str(it.get(key) or "").strip().lower()
+                if val and val not in _UNKNOWN_SPK:
+                    return val
+            return ""
+
+        spk_prev = _resolve_spk(prev_item)
+        spk_curr = _resolve_spk(curr_item)
+        has_known_pair = bool(spk_prev and spk_curr)
         if has_known_pair:
             if spk_prev == spk_curr:
                 return False
         else:
-            raw_gap = curr_item.get("time_gap_ms")
-            if raw_gap is not None:
-                gap_ms = max(0, int(raw_gap))
-            elif prev_item.get("end_ms") is not None and curr_item.get("start_ms") is not None:
-                gap_ms = max(0, int(curr_item["start_ms"]) - int(prev_item["end_ms"]))
+            if prev_item.get("end_ms") is not None and curr_item.get("start_ms") is not None:
+                signed_gap_ms = int(curr_item["start_ms"]) - int(prev_item["end_ms"])
+            elif curr_item.get("time_gap_ms") is not None:
+                signed_gap_ms = int(curr_item["time_gap_ms"])
             else:
-                gap_ms = 0
-            if gap_ms < 3500:
+                signed_gap_ms = 0
+            if not (signed_gap_ms >= 3500 or signed_gap_ms <= -300):
                 return False
 
         pl_text = str(curr_item.get("pl") or "")
@@ -9229,7 +9383,13 @@ class MultimodalTranslator:
                 if it.get("audio_jp"):
                     episode_whisper_transcriptions[it["orig_idx"]] = it["audio_jp"]
                     if hasattr(self, "episode_scene_genders") and self.episode_scene_genders is not None and getattr(self, "series_bible", None):
-                        if hasattr(self.series_bible, "infer_scene_cast_from_text"):
+                        active_seq_res = _get_active_dramatic_sequence(getattr(self, "_active_episode_profile", None), it)
+                        is_mixed_seq_res = (
+                            active_seq_res is not None
+                            and not bool(active_seq_res.get("female_only_scene", False) if isinstance(active_seq_res, dict) else getattr(active_seq_res, "female_only_scene", False))
+                            and not bool(active_seq_res.get("male_only_scene", False) if isinstance(active_seq_res, dict) else getattr(active_seq_res, "male_only_scene", False))
+                        )
+                        if not is_mixed_seq_res and hasattr(self.series_bible, "infer_scene_cast_from_text"):
                             try:
                                 _, sc_g = self.series_bible.infer_scene_cast_from_text([it.get("en", "")], whisper_texts=[it["audio_jp"]])
                                 if sc_g == "FEMALE":
@@ -10815,6 +10975,7 @@ class MultimodalTranslator:
         if playres_y <= 0:
             playres_y = 1080
 
+        dropped_prev_clutter = False
         for orig_idx, orig_event, _, ts_prefix in raw_all_entries:
             master_id = sub_to_master.get(orig_idx, orig_idx)
             
@@ -10827,6 +10988,7 @@ class MultimodalTranslator:
             if is_staff_flag or is_song_line(orig_event, orig_event.text):
                 new_event = orig_event.copy()
                 final_subs.events.append(new_event)
+                dropped_prev_clutter = False
                 continue
 
             raw_pl = translated_results.get(master_id)
@@ -10840,6 +11002,7 @@ class MultimodalTranslator:
             # Professional AVT Anti-Clutter: Drop isolated paralinguistic grunts and interjections
             is_sign_flag = detect_event_visual_type(orig_event, ts_prefix, style_report=getattr(self, "style_report", None))["is_sign"]
             if is_isolated_paralinguistic_clutter(orig_event.text, clean_translated_text, is_sign=is_sign_flag):
+                dropped_prev_clutter = True
                 continue
 
             if not self.keep_honorifics and not is_sign_flag:
@@ -10912,6 +11075,10 @@ class MultimodalTranslator:
                 clean_translated_text = _uppercase_preserving_ass_tags(clean_translated_text)
             elif not is_sign_flag:
                 clean_translated_text = _expand_spoken_numeric_abbreviations(clean_translated_text, is_sign=False)
+                if dropped_prev_clutter:
+                    clean_translated_text = _capitalize_leading_dialogue_char(clean_translated_text)
+            if not is_sign_flag:
+                dropped_prev_clutter = False
 
             # Reattach Typesetting tags to translated text
             full_event_text = f"{ts_prefix_applied}{clean_translated_text}" if ts_prefix_applied else clean_translated_text
