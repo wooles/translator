@@ -5024,14 +5024,18 @@ class SeriesBible:
                     c_gen = c.get("gender")
                     c_role = c.get("role", "postać")
                     c_desc = c.get("description", "")
-                    
+
                     gen_norm = None
-                    if c_gen:
-                        c_gen_str = str(c_gen).upper()
-                        if "MALE" in c_gen_str and "FEMALE" not in c_gen_str:
-                            gen_norm = "MALE"
-                        elif "FEMALE" in c_gen_str:
+                    for raw_g_cand in (c.get("gender_raw"), c_gen):
+                        if not raw_g_cand:
+                            continue
+                        c_gen_str = str(raw_g_cand).upper()
+                        if "FEMALE" in c_gen_str or "KOBIETA" in c_gen_str or "DZIEWCZYNA" in c_gen_str:
                             gen_norm = "FEMALE"
+                            break
+                        if "MALE" in c_gen_str or "MĘŻCZYZNA" in c_gen_str or "CHŁOPAK" in c_gen_str:
+                            gen_norm = "MALE"
+                            break
                     
                     existing = self.data["characters"].get(c_name)
                     if not existing or not isinstance(existing, dict):
@@ -5044,12 +5048,21 @@ class SeriesBible:
                             role=c_role
                         )
                     else:
-                        if gen_norm and not existing.get("has_verified_gender"):
+                        existing_src = str(existing.get("source") or "").strip().lower()
+                        existing_desc = str(existing.get("description") or "").lower()
+                        is_stale_qg = (
+                            existing_src == "quality_gate"
+                            or (not existing_src and "episodequalitygate" in existing_desc)
+                        )
+                        if gen_norm and (not existing.get("has_verified_gender") or is_stale_qg):
                             existing["gender"] = gen_norm
                             existing["grammatical_gender"] = "MASCULINE" if gen_norm == "MALE" else "FEMININE"
                             existing["has_verified_gender"] = True
                             existing["confidence"] = 0.95
                             existing["priority"] = "P0"
+                            if is_stale_qg:
+                                existing["source"] = "anilist"
+                                existing["description"] = c_desc or f"postać ({c_role})"
 
             # 2. Postacie z EpisodeProfile.character_dossiers
             if episode_profile and getattr(episode_profile, "character_dossiers", None):
@@ -7578,6 +7591,12 @@ class SeriesBible:
                                 rel_indicated_gender = "MALE"
                                 break
 
+                is_canonical_anilist = (
+                    str(char_val.get("source") or "").strip().lower() == "anilist"
+                    and bool(char_val.get("has_verified_gender"))
+                    and char_val.get("gender") in ("FEMALE", "MALE")
+                )
+
                 target_gender = None
                 for cand in candidate_keys:
                     if cand in profile_genders:
@@ -7585,7 +7604,30 @@ class SeriesBible:
                         break
 
                 resolved_gender = None
-                if target_gender and rel_indicated_gender and target_gender == rel_indicated_gender:
+                if is_canonical_anilist:
+                    canon_g = char_val.get("gender")
+                    if rel_indicated_gender and rel_indicated_gender != canon_g:
+                        for r_cont in rel_containers:
+                            for r_k in list(r_cont.keys()):
+                                if "->" not in r_k:
+                                    continue
+                                r_parts = [p.strip() for p in r_k.split("->")]
+                                if len(r_parts) >= 2 and r_parts[-1].strip().lower() in candidate_keys:
+                                    r_v = r_cont[r_k]
+                                    r_desc_s = str(r_v.get("description", "") if isinstance(r_v, dict) else r_v)
+                                    if canon_g == "FEMALE":
+                                        tgt_tag = "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
+                                        new_d = re.sub(r"\[MĘŻCZYZNA \(Adresat\)[^\]]*\]", tgt_tag, r_desc_s, flags=re.IGNORECASE)
+                                    else:
+                                        tgt_tag = "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+                                        new_d = re.sub(r"\[KOBIETA \(Adresat\)[^\]]*\]", tgt_tag, r_desc_s, flags=re.IGNORECASE)
+                                    if new_d != r_desc_s:
+                                        if isinstance(r_v, dict):
+                                            r_v["description"] = new_d
+                                            r_cont[r_k] = r_v
+                                        else:
+                                            r_cont[r_k] = new_d
+                elif target_gender and rel_indicated_gender and target_gender == rel_indicated_gender:
                     resolved_gender = target_gender
                 elif rel_indicated_gender and not target_gender:
                     resolved_gender = rel_indicated_gender
