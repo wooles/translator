@@ -107,3 +107,26 @@
 | Bramka Ultimate | `.\.venv\Scripts\python.exe verify_ultimate_pipeline.py` | **`15/15 PASS`** |
 | Blokada Z16 i DEF-02 | `powershell -ExecutionPolicy Bypass -File .\tools\check_z16_lock.ps1 -BaseRef "d9c18a1..HEAD" -AllowZ16Amendment "avt_linter.py:6701-6712"` | **`EXIT 0 / PASS`** (`0 B` poza autoryzowanym `avt_linter.py:6701-6712`) |
 | Audyt śledczy AST | `powershell -ExecutionPolicy Bypass -File .\audit_diff.ps1 -BaseRef "d9c18a1"` | **`VICTORY CONFIRMED -- KOD CZYSTY I UOGOLNIONY`** (`4/4 PASS`) |
+
+---
+
+## 6. Hotfix 12.2.7a (zamknięcie `DEF-12.2.7-1` i `DEF-12.2.7-2` na bazie `8f545d8`)
+
+- **Commity (`8f545d8..HEAD`):**
+  - `[1/2]` `a2bd8c8`: `fix(pipeline): 12.2.7a [1/2] — normalize \N/ASS tags before title guard in GlossaryManager and isolate speaker segment in audit_e1_gate F0 check (DEF-12.2.7-1, DEF-12.2.7-2)`
+  - `[2/2]` `HEAD`: `docs(release): 12.2.7a [2/2] — update ARB-090 in PROJECT_MEMORY & Raport_wdrozenia_12.2.7 with DEF-12.2.7-1/2 fixes and clean 566+ test run`
+- **Zamknięta lista 5 plików (`8f545d8..HEAD`):** `glossary_manager.py`, `tools/audit_e1_gate.py`, `tests/test_standard_12_2_7.py`, `PROJECT_MEMORY.md`, `Artefakty/Raport_wdrozenia_12.2.7.md` (`0 B` diffu na wszystkich `30/30` plikach chronionych Z16 w tym `avt_linter.py`, `0 B` w `scene_discourse.py`, `translator.py`, `series_memory.py` i `manga_canon/*.json`).
+- **Zmiany w kodzie (`git diff --stat 8f545d8..HEAD` dla `[1/2]`):** `glossary_manager.py | 2 +-`, `tools/audit_e1_gate.py | 6 +++-`, `tests/test_standard_12_2_7.py | 79 +++++++++++` (`3 files changed, 85 insertions(+), 2 deletions(-)`).
+  1. **`DEF-12.2.7-1` (`glossary_manager.py:336`):** W `_sub_target(m)` pełna normalizacja znaczników `\N`/`\n` i bloków `{...}` w całym `raw_before` (`re.sub(r"(?:\\[Nn]|\{[^}]*\})", " ", raw_before).rstrip()`) zapobiega sklejaniu `N` ze słowem tytułu (np. `\NMałżonki`, `\NGenerała`, `\NKsiężniczkę`, `{\i1}Małżonki`).
+  2. **`DEF-12.2.7-2` (`tools/audit_e1_gate.py:344–349`):** W detekcji `F0_FEMININE_CONFLICT` sprawdzany jest wyłącznie pierwszy segment mówcy (`first_seg = tel_upper.split("|", 1)[0]` z wymogiem `"MÓWCA"/"MOWCA"` oraz `"KOBIETA"/"FEMININE"/"FEMALE"`), co eliminuje fałszywe alarmy na parach mówca `MASCULINE` → adresat `FEMININE`.
+- **Weryfikacja i offline replay (`12.2.7a`, `0.00 PLN`):**
+  - Przywrócenie brakujących plików historycznych `Artefakty/Prompt_10.2_minimalizacja_filarow.md`, `Artefakty/Prompt_10.3_dopelnienie_filarow.md`, `Artefakty/Prompt_10.4.md`, `Artefakty/Prompt_10.5.md` w kopii roboczej przed pełnym testem higieny.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_standard_12_2_7.py -v` → **`7 passed in 3.97s`** (`7/7 PASSED`)
+  - `.\.venv\Scripts\python.exe -m pytest tests/ -q` → **`567 passed in 283.58s`** (**`0 failed`**)
+  - `4/4` bramki CI/CD (`verify_purity.py` `12/12`, `verify_8_fixes.py` `8/8`, `verify_12_fixes.py` `12/12`, `verify_ultimate_pipeline.py` `15/15`) → **`PASS`**
+  - `tools/check_z16_lock.ps1 -BaseRef "8f545d8..HEAD"` → **`EXIT 0 / PASS`** (bez `-AllowZ16Amendment`)
+  - `tools/check_z16_lock.ps1 -BaseRef "d9c18a1..HEAD" -AllowZ16Amendment "avt_linter.py:6701-6712"` → **`EXIT 0 / PASS`**
+  - `audit_diff.ps1 -BaseRef "8f545d8"` → **`VICTORY CONFIRMED -- KOD CZYSTY I UOGOLNIONY`**
+  - **Offline replay (`0.00 PLN`):**
+    * `GlossaryManager.apply_deterministic_overrides` ze starym słownikiem bare-name (`{"Gyokuyou": "Małżonka Gyokuyou", "Lihua": "Małżonka Lihua", "Ah-Duo": "Małżonka Ah-Duo", "Lishu": "Małżonka Lishu"}`) na wszystkich `17` liniach *Kusuriya-56* (w tym `ID 28` / `ASS#29` `\NMałżonki Ah-Duo.`): **`0/17` uszkodzeń**.
+    * `tools/audit_e1_gate.py`: *Kusuriya-56* → **`RED`** (`exit_code=1`, `23 RED`, `2 AMBER-SPOT`), *Tensei Kizoku S3-10* → **`AMBER-SPOT`** (`exit_code=2`, `1` flaga `ASS#364: 23.9 CPS`), archiwalny log *Chitose-kun P2-07* (sprzed `12.2.5`) → **`0` fałszywych `F0_FEMININE_CONFLICT`** na liniach `Mówca: SAKU (MASCULINE) | Adresat: HARU (FEMININE)` *(pozostałe `14` trafień w archiwalnym logu to linie `HARU (FEMININE)` / `YUZUKI (FEMININE)` bez pola `speaker_gender_source` wprowadzonego dopiero w `12.2.5`)*.
