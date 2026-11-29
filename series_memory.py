@@ -5629,7 +5629,7 @@ class SeriesBible:
         if not hasattr(self, "data") or "characters" not in self.data:
             return
 
-        FEMALE_TITLES = {"cesarzowa", "chatun", "małżonka", "żona", "córka", "matka", "księżniczka", "królowa", "lady", "kobieta", "dziewczyna", "dziewczynka", "kadetka", "siostra", "mistrzyni", "czarodziejka", "kapłanka"}
+        FEMALE_TITLES = {"cesarzowa", "chatun", "małżonka", "nałożnica", "powiernica", "żona", "córka", "matka", "księżniczka", "królowa", "lady", "kobieta", "dziewczyna", "dziewczynka", "kadetka", "siostra", "mistrzyni", "czarodziejka", "kapłanka"}
 
         # 1. Collect female names from relationships or explicit notes
         confirmed_females = set()
@@ -5639,9 +5639,9 @@ class SeriesBible:
                 parts = [p.strip() for p in rel_name.split("->")]
                 spk = parts[0]
                 rec = parts[1] if len(parts) > 1 else ""
-                if any(w in r_lower for w in ["córka ->", "żona ->", "pasierbica ->", "cesarzowa ->", "kadetka ->", "mistrzyni ->"]):
+                if any(w in r_lower for w in ["córka ->", "żona ->", "małżonka ->", "nałożnica ->", "powiernica ->", "pasierbica ->", "cesarzowa ->", "kadetka ->", "mistrzyni ->"]):
                     confirmed_females.add(spk)
-                if any(w in r_lower for w in ["-> córka", "-> żona", "-> matka", "-> macocha", "-> cesarzowa", "-> kadetka", "-> mistrzyni"]) or "[kobieta (adresat" in r_lower:
+                if any(w in r_lower for w in ["-> córka", "-> żona", "-> małżonka", "-> nałożnica", "-> powiernica", "-> matka", "-> macocha", "-> cesarzowa", "-> kadetka", "-> mistrzyni"]) or "[kobieta (adresat" in r_lower:
                     confirmed_females.add(rec)
 
         # 2. Check characters table
@@ -5659,8 +5659,10 @@ class SeriesBible:
                     clean_desc = re.sub(r"\[MĘŻCZYZNA \(Adresat(?:ka|ce|ki|ek|om|ami|ach|em|owi)?\)[^\]]*\]", "[KOBIETA (Adresat) - W 2. os. lp. 'ty' uzgodnienie rodzaju żeńskiego: byłaś / zrobiłaś / jesteś pewna]", clean_desc, flags=re.IGNORECASE)
                     if isinstance(c_val, dict):
                         c_val["description"] = clean_desc
+                        c_val["gender"] = "FEMALE"
+                        c_val["grammatical_gender"] = "FEMININE"
                     else:
-                        self.data["characters"][char_name] = {"description": clean_desc}
+                        self.data["characters"][char_name] = {"description": clean_desc, "gender": "FEMALE", "grammatical_gender": "FEMININE"}
 
                 # Regenerate declensions for foreign female names
                 if "declensions" in self.data:
@@ -5729,7 +5731,7 @@ class SeriesBible:
                 or any(has_japanese_male_name_suffix(t) for t in c_tokens)
                 or is_official_or_court_consonant_name(char_name, series_bible=self)
                 or any(is_official_or_court_consonant_name(t, series_bible=self) for t in c_tokens)
-                or bool(re.search(r"(?:'s\s+|\b)(?:kid|son|boy|bro|brother|brat|syn|chłopak|chłopiec|captain|kapitan)\b|^young\s+", char_name.lower()))
+                or bool(re.search(r"(?:'s\s+|\b)(?:kid|son|boy|bro|brother|brat|syn|chłopak|chłopiec|captain|kapitan)\b", char_name.lower()))
             ) and not is_female_cand
 
             if is_confirmed_male:
@@ -5899,6 +5901,68 @@ class SeriesBible:
                 d_val = decl.pop(char_k)
                 if base_k not in decl:
                     decl[base_k] = d_val
+
+    def _inherit_age_variant_gender_from_base(self) -> None:
+        """
+        Unidirectionally inherits verified gender from base P0 character records
+        to age/temporal variants ('Young <Base>', 'Old <Base>', etc.) without allowing
+        age variants to overwrite their base character (OBS-35).
+        """
+        chars = self.data.get("characters", {}) if isinstance(getattr(self, "data", None), dict) else {}
+        if not isinstance(chars, dict):
+            return
+
+        age_prefixes = frozenset({
+            "young", "old", "child", "little", "kid", "teen", "adult",
+            "elder", "baby", "past", "młody", "młoda", "stary", "stara"
+        })
+        base_records: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+        for bk, bv in chars.items():
+            if "->" in bk or not isinstance(bv, dict):
+                continue
+            b_clean = extract_clean_speaker_name(bk).strip()
+            b_toks = b_clean.split()
+            if len(b_toks) >= 2 and b_toks[0].lower() in age_prefixes:
+                continue
+            b_gen = str(bv.get("gender") or "").upper()
+            is_b_ver = (bv.get("priority") == "P0" or bool(bv.get("has_verified_gender")) or float(bv.get("confidence", 0.0) or 0.0) >= 0.90)
+            if is_b_ver and b_gen in ("MALE", "FEMALE"):
+                base_records[b_clean.lower()] = (b_gen, bv)
+                base_records[normalize_ascii_diacritics(b_clean).lower()] = (b_gen, bv)
+
+        for ck, cv in list(chars.items()):
+            if "->" in ck or not isinstance(cv, dict):
+                continue
+            c_clean = extract_clean_speaker_name(ck).strip()
+            toks_c = c_clean.split()
+            if len(toks_c) < 2 or toks_c[0].lower() not in age_prefixes:
+                continue
+            base_name = " ".join(toks_c[1:]).strip()
+            base_hit = base_records.get(base_name.lower()) or base_records.get(normalize_ascii_diacritics(base_name).lower())
+            if not base_hit:
+                continue
+            base_gen, _ = base_hit
+            cv_src = str(cv.get("source") or "").strip().lower()
+            cv_gen = str(cv.get("gender") or "").upper()
+            if cv_src == "anilist" and cv.get("has_verified_gender") and cv_gen in ("MALE", "FEMALE") and cv_gen != base_gen:
+                continue
+            cv["gender"] = base_gen
+            cv["grammatical_gender"] = "MASCULINE" if base_gen == "MALE" else "FEMININE"
+            cv["has_verified_gender"] = True
+            cv["confidence"] = max(float(cv.get("confidence", 0.0) or 0.0), 0.95)
+            cv["priority"] = "P0"
+            if "description" in cv:
+                if base_gen == "FEMALE":
+                    cv["description"] = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", str(cv["description"]))
+                    cv["description"] = re.sub(r"\[MĘŻCZYZNA \(Adresat[^\]]*\]", "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]", str(cv["description"]))
+                else:
+                    cv["description"] = re.sub(r"\bKOBIETA\b", "MĘŻCZYZNA", str(cv["description"]))
+                    cv["description"] = re.sub(r"\[KOBIETA \(Adresat[^\]]*\]", "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]", str(cv["description"]))
+            if "declensions" in self.data and isinstance(self.data["declensions"], dict):
+                new_d = generate_polish_name_declension(ck, base_gen)
+                if new_d:
+                    new_d["gender"] = base_gen
+                    self.data["declensions"][ck] = new_d
 
     def _sanitize_loaded_bible_in_ram(self):
         """
@@ -6240,6 +6304,11 @@ class SeriesBible:
                         new_d["gender"] = "FEMALE"
                         self.data["declensions"][c_k] = new_d
 
+            _AGE_STATE_PREFIXES = frozenset({
+                "young", "old", "child", "little", "kid", "teen", "adult",
+                "elder", "baby", "past", "młody", "młoda", "stary", "stara"
+            })
+
             # Budowa multi_token_p0 po zabezpieczeniu leksemów żeńskich
             multi_token_p0 = {}
             for c_k, c_v in list(self.data["characters"].items()):
@@ -6247,6 +6316,8 @@ class SeriesBible:
                     continue
                 c_clean = extract_clean_speaker_name(c_k).strip()
                 tokens_c = c_clean.split()
+                if len(tokens_c) >= 2 and tokens_c[0].lower() in _AGE_STATE_PREFIXES:
+                    continue
                 c_gen = str(c_v.get("gender") or "").upper()
                 is_p0 = (c_v.get("priority") == "P0" or c_v.get("has_verified_gender") or c_v.get("confidence", 0) >= 0.90)
                 if is_p0 and c_gen in ("MALE", "FEMALE"):
@@ -6258,7 +6329,7 @@ class SeriesBible:
                         if len(al_clean.split()) == 1:
                             multi_token_p0[al_clean.lower()] = (al_clean, c_gen, c_v)
 
-            # Dziedziczenie z rekordu dwuczłonowego P0
+            # Dziedziczenie z rekordu dwuczłonowego P0 (bez nadpisywania zweryfikowanych P0 przeciwną płcią)
             for c_k, c_v in list(self.data["characters"].items()):
                 if "->" in c_k or not isinstance(c_v, dict):
                     continue
@@ -6266,6 +6337,10 @@ class SeriesBible:
                 c_lower = c_clean.lower()
                 if len(c_clean.split()) == 1 and c_lower in multi_token_p0:
                     _, parent_gen, parent_v = multi_token_p0[c_lower]
+                    curr_g_v = str(c_v.get("gender") or "").upper()
+                    is_ver_v = (c_v.get("priority") == "P0" or bool(c_v.get("has_verified_gender")))
+                    if is_ver_v and curr_g_v in ("MALE", "FEMALE") and parent_gen != curr_g_v:
+                        continue
                     c_v["gender"] = parent_gen
                     c_v["grammatical_gender"] = "MASCULINE" if parent_gen == "MALE" else "FEMININE"
                     c_v["has_verified_gender"] = True
@@ -6283,6 +6358,9 @@ class SeriesBible:
                         new_d["gender"] = parent_gen
                         self.data["declensions"][c_k] = new_d
 
+            if hasattr(self, "_inherit_age_variant_gender_from_base"):
+                self._inherit_age_variant_gender_from_base()
+
             # -------------------------------------------------------------
             # 0d. Propagacja aliasów i płci z terminology i glossary (Operacja H2)
             # -------------------------------------------------------------
@@ -6298,11 +6376,37 @@ class SeriesBible:
                 "cesarzowa", "cesarz", "królowa", "król", "księżniczka", "książę", "pani", "pan",
                 "córka", "syn", "wielki", "wielka", "mistrz", "mistrzyni", "generał"
             }
+            _INSTITUTIONAL_TITLE_NOUNS = frozenset({
+                "dom", "domu", "dwór", "dworu", "pałac", "pałacu", "zamek", "zamku",
+                "klan", "klanu", "ród", "rodu", "pawilon", "pawilonu", "królestwo", "królestwa",
+                "cesarstwo", "cesarstwa", "prowincja", "prowincji", "stolica", "stolicy",
+                "świątynia", "świątyni", "akademia", "akademii", "gildia", "gildii",
+                "zakon", "zakonu", "wieża", "wieży", "twierdza", "twierdzy", "miasto", "miasta",
+                "ogród", "ogrodu", "brama", "bramy", "szkoła", "szkoły", "klub", "klubu"
+            })
+            locational_glossary_tokens = set()
+            for _gk, _gv in combined_terms.items():
+                _gv_str = str(_gv).strip()
+                _gv_words = [
+                    re.sub(r"^[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+|[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+$", "", w).lower()
+                    for w in _gv_str.split()
+                ]
+                _gv_words = [w for w in _gv_words if w]
+                if (_gv_words and _gv_words[0] in _INSTITUTIONAL_TITLE_NOUNS) or self.is_non_character_entity(_gv_str):
+                    locational_glossary_tokens.update(_gv_words)
 
             for t_key, t_val in combined_terms.items():
                 val_str = str(t_val).strip()
                 val_lower = val_str.lower()
-                val_first_tok = val_lower.split()[0] if val_lower.split() else ""
+                val_toks = val_str.split()
+                val_first_tok = val_toks[0].lower() if val_toks else ""
+                val_rest_low = [
+                    re.sub(r"^[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+|[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+$", "", tok).lower()
+                    for tok in val_toks[1:]
+                ]
+                is_title_phrase = (val_first_tok in title_female_markers or val_first_tok in title_male_markers)
+                if is_title_phrase and any(rt in _INSTITUTIONAL_TITLE_NOUNS for rt in val_rest_low if rt):
+                    continue
                 
                 det_gender = None
                 key_char = self.data["characters"].get(t_key)
@@ -6314,14 +6418,23 @@ class SeriesBible:
                     det_gender = "MALE"
 
                 if det_gender:
-                    cand_tokens = [
-                        tok for tok in val_str.split()
-                        if tok and tok[0].isupper()
-                        and tok.lower() not in common_titles
-                        and tok.lower() not in COLLECTIVE_LABELS
-                        and tok.lower() not in INHERENT_FEMALE_NOUNS
-                        and tok.lower() not in INHERENT_MALE_NOUNS
-                    ]
+                    cand_tokens = []
+                    for tok in val_toks:
+                        tok_clean = re.sub(r"^[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+|[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+$", "", tok)
+                        if not tok_clean or not tok_clean[0].isupper():
+                            continue
+                        tok_low = tok_clean.lower()
+                        if (
+                            tok_low in common_titles
+                            or tok_low in COLLECTIVE_LABELS
+                            or tok_low in INHERENT_FEMALE_NOUNS
+                            or tok_low in INHERENT_MALE_NOUNS
+                            or tok_low in _INSTITUTIONAL_TITLE_NOUNS
+                            or tok_low in locational_glossary_tokens
+                            or self.is_non_character_entity(tok_clean)
+                        ):
+                            continue
+                        cand_tokens.append(tok_clean)
                     for c_tok in cand_tokens:
                         is_pair_with_anthro = (
                             key_char is not None or val_first_tok in title_female_markers or val_first_tok in title_male_markers
@@ -7465,7 +7578,8 @@ class SeriesBible:
             FEMALE_ROLE_NOUNS = {
                 "sąsiadka", "apostołka", "uczennica", "koleżanka", "córka", "siostra",
                 "matka", "ciotka", "babcia", "wnuczka", "kuzynka", "narzeczona",
-                "żona", "dziewczyna", "kobieta", "dama", "księżniczka", "królowa",
+                "żona", "małżonka", "nałożnica", "powiernica",
+                "dziewczyna", "kobieta", "dama", "księżniczka", "królowa",
                 "cesarzowa", "hrabina", "baronówna", "pokojówka", "służąca", "agentka",
                 "mistrzyni", "czarodziejka", "wiedźma", "kapłanka", "święta", "bohaterka",
                 "przyjaciółka", "towarzyszka", "właścicielka", "gospodyni"
@@ -7548,6 +7662,9 @@ class SeriesBible:
                             char_b["has_verified_gender"] = True
                             char_b["confidence"] = 0.95
                             char_b["priority"] = "P0"
+
+            if hasattr(self, "_inherit_age_variant_gender_from_base"):
+                self._inherit_age_variant_gender_from_base()
 
             rels = dict(self.data.get("relations", {}))
             rels.update(self.data.get("relationships", {}))
