@@ -342,7 +342,11 @@ def evaluate_episode_e1(
         if f0_hz is None:
             f0_hz = _extract_f0_hz(str(le.get("whisper_tags") or ""))
         tel_upper = tel.upper()
-        tel_is_fem = ("KOBIETA" in tel_upper or "FEMININE" in tel_upper or "FEMALE" in tel_upper) and "ADRESAT" not in tel_upper.split("|")[0]
+        first_seg = tel_upper.split("|", 1)[0]
+        tel_is_fem = (
+            ("MÓWCA" in first_seg or "MOWCA" in first_seg)
+            and ("KOBIETA" in first_seg or "FEMININE" in first_seg or "FEMALE" in first_seg)
+        )
         if f0_hz is not None and f0_hz <= 135.0 and tel_is_fem and "p0" not in src_tag and "bible" not in src_tag:
             red_flags.append(
                 {

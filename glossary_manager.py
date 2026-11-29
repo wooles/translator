@@ -333,7 +333,7 @@ class GlossaryManager:
 
                 def _sub_target(m):
                     raw_before = modified[:m.start()]
-                    clean_before = re.sub(r"(?:\s|\\[Nn]|\{[^}]*\})+$", "", raw_before)
+                    clean_before = re.sub(r"(?:\\[Nn]|\{[^}]*\})", " ", raw_before).rstrip()
                     if has_desc and matched_grp:
                         prev_word_match = re.search(r"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)$", clean_before)
                         if prev_word_match:

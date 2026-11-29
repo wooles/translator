@@ -58,6 +58,19 @@ def test_obs34_glossary_override_blocks_pleonasm_and_oblique_case_corruption():
     r6, _ = gm.apply_deterministic_overrides("przyjaciółki z dzieciństwa, Aurelia...", glossary)
     assert "Małżonka Aurelia" not in r6
 
+    # DEF-12.2.7-1: \N or {...} directly preceding title word must not glue onto first letter
+    r7, _ = gm.apply_deterministic_overrides(r"bo nie ma tu pani tej posiadłości,\NMałżonki Aurelia.", glossary)
+    assert r7 == r"bo nie ma tu pani tej posiadłości,\NMałżonki Aurelia."
+
+    r8, _ = gm.apply_deterministic_overrides(r"To rozkaz,\NGenerała Aurelia!", {"Aurelia": "Generał Aurelia"})
+    assert r8 == r"To rozkaz,\NGenerała Aurelia!"
+
+    r9, _ = gm.apply_deterministic_overrides(r"Chrońcie,\NKsiężniczkę Aurelia!", {"Aurelia": "Księżniczka Aurelia"})
+    assert r9 == r"Chrońcie,\NKsiężniczkę Aurelia!"
+
+    r10, _ = gm.apply_deterministic_overrides(r"{\i1}Małżonki Aurelia.", glossary)
+    assert r10 == r"{\i1}Małżonki Aurelia."
+
     # Positive control: standard non-pleonastic term substitution remains intact
     pos, notes = gm.apply_deterministic_overrides("W Imperial Court trwa narada.", glossary)
     assert pos == "W Dwór Cesarski trwa narada."
@@ -269,3 +282,69 @@ def test_audit_e1_gate_detects_double_titles_unbalanced_ass_and_gender_contradic
     assert res_c["exit_code"] == 2
     assert len(res_c["amber_flags"]) == 1
     assert res_c["amber_flags"][0]["code"] == "CPS_OVER_22"
+
+
+@pytest.mark.unit
+def test_audit_e1_gate_f0_conflict_checks_only_speaker_segment(tmp_path):
+    # Negative control (DEF-12.2.7-2): MASCULINE speaker addressing FEMININE addressee at F0=111Hz must NOT trigger RED
+    neg_dir = tmp_path / "neg_f0"
+    neg_dir.mkdir()
+    neg_en = _write_ass(neg_dir / "ep.en.ass", [(0, 2500, "Default", "How are you feeling, Elena?")])
+    neg_pl = _write_ass(neg_dir / "ep.pl.ass", [(0, 2500, "Default", "Jak się dzisiaj czujesz, Eleno?")])
+    neg_ev = _write_events(
+        neg_dir / "ep_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "scene_discourse", "payload": {"episode_scene_genders_summary": {"anonymous_ratio": 0.05}}},
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": 0,
+                    "batch_id": 0,
+                    "local_id": 0,
+                    "actor": "Marcus",
+                    "f0_hz": 111.0,
+                    "telemetry_tag": "[Mówca: Marcus (MASCULINE) | Adresat: Elena (FEMININE) | Scena: DYAD]",
+                    "speaker_gender_source": "f0_audio",
+                    "is_sign": False,
+                    "is_song": False,
+                    "linter_pl": "Jak się dzisiaj czujesz, Eleno?",
+                },
+            },
+        ],
+    )
+    res_neg = evaluate_episode_e1(neg_ev, neg_pl, neg_en)
+    assert res_neg["status"] == "GREEN"
+    assert not any(f["code"] == "F0_FEMININE_CONFLICT" for f in res_neg["red_flags"])
+
+    # Positive control: FEMININE speaker telemetry at F0=111Hz without p0_bible MUST trigger RED F0_FEMININE_CONFLICT
+    pos_dir = tmp_path / "pos_f0"
+    pos_dir.mkdir()
+    pos_en = _write_ass(pos_dir / "ep.en.ass", [(0, 2500, "Default", "Watch out, Marcus.")])
+    pos_pl = _write_ass(pos_dir / "ep.pl.ass", [(0, 2500, "Default", "Uważaj na siebie, Marcusie.")])
+    pos_ev = _write_events(
+        pos_dir / "ep_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "scene_discourse", "payload": {"episode_scene_genders_summary": {"anonymous_ratio": 0.05}}},
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": 0,
+                    "batch_id": 0,
+                    "local_id": 0,
+                    "actor": "UnknownSpeaker",
+                    "f0_hz": 111.0,
+                    "telemetry_tag": "[Mówca: Elena (FEMININE) | Adresat: Marcus (MASCULINE)]",
+                    "speaker_gender_source": "f1_draft",
+                    "is_sign": False,
+                    "is_song": False,
+                    "linter_pl": "Uważaj na siebie, Marcusie.",
+                },
+            },
+        ],
+    )
+    res_pos = evaluate_episode_e1(pos_ev, pos_pl, pos_en)
+    assert res_pos["status"] == "RED"
+    assert res_pos["exit_code"] == 1
+    assert any(f["code"] == "F0_FEMININE_CONFLICT" for f in res_pos["red_flags"])
