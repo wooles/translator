@@ -227,6 +227,64 @@ class GlossaryManager:
             r"traktat|traktac",
         ]
 
+        HONORIFIC_TITLE_PREFIX_STEMS = (
+            r"małżon[kc]",
+            r"(?:panią|pani|pań|panem|pan[aiueo]?)$",
+            r"lady$",
+            r"lord(?:a|owi|em|zie|ów|om)?$",
+            r"nałożnic",
+            r"powiernic",
+            r"cesarz",
+            r"król",
+            r"księż|książ",
+            r"mistrz",
+            r"generał|general",
+            r"kapitan",
+            r"sierżan[tc]",
+            r"profesor",
+            r"doktor",
+            r"siostr|sióstr",
+            r"mnich|mnis",
+            r"kapłan",
+            r"(?:bogin|bóg$|bog[au]$|bogiem$)",
+            r"naczelnik",
+            r"szef",
+            r"dowódc",
+            r"namiestnik",
+            r"hrabi|hrabin",
+            r"baron",
+            r"markiz",
+            r"wicehrab",
+            r"dyrektor",
+            r"komendant",
+            r"admirał",
+            r"marszałk",
+            r"wojewod",
+            r"hetman",
+            r"kanclerz",
+            r"senator",
+            r"minist(?:er|r)",
+            r"szambelan",
+            r"ekscelencj",
+            r"wasz[aąe]",
+        )
+        _NON_ADJECTIVAL_WORDS = frozenset({
+            "dzisiaj", "wczoraj", "tutaj", "później", "wcześniej", "raczej", "bardziej",
+            "mniej", "więcej", "lepiej", "gorzej", "dalej", "bliżej", "wyżej", "niżej",
+            "dawniej", "krócej", "dłużej", "szybciej", "chętniej", "najlepiej", "hej", "jej",
+            "są", "mają", "będą", "mogą", "muszą", "chcą", "wiedzą", "lubią", "widzą",
+            "słyszą", "czekają", "pytają", "idą", "stoją", "siedzą", "leżą", "żyją",
+        })
+        _OBLIQUE_RELATIONAL_BEFORE = frozenset({
+            "ojciec", "ojca", "matka", "matki", "córka", "córki", "syn", "syna",
+            "brat", "brata", "siostra", "siostry", "mąż", "męża", "żona", "żony",
+            "przyjaciel", "przyjaciela", "przyjaciółka", "przyjaciółki",
+            "kolega", "kolegi", "koleżanka", "koleżanki", "znajoma", "znajomej",
+        })
+        _OBLIQUE_PREPOSITIONS = frozenset({
+            "z", "ze", "od", "do", "dla", "u", "bez", "przy", "przed", "nad", "pod", "po", "za", "o"
+        })
+
         # Sort glossary by length descending so longer phrases match first
         sorted_glossary = sorted(glossary_dict.items(), key=lambda kv: len(kv[0]), reverse=True)
 
@@ -249,10 +307,9 @@ class GlossaryManager:
             # Check if source term remains untranslated
             pattern_src = re.compile(rf"\b{re.escape(src)}\b", re.IGNORECASE)
             if pattern_src.search(modified):
-                # Anti-Pleonasm Descriptor Guard:
-                # If target term starts with a descriptor ('<Deskryptor> <Nazwa>')
-                # and the word preceding the match in 'modified' is already that descriptor in any case,
-                # substitute only the core name to avoid descriptor repetition.
+                # Anti-Pleonasm & Honorific/Title Case Guard (OBS-34):
+                # 1. Geographic/institutional descriptors ('<Deskryptor> <Nazwa>')
+                # 2. Pure title/honorific prefix entries ('<Prefiks> <Core>' where src.lower() == core.lower())
                 trg_parts = trg.split(" ", 1)
                 has_desc = False
                 desc_word = ""
@@ -267,14 +324,59 @@ class GlossaryManager:
                             matched_grp = grp
                             break
 
+                is_honorific_prefixed = False
+                honorific_prefix_words: List[str] = []
+                if len(trg) > len(src) + 1 and trg.lower().endswith(" " + src.lower()):
+                    prefix_phrase = trg[:-len(src)].strip()
+                    honorific_prefix_words = [w for w in prefix_phrase.split() if w]
+                    is_honorific_prefixed = bool(honorific_prefix_words)
+
                 def _sub_target(m):
+                    raw_before = modified[:m.start()]
+                    clean_before = re.sub(r"(?:\s|\\[Nn]|\{[^}]*\})+$", "", raw_before)
                     if has_desc and matched_grp:
-                        before = modified[:m.start()].rstrip()
-                        prev_word_match = re.search(r"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)$", before)
+                        prev_word_match = re.search(r"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)$", clean_before)
                         if prev_word_match:
                             prev_w = prev_word_match.group(1).lower()
                             if re.match(rf"^(?:{matched_grp})", prev_w, re.IGNORECASE):
                                 return core_name
+
+                    if is_honorific_prefixed:
+                        prev_word_match = re.search(r"\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)$", clean_before)
+                        if prev_word_match:
+                            prev_w = prev_word_match.group(1).lower()
+                            if any(re.match(rf"^(?:{stem})", prev_w, re.IGNORECASE) for stem in HONORIFIC_TITLE_PREFIX_STEMS):
+                                return m.group(0)
+                            for pw_ref in honorific_prefix_words:
+                                pw_low = pw_ref.lower()
+                                if len(pw_low) >= 4:
+                                    stem_pref = pw_low[:max(4, len(pw_low) - 2)]
+                                    if prev_w.startswith(stem_pref):
+                                        return m.group(0)
+                            if prev_w in _OBLIQUE_RELATIONAL_BEFORE:
+                                return m.group(0)
+                            if prev_w not in _NON_ADJECTIVAL_WORDS and re.search(
+                                r"(?:[bcdfghjklmnpqrstvwxzłńśźż]ą|ej|ego|emu|ym|im|ych|ich)$",
+                                prev_w,
+                            ):
+                                return m.group(0)
+                        elif clean_before.endswith((",", "—", "–", "-")):
+                            clause_body = re.split(r"[.!?;:\n]", clean_before[:-1])[-1]
+                            clause_body = re.sub(r"(?:\\[Nn]|\{[^}]*\})", " ", clause_body)
+                            clause_sub = clause_body.split(",")[-1].strip()
+                            clause_words = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", clause_sub)]
+                            has_rel_or_prep = any(
+                                w in _OBLIQUE_RELATIONAL_BEFORE or w in _OBLIQUE_PREPOSITIONS
+                                or any(re.match(rf"^(?:{stem})", w, re.IGNORECASE) for stem in HONORIFIC_TITLE_PREFIX_STEMS)
+                                for w in clause_words
+                            )
+                            has_oblique_adj = any(
+                                w not in _NON_ADJECTIVAL_WORDS
+                                and re.search(r"(?:ej|ego|emu|ym|im|ych|ich|[bcdfghjklmnpqrstvwxzłńśźż]ą)$", w)
+                                for w in clause_words
+                            )
+                            if clause_words and (has_rel_or_prep or has_oblique_adj):
+                                return m.group(0)
                     return trg
 
                 new_mod = pattern_src.sub(_sub_target, modified)

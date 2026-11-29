@@ -3122,6 +3122,36 @@ def _capitalize_leading_dialogue_char(text: str) -> str:
     return text
 
 
+def _apply_sign_region_prefix(
+    ts_prefix_applied: str,
+    item_region: Optional[str] = None,
+    target_style: Any = None,
+) -> str:
+    """
+    Applies region-based ASS alignment tag ONLY when the subtitle lacks explicit
+    coordinate/motion/origin/alignment overrides (\\pos, \\move, \\org, \\an1-9).
+    Fixes OBS-36B so signs with \\move(...) or explicit \\an never get overwritten by {\\an8}.
+    """
+    if not isinstance(ts_prefix_applied, str):
+        return ts_prefix_applied
+    has_explicit_coords = bool(
+        re.search(r"\\(?:pos|move|org)(?:\s*\(|\b)", ts_prefix_applied)
+        or re.search(r"\\an[1-9](?![0-9])", ts_prefix_applied)
+    )
+    if has_explicit_coords:
+        return ts_prefix_applied
+    if item_region:
+        has_top_align = (
+            target_style is not None
+            and getattr(target_style, "alignment", 2) in (7, 8, 9)
+        )
+        if has_top_align:
+            return r"{\an8}" + ts_prefix_applied
+        pos_tag = TypesettingColorMatcher.calculate_optimal_sign_position(region=item_region)
+        return f"{pos_tag}{ts_prefix_applied}"
+    return r"{\an8}" + ts_prefix_applied
+
+
 def _parse_dramatic_sequence_range_ms(tr_str: str) -> Optional[Tuple[int, int]]:
     """Parses DramaticSequence.time_range ('MM:SS-MM:SS' or 'HH:MM:SS-HH:MM:SS') into milliseconds."""
     if not tr_str or ("-" not in tr_str and "–" not in tr_str):
@@ -11050,23 +11080,11 @@ class MultimodalTranslator:
                         style=target_style
                     )
                 else:
-                    if r"\pos" in ts_prefix_applied:
-                        # Preserve original subtitle's custom coordinates without corrupting
-                        pass
-                    elif item_region:
-                        has_top_align = (
-                            bool(re.search(r"\\an[789]\b", ts_prefix_applied))
-                            or (target_style is not None and getattr(target_style, "alignment", 2) in (7, 8, 9))
-                        )
-                        if has_top_align:
-                            if not re.search(r"\\an[789]\b", ts_prefix_applied):
-                                ts_prefix_applied = r"{\an8}" + ts_prefix_applied
-                        else:
-                            pos_tag = TypesettingColorMatcher.calculate_optimal_sign_position(region=item_region)
-                            ts_prefix_applied = re.sub(r"\{\\an\d\}|\\an\d", "", ts_prefix_applied).strip()
-                            ts_prefix_applied = f"{pos_tag}{ts_prefix_applied}"
-                    elif not (r"\an" in ts_prefix_applied or r"\pos" in ts_prefix_applied):
-                        ts_prefix_applied = r"{\an8}" + ts_prefix_applied
+                    ts_prefix_applied = _apply_sign_region_prefix(
+                        ts_prefix_applied=ts_prefix_applied,
+                        item_region=item_region,
+                        target_style=target_style,
+                    )
 
                     # Sign Contrast & Visibility Guard (Filar AVT Contrast Invariance)
                     ts_prefix_applied = TypesettingColorMatcher.ensure_sign_contrast(ts_prefix_applied, style=target_style)
