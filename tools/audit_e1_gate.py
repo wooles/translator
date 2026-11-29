@@ -1,0 +1,594 @@
+"""Offline deterministic E1 diagnostic gate for AVT episodes (0.00 PLN, Z1-pure)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import pysubs2
+
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
+
+
+_ASS_BLOCK_RE = re.compile(r"\{[^}]*\}")
+_HTML_ITALIC_RE = re.compile(r"</?i>", re.IGNORECASE)
+_QUOTE_MASK_RE = re.compile(r"„[^”]*”|\"[^\"]*\"")
+_HZ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*Hz", re.IGNORECASE)
+
+_PRESENT_LAM_EXCEPTIONS = frozenset(
+    {
+        "wołam",
+        "zawołam",
+        "odwołam",
+        "powołam",
+        "wywołam",
+        "przywołam",
+        "przewołam",
+        "nawołam",
+        "uwołam",
+        "rozwołam",
+        "zdołam",
+        "podołam",
+        "tułam",
+        "przytułam",
+        "wytułam",
+        "działam",
+        "zadziałam",
+        "podziałam",
+        "oddziałam",
+        "współdziałam",
+        "nadziałam",
+        "przedziałam",
+        "pałam",
+        "zapałam",
+    }
+)
+
+_MASC_NOUN_LEM_EXCEPTIONS = frozenset(
+    {
+        "ciałem",
+        "dziełem",
+        "szkłem",
+        "masłem",
+        "czołem",
+        "kołem",
+        "złem",
+        "tłem",
+        "pyłem",
+        "tyłem",
+        "światłem",
+        "piekłem",
+        "hasłem",
+        "godłem",
+        "orłem",
+        "posłem",
+        "osłem",
+        "węzłem",
+        "żądłem",
+        "siodłem",
+        "skrzydłem",
+        "krzesłem",
+        "gardłem",
+        "pędzlem",
+        "działem",
+        "diabłem",
+        "kozłem",
+        "węgłem",
+        "mydłem",
+        "źdźbłem",
+        "ciepłem",
+        "bydłem",
+        "mydełem",
+    }
+)
+
+_FEM_1P_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łam|łabym|łyśmy))\b",
+    re.IGNORECASE,
+)
+_MASC_1P_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łem|łbym))\b",
+    re.IGNORECASE,
+)
+
+# Detector #1 (OBS-34): Title / honorific / oblique adjective directly preceding capitalized title nominative.
+_DOUBLE_TITLE_FIRST = (
+    r"(?:Małżonk[aąięe]|pani|lady|lord(?:a|owi|em|zie)?|młod[aą]|starsz[aą]|"
+    r"księżniczk[aąię]|królow[aąej]|generał[aem]?|cesarzow[aąej]|nałożnic[aąęyi])"
+)
+_DOUBLE_TITLE_SECOND = (
+    r"(?:Małżonka|Księżniczka|Król|Królowa|Cesarz|Cesarzowa|Generał|Lord|"
+    r"Mistrz|Mistrzyni|Kapłanka|Bogini|Bóg|Sierżant|Profesor|Doktor)"
+)
+_DOUBLE_OR_BROKEN_TITLE_RE = re.compile(
+    rf"(?i:{_DOUBLE_TITLE_FIRST})\s+{_DOUBLE_TITLE_SECOND}\b"
+)
+
+_BAD_ELLIPSIS_RE = re.compile(r"(?<!\.)\.\.(?!\.)|\.\.\.\.+")
+_ORPHAN_BREAK_RE = re.compile(r"(?:^|\s)[wziaouWZIAOU]\s*\\N")
+_NONHUMAN_1P2P_RE = re.compile(
+    r"\b[a-ząćęłńóśźż]{2,}(?:łem|łam|łeś|łaś|łbym|łabym|łyśmy|liśmy)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_ass_blocks(text: str) -> str:
+    return _ASS_BLOCK_RE.sub("", text or "")
+
+
+def _pure_onscreen_text(text: str) -> str:
+    cleaned = _strip_ass_blocks(text)
+    cleaned = cleaned.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _snippet(text: str, limit: int = 120) -> str:
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    return s if len(s) <= limit else s[: limit - 3] + "..."
+
+
+def _is_sign_or_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
+    if le_entry is not None:
+        if le_entry.get("is_sign") or le_entry.get("is_song"):
+            return True
+        if "is_sign" in le_entry or "is_song" in le_entry:
+            return False
+    style_low = (getattr(ev, "style", "") or "").lower()
+    if any(k in style_low for k in ("sign", "title", "caption", "op", "ed", "song", "karaoke", "lyric", "screen")):
+        return True
+    raw = ev.text or ""
+    if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or "\\p1" in raw:
+        return True
+    return False
+
+
+def _load_events_jsonl(events_path: Path) -> List[Dict[str, Any]]:
+    records: List[Dict[str, Any]] = []
+    with events_path.open("r", encoding="utf-8") as fh:
+        for raw_line in fh:
+            line = raw_line.strip()
+            if not line:
+                continue
+            records.append(json.loads(line))
+    return records
+
+
+def _extract_f0_hz(tag_str: str) -> Optional[float]:
+    if not tag_str:
+        return None
+    m = _HZ_RE.search(str(tag_str))
+    if m:
+        try:
+            return float(m.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def evaluate_episode_e1(
+    events_path: Union[str, Path],
+    pl_path: Union[str, Path],
+    en_path: Union[str, Path],
+) -> Dict[str, Any]:
+    """
+    Runs deterministic 5-layer E1 verification over episode logs and subtitle tracks.
+    Returns structured status ('GREEN' | 'AMBER-SPOT' | 'RED'), exit_code (0 | 2 | 1),
+    red_flags, amber_flags, metrics, and human-readable summary.
+    """
+    ev_p = Path(events_path)
+    pl_p = Path(pl_path)
+    en_p = Path(en_path)
+
+    events = _load_events_jsonl(ev_p)
+    subs_pl = pysubs2.load(str(pl_p), encoding="utf-8")
+    subs_en = pysubs2.load(str(en_p), encoding="utf-8")
+
+    pl_dialogues = [ev for ev in subs_pl if not ev.is_comment]
+    en_dialogues = [ev for ev in subs_en if not ev.is_comment]
+
+    red_flags: List[Dict[str, Any]] = []
+    amber_flags: List[Dict[str, Any]] = []
+
+    initialized_hydrogen = False
+    flash_batches: List[Tuple[str, Any, str]] = []
+    profiler_genders: Dict[str, Tuple[str, str]] = {}
+    bible_genders: Dict[str, Tuple[str, str]] = {}
+    bible_records: Dict[str, Dict[str, Any]] = {}
+    anonymous_ratio: Optional[float] = None
+    f0_by_batch_local: Dict[Tuple[Any, str], float] = {}
+    line_evolutions: Dict[int, Dict[str, Any]] = {}
+
+    for rec in events:
+        stage = rec.get("stage", "")
+        payload = rec.get("payload") or {}
+        if stage == "cli_init":
+            models_dict = payload.get("models") or {}
+            model_vals = " ".join(str(v).lower() for v in models_dict.values()) if isinstance(models_dict, dict) else str(models_dict).lower()
+            if "hydrogen" in model_vals or "gemini-4-hydrogen" in model_vals:
+                initialized_hydrogen = True
+        elif stage in ("phase1_batch", "phase2_verifier"):
+            tu = payload.get("token_usage") or {}
+            model_name = str(tu.get("model") or payload.get("model") or "").strip()
+            if model_name:
+                if "hydrogen" in model_name.lower():
+                    initialized_hydrogen = True
+                if "flash" in model_name.lower():
+                    flash_batches.append((stage, payload.get("batch_id", rec.get("batch_id")), model_name))
+        elif stage == "profile_prepass":
+            dossiers = (payload.get("profile") or {}).get("character_dossiers") or []
+            for item in dossiers:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "").strip()
+                gen = str(item.get("gender") or "").strip().upper()
+                if name and gen in ("MALE", "FEMALE"):
+                    profiler_genders[name.lower()] = (name, gen)
+        elif stage == "series_bible":
+            reg = payload.get("character_registry") or {}
+            if isinstance(reg, dict):
+                for char_name, char_data in reg.items():
+                    if not isinstance(char_data, dict):
+                        continue
+                    cname = str(char_name).strip()
+                    gen = str(char_data.get("gender") or "").strip().upper()
+                    bible_records[cname.lower()] = char_data
+                    if cname and gen in ("MALE", "FEMALE"):
+                        bible_genders[cname.lower()] = (cname, gen)
+        elif stage == "scene_discourse":
+            sd_sum = payload.get("episode_scene_genders_summary") or {}
+            if "anonymous_ratio" in sd_sum and sd_sum["anonymous_ratio"] is not None:
+                anonymous_ratio = float(sd_sum["anonymous_ratio"])
+        elif stage == "acoustics_whisper":
+            bid = payload.get("batch_id", rec.get("batch_id"))
+            speaker_tags = (payload.get("f0_metrics") or {}).get("speaker_tags") or {}
+            if isinstance(speaker_tags, dict):
+                for loc_id, tag_val in speaker_tags.items():
+                    hz = _extract_f0_hz(str(tag_val))
+                    if hz is not None:
+                        f0_by_batch_local[(bid, str(loc_id))] = hz
+        elif stage == "line_evolution":
+            lid = payload.get("line_id", rec.get("line_id"))
+            if lid is not None:
+                try:
+                    line_evolutions[int(lid)] = payload
+                except (TypeError, ValueError):
+                    pass
+
+    # RED 1: LINE_COUNT_MISMATCH
+    if len(pl_dialogues) != len(en_dialogues):
+        red_flags.append(
+            {
+                "code": "LINE_COUNT_MISMATCH",
+                "line_id": None,
+                "ass_idx": None,
+                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)}",
+                "detail": f"Dialogue event count mismatch between PL ({len(pl_dialogues)}) and EN ({len(en_dialogues)}).",
+            }
+        )
+
+    # RED 3: FLASH_FALLBACK
+    if initialized_hydrogen and flash_batches:
+        for stage_name, bid, model_name in flash_batches:
+            red_flags.append(
+                {
+                    "code": "FLASH_FALLBACK",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"{stage_name} batch={bid} model={model_name}",
+                    "detail": f"Unexpected Flash model '{model_name}' used during {stage_name} after Hydrogen initialization.",
+                }
+            )
+
+    # RED 4 / AMBER: ANONYMOUS RATIO
+    if anonymous_ratio is not None:
+        if anonymous_ratio >= 0.50:
+            red_flags.append(
+                {
+                    "code": "HIGH_ANONYMOUS_RATIO",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"anonymous_ratio={anonymous_ratio:.4f}",
+                    "detail": f"Anonymous speaker ratio {anonymous_ratio:.2%} >= 50%.",
+                }
+            )
+        elif anonymous_ratio >= 0.25:
+            amber_flags.append(
+                {
+                    "code": "MODERATE_ANONYMOUS_RATIO",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"anonymous_ratio={anonymous_ratio:.4f}",
+                    "detail": f"Moderate anonymous speaker ratio {anonymous_ratio:.2%} (25%..50%).",
+                }
+            )
+
+    # RED 9: PROFILER_BIBLE_GENDER_CONTRADICTION
+    for key_low in sorted(set(profiler_genders) & set(bible_genders)):
+        p_name, p_gen = profiler_genders[key_low]
+        b_name, b_gen = bible_genders[key_low]
+        if p_gen != b_gen:
+            red_flags.append(
+                {
+                    "code": "PROFILER_BIBLE_GENDER_CONTRADICTION",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"{p_name}: profiler={p_gen} vs bible={b_gen}",
+                    "detail": f"Gender contradiction for '{b_name}': profile_prepass={p_gen} != series_bible={b_gen}.",
+                }
+            )
+
+    # RED 5 & RED 6 & AMBER NONHUMAN checks over line_evolution
+    for lid in sorted(line_evolutions):
+        le = line_evolutions[lid]
+        ass_idx = lid + 1
+        bid = le.get("batch_id")
+        loc_id = str(le.get("local_id")) if le.get("local_id") is not None else ""
+        tel = str(le.get("telemetry_tag") or "")
+        src_tag = str(le.get("speaker_gender_source") or "").lower()
+        is_sign = bool(le.get("is_sign"))
+        is_song = bool(le.get("is_song"))
+
+        # F0 <= 135 Hz marked FEMININE without p0_bible
+        f0_hz = le.get("f0_hz")
+        if f0_hz is None and (bid, loc_id) in f0_by_batch_local:
+            f0_hz = f0_by_batch_local[(bid, loc_id)]
+        if f0_hz is None:
+            f0_hz = _extract_f0_hz(str(le.get("whisper_tags") or ""))
+        tel_upper = tel.upper()
+        tel_is_fem = ("KOBIETA" in tel_upper or "FEMININE" in tel_upper or "FEMALE" in tel_upper) and "ADRESAT" not in tel_upper.split("|")[0]
+        if f0_hz is not None and f0_hz <= 135.0 and tel_is_fem and "p0" not in src_tag and "bible" not in src_tag:
+            red_flags.append(
+                {
+                    "code": "F0_FEMININE_CONFLICT",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": f"F0={f0_hz}Hz telemetry={_snippet(tel, 60)}",
+                    "detail": f"Low acoustic F0 ({f0_hz} Hz <= 135 Hz) marked feminine without P0 bible protection.",
+                }
+            )
+
+        if is_sign or is_song:
+            continue
+
+        actor = str(le.get("actor") or "").strip()
+        actor_low = actor.lower()
+        pl_raw = str(le.get("linter_pl") or "")
+        if not pl_raw and 0 <= lid < len(pl_dialogues):
+            pl_raw = pl_dialogues[lid].text
+        pl_clean = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(pl_raw)))
+
+        # NONHUMAN_PERSONAL_FORM (AMBER)
+        actor_rec = bible_records.get(actor_low, {})
+        ent_cat = str(actor_rec.get("entity_category") or actor_rec.get("entity_type") or "").upper()
+        is_nonhuman = bool(actor_rec.get("is_non_human")) or ent_cat in ("CHREMATONYM", "TOPONYM")
+        if is_nonhuman and _NONHUMAN_1P2P_RE.search(pl_clean):
+            amber_flags.append(
+                {
+                    "code": "NONHUMAN_PERSONAL_FORM",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": f"actor={actor}: {_snippet(pl_clean, 80)}",
+                    "detail": f"Non-human entity '{actor}' rendered with personal inflection.",
+                }
+            )
+
+        # RED 6: GENDER_1P_MISMATCH (verified P0 actor vs unambiguous 1st person)
+        verified_gen = None
+        if actor_low in bible_genders:
+            b_rec = bible_records.get(actor_low, {})
+            if b_rec.get("priority") == "P0" or b_rec.get("has_verified_gender") is True or not b_rec:
+                verified_gen = bible_genders[actor_low][1]
+        if verified_gen == "MALE":
+            for m in _FEM_1P_RE.finditer(pl_clean):
+                word = m.group(1).lower()
+                if word not in _PRESENT_LAM_EXCEPTIONS:
+                    red_flags.append(
+                        {
+                            "code": "GENDER_1P_MISMATCH",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"actor={actor}(MALE) word={m.group(1)!r} in {_snippet(pl_clean, 70)}",
+                            "detail": f"Verified P0 MALE speaker '{actor}' used feminine 1P form '{m.group(1)}'.",
+                        }
+                    )
+                    break
+        elif verified_gen == "FEMALE":
+            for m in _MASC_1P_RE.finditer(pl_clean):
+                word = m.group(1).lower()
+                if word not in _MASC_NOUN_LEM_EXCEPTIONS:
+                    red_flags.append(
+                        {
+                            "code": "GENDER_1P_MISMATCH",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"actor={actor}(FEMALE) word={m.group(1)!r} in {_snippet(pl_clean, 70)}",
+                            "detail": f"Verified P0 FEMALE speaker '{actor}' used masculine 1P form '{m.group(1)}'.",
+                        }
+                    )
+                    break
+
+    max_cps = 0.0
+    max_cpl = 0
+
+    # Subtitle-level checks over PL Dialogue events
+    for lid, ev in enumerate(pl_dialogues):
+        ass_idx = lid + 1
+        raw_text = ev.text or ""
+        le_entry = line_evolutions.get(lid)
+
+        # RED 2: HTML_TAG_LEAK
+        if _HTML_ITALIC_RE.search(raw_text):
+            red_flags.append(
+                {
+                    "code": "HTML_TAG_LEAK",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": _snippet(raw_text),
+                    "detail": f"HTML tag leak <i>/</i> in ASS#{ass_idx}.",
+                }
+            )
+
+        # RED 8: UNBALANCED_ASS_PARENS
+        for blk in _ASS_BLOCK_RE.findall(raw_text):
+            if blk.count("(") != blk.count(")"):
+                red_flags.append(
+                    {
+                        "code": "UNBALANCED_ASS_PARENS",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": _snippet(blk),
+                        "detail": f"Unbalanced parentheses in ASS#{ass_idx} override block ({blk.count('(')} '(' vs {blk.count(')')} ')').",
+                    }
+                )
+                break
+
+        # RED 7: DOUBLE_OR_BROKEN_TITLE
+        no_tags = _strip_ass_blocks(raw_text)
+        normalized_space = no_tags.replace(r"\N", " ").replace(r"\n", " ")
+        m_title = _DOUBLE_OR_BROKEN_TITLE_RE.search(normalized_space)
+        if m_title:
+            red_flags.append(
+                {
+                    "code": "DOUBLE_OR_BROKEN_TITLE",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": f"{m_title.group(0)!r} in {_snippet(no_tags, 80)}",
+                    "detail": f"Double or case-corrupted title '{m_title.group(0)}' in ASS#{ass_idx}.",
+                }
+            )
+
+        # AMBER: DOUBLE_NEWLINE
+        if r"\N\N" in raw_text or "\n\n" in raw_text:
+            amber_flags.append(
+                {
+                    "code": "DOUBLE_NEWLINE",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": _snippet(raw_text),
+                    "detail": f"Double newline artifact in ASS#{ass_idx}.",
+                }
+            )
+
+        # AMBER: BAD_ELLIPSIS
+        if _BAD_ELLIPSIS_RE.search(no_tags):
+            amber_flags.append(
+                {
+                    "code": "BAD_ELLIPSIS",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": _snippet(no_tags),
+                    "detail": f"Malformed ellipsis ('..' or '....') in ASS#{ass_idx}.",
+                }
+            )
+
+        if _is_sign_or_song_event(ev, le_entry):
+            continue
+
+        # Dialogue-only AMBER metrics: ORPHAN_LINE_BREAK, CPL_OVER_42, CPS_OVER_22
+        trimmed_no_tags = no_tags.strip()
+        if trimmed_no_tags.startswith(r"\N") or trimmed_no_tags.endswith(r"\N") or _ORPHAN_BREAK_RE.search(no_tags):
+            amber_flags.append(
+                {
+                    "code": "ORPHAN_LINE_BREAK",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": _snippet(no_tags),
+                    "detail": f"Orphan single-letter or edge line break in ASS#{ass_idx}.",
+                }
+            )
+
+        lines = [seg.strip() for seg in no_tags.split(r"\N")]
+        line_max_cpl = max((len(seg) for seg in lines), default=0)
+        if line_max_cpl > max_cpl:
+            max_cpl = line_max_cpl
+        if line_max_cpl > 42:
+            amber_flags.append(
+                {
+                    "code": "CPL_OVER_42",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": f"CPL={line_max_cpl}: {_snippet(no_tags, 80)}",
+                    "detail": f"Dialogue line ASS#{ass_idx} exceeds 42 CPL ({line_max_cpl}).",
+                }
+            )
+
+        pure = _pure_onscreen_text(raw_text)
+        dur_s = max(0.5, (ev.end - ev.start) / 1000.0)
+        cps = len(pure) / dur_s if pure else 0.0
+        if cps > max_cps:
+            max_cps = cps
+        if cps > 22.0:
+            amber_flags.append(
+                {
+                    "code": "CPS_OVER_22",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": f"ASS#{ass_idx}: {cps:.1f} CPS ({len(pure)}ch/{dur_s:.2f}s) | {_snippet(pure, 60)}",
+                    "detail": f"Dialogue line ASS#{ass_idx} has {cps:.1f} CPS (> 22.0).",
+                }
+            )
+
+    if red_flags or len(amber_flags) >= 4:
+        status = "RED"
+        exit_code = 1
+    elif amber_flags:
+        status = "AMBER-SPOT"
+        exit_code = 2
+    else:
+        status = "GREEN"
+        exit_code = 0
+
+    metrics = {
+        "pl_dialogue_count": len(pl_dialogues),
+        "en_dialogue_count": len(en_dialogues),
+        "anonymous_ratio": anonymous_ratio,
+        "red_count": len(red_flags),
+        "amber_count": len(amber_flags),
+        "max_cps": round(max_cps, 2),
+        "max_cpl": max_cpl,
+    }
+    summary = (
+        f"E1 GATE: {status} (exit_code={exit_code}) | "
+        f"RED={len(red_flags)} | AMBER-SPOT={len(amber_flags)} | "
+        f"Dialogues PL={len(pl_dialogues)}/EN={len(en_dialogues)} | "
+        f"max_CPS={metrics['max_cps']} | max_CPL={max_cpl}"
+    )
+    return {
+        "status": status,
+        "exit_code": exit_code,
+        "red_flags": red_flags,
+        "amber_flags": amber_flags,
+        "metrics": metrics,
+        "summary": summary,
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Offline E1 Quality Gate for AVT pipeline artifacts (0.00 PLN).")
+    parser.add_argument("--events", required=True, help="Path to episode *_events.jsonl")
+    parser.add_argument("--pl", required=True, help="Path to final Polish *.ass / *.srt subtitles")
+    parser.add_argument("--en", required=True, help="Path to source English *.en.ass / *.srt subtitles")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON report to stdout")
+    args = parser.parse_args(argv)
+
+    result = evaluate_episode_e1(args.events, args.pl, args.en)
+    if args.as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(result["summary"])
+        for flag in result["red_flags"]:
+            print(f"[RED] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
+        for flag in result["amber_flags"]:
+            print(f"[AMBER-SPOT] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
+    return int(result["exit_code"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
