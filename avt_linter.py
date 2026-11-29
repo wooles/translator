@@ -6700,11 +6700,31 @@ class EpisodeQualityGate:
 
                 attr_map = {}
                 for block in individual_blocks:
-                    tokens = re.findall(r"\\[a-zA-Z0-9]+(?:\([^)]*\)|&H[0-9a-fA-F]+&|[0-9.]+|[^\\}]*)", "\\" + block.lstrip("\\"))
+                    if not block or not block.strip():
+                        continue
+                    normalized_block = "\\" + block.lstrip("\\")
+                    tokens = []
+                    cur = []
+                    paren_depth = 0
+                    for ch in normalized_block:
+                        if ch == "\\" and paren_depth == 0:
+                            if cur:
+                                tokens.append("".join(cur))
+                            cur = [ch]
+                        else:
+                            cur.append(ch)
+                            if ch == "(":
+                                paren_depth += 1
+                            elif ch == ")" and paren_depth > 0:
+                                paren_depth -= 1
+                    if cur:
+                        tokens.append("".join(cur))
                     for tok in tokens:
                         m_key = re.match(r"^(\\[a-zA-Z0-9]+)", tok)
                         if m_key:
                             key = m_key.group(1).lower()
+                            if key == "\\t":
+                                key = f"\\t#{len(attr_map)}"
                             attr_map[key] = tok
 
                 sorted_tokens = sorted(attr_map.values(), key=_get_priority)
