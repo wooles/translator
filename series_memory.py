@@ -6378,14 +6378,49 @@ class SeriesBible:
                 "cesarzowa", "cesarz", "królowa", "król", "księżniczka", "książę", "pani", "pan",
                 "córka", "syn", "wielki", "wielka", "mistrz", "mistrzyni", "generał"
             }
-            _INSTITUTIONAL_TITLE_NOUNS = frozenset({
-                "dom", "domu", "dwór", "dworu", "pałac", "pałacu", "zamek", "zamku",
-                "klan", "klanu", "ród", "rodu", "pawilon", "pawilonu", "królestwo", "królestwa",
-                "cesarstwo", "cesarstwa", "prowincja", "prowincji", "stolica", "stolicy",
-                "świątynia", "świątyni", "akademia", "akademii", "gildia", "gildii",
-                "zakon", "zakonu", "wieża", "wieży", "twierdza", "twierdzy", "miasto", "miasta",
-                "ogród", "ogrodu", "brama", "bramy", "szkoła", "szkoły", "klub", "klubu"
-            })
+            _INSTITUTIONAL_TITLE_RE = re.compile(
+                r"^(?:"
+                r"dom(?:u|owi|em|ie|y|ów|om|ami|ach)?|"
+                r"dwór|dwor(?:u|owi|em|ze|y|ów|om|ami|ach)|"
+                r"pałac(?:u|owi|em|e|ów|om|ami|ach)?|"
+                r"zamek|zamk(?:u|owi|iem|i|ów|om|ami|ach)|"
+                r"klan(?:u|owi|em|ie|y|ów|om|ami|ach)?|"
+                r"ród|rod(?:u|owi|em|zie|y|ów|om|ami|ach)|"
+                r"pawilon(?:u|owi|em|ie|y|ów|om|ami|ach)?|"
+                r"królestw(?:o|a|u|em|ie|ach|ami|om)?|"
+                r"cesarstw(?:o|a|u|em|ie|ach|ami|om)?|"
+                r"imperi(?:um|a|ów|om|ami|ach)|"
+                r"prowincj(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"stolic(?:a|y|ę|ą|e|ach|ami|om)|"
+                r"świątyni(?:a|ę|ą|e|ach|ami|om)?|świątyń|"
+                r"akademi(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"gildi(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"zakon(?:u|owi|em|ie|y|ów|om|ami|ach)?|"
+                r"wież(?:a|y|ę|ą|e|ach|ami|om)?|"
+                r"twierdz(?:a|y|ę|ą|e|ach|ami|om)?|"
+                r"miast(?:o|a|u|em|ach|ami|om)?|mieście|"
+                r"ogród|ogrod(?:u|owi|em|zie|y|ów|om|ami|ach)|"
+                r"bram(?:a|y|ie|ę|ą|ach|ami|om)?|"
+                r"szkoł(?:a|y|ę|ą|ach|ami|om)|szkole|szkół|"
+                r"klub(?:u|owi|em|ie|y|ów|om|ami|ach)?|"
+                r"korporacj(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"flot(?:a|y|ę|ą|cie|ach|ami|om)|"
+                r"baz(?:a|y|ie|ę|ą|ach|ami|om)|"
+                r"stacj(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"federacj(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"dywizj(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"oddział(?:u|owi|em|y|ów|om|ami|ach)?|oddziale|"
+                r"instytut(?:u|owi|em|cie|y|ów|om|ami|ach)?|"
+                r"kompani(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"armi(?:a|i|ę|ą|e|ach|ami|om)|"
+                r"legion(?:u|owi|em|ie|y|ów|om|ami|ach)?|"
+                r"sekt(?:a|y|ę|ą|cie|ach|ami|om)|"
+                r"rząd(?:u|owi|em|zie|y|ów|om|ami|ach)?|"
+                r"senat(?:u|owi|em|cie|y|ów|om|ami|ach)?|"
+                r"rad(?:a|y|zie|ę|ą|ach|ami|om)"
+                r")$",
+                re.IGNORECASE,
+            )
             locational_glossary_tokens = set()
             for _gk, _gv in combined_terms.items():
                 _gv_str = str(_gv).strip()
@@ -6394,7 +6429,7 @@ class SeriesBible:
                     for w in _gv_str.split()
                 ]
                 _gv_words = [w for w in _gv_words if w]
-                if (_gv_words and _gv_words[0] in _INSTITUTIONAL_TITLE_NOUNS) or self.is_non_character_entity(_gv_str):
+                if (_gv_words and _INSTITUTIONAL_TITLE_RE.match(_gv_words[0])) or self.is_non_character_entity(_gv_str):
                     locational_glossary_tokens.update(_gv_words)
 
             for t_key, t_val in combined_terms.items():
@@ -6407,7 +6442,7 @@ class SeriesBible:
                     for tok in val_toks[1:]
                 ]
                 is_title_phrase = (val_first_tok in title_female_markers or val_first_tok in title_male_markers)
-                if is_title_phrase and any(rt in _INSTITUTIONAL_TITLE_NOUNS for rt in val_rest_low if rt):
+                if is_title_phrase and any(_INSTITUTIONAL_TITLE_RE.match(rt) for rt in val_rest_low if rt):
                     continue
                 
                 det_gender = None
@@ -6431,7 +6466,7 @@ class SeriesBible:
                             or tok_low in COLLECTIVE_LABELS
                             or tok_low in INHERENT_FEMALE_NOUNS
                             or tok_low in INHERENT_MALE_NOUNS
-                            or tok_low in _INSTITUTIONAL_TITLE_NOUNS
+                            or bool(_INSTITUTIONAL_TITLE_RE.match(tok_low))
                             or tok_low in locational_glossary_tokens
                             or self.is_non_character_entity(tok_clean)
                         ):
