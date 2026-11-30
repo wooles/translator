@@ -21,6 +21,39 @@ _ASS_BLOCK_RE = re.compile(r"\{[^}]*\}")
 _HTML_ITALIC_RE = re.compile(r"</?i>", re.IGNORECASE)
 _QUOTE_MASK_RE = re.compile(r"„[^”]*”|\"[^\"]*\"")
 _HZ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*Hz", re.IGNORECASE)
+_CLUTTER_WORDS = frozenset(
+    {
+        "och",
+        "uch",
+        "uh",
+        "ah",
+        "ugh",
+        "gah",
+        "hmph",
+        "hmpf",
+        "tsk",
+        "fu",
+        "pff",
+        "uff",
+        "uf",
+        "ech",
+        "guh",
+        "ku",
+        "eh",
+        "oh",
+    }
+)
+
+
+def _is_isolated_paralinguistic_clutter(orig_en: str, translated_pl: str, is_sign: bool = False) -> bool:
+    """Matches translator.is_isolated_paralinguistic_clutter for Z1-pure dropped-line detection."""
+    if is_sign:
+        return False
+    pl_clean = re.sub(r"[\s\"'«»„”!?.…]+", "", _ASS_BLOCK_RE.sub("", translated_pl or "")).lower()
+    en_clean = re.sub(r"[\s\"'«»„”!?.…]+", "", _ASS_BLOCK_RE.sub("", orig_en or "")).lower()
+    if pl_clean in _CLUTTER_WORDS and (not en_clean or en_clean in _CLUTTER_WORDS or len(en_clean) <= 4):
+        return True
+    return False
 
 _PRESENT_LAM_EXCEPTIONS = frozenset(
     {
@@ -201,6 +234,7 @@ def evaluate_episode_e1(
     profiler_genders: Dict[str, Tuple[str, str]] = {}
     bible_genders: Dict[str, Tuple[str, str]] = {}
     bible_records: Dict[str, Dict[str, Any]] = {}
+    bible_alias_p0_gender: Dict[str, str] = {}
     anonymous_ratio: Optional[float] = None
     f0_by_batch_local: Dict[Tuple[Any, str], float] = {}
     line_evolutions: Dict[int, Dict[str, Any]] = {}
@@ -239,8 +273,15 @@ def evaluate_episode_e1(
                     cname = str(char_name).strip()
                     gen = str(char_data.get("gender") or "").strip().upper()
                     bible_records[cname.lower()] = char_data
+                    is_p0_rec = (char_data.get("priority") == "P0") or bool(char_data.get("has_verified_gender"))
                     if cname and gen in ("MALE", "FEMALE"):
                         bible_genders[cname.lower()] = (cname, gen)
+                        if is_p0_rec:
+                            bible_alias_p0_gender[cname.lower()] = gen
+                            for al in char_data.get("aliases") or []:
+                                al_str = str(al).strip().lower()
+                                if al_str:
+                                    bible_alias_p0_gender[al_str] = gen
         elif stage == "scene_discourse":
             sd_sum = payload.get("episode_scene_genders_summary") or {}
             if "anonymous_ratio" in sd_sum and sd_sum["anonymous_ratio"] is not None:
@@ -261,15 +302,30 @@ def evaluate_episode_e1(
                 except (TypeError, ValueError):
                     pass
 
+    dropped_clutter_count = 0
+    for le in line_evolutions.values():
+        if not bool(le.get("is_sign")) and not bool(le.get("is_song")):
+            orig_en_txt = str(le.get("en_text") or "")
+            tr_pl_txt = str(le.get("linter_pl") or le.get("phase2_pl") or le.get("phase1_pl") or "")
+            if _is_isolated_paralinguistic_clutter(orig_en_txt, tr_pl_txt, is_sign=False):
+                dropped_clutter_count += 1
+
     # RED 1: LINE_COUNT_MISMATCH
-    if len(pl_dialogues) != len(en_dialogues):
+    expected_pl_count = len(en_dialogues) - dropped_clutter_count
+    is_count_ok = (len(pl_dialogues) == len(en_dialogues)) or (
+        dropped_clutter_count > 0 and len(pl_dialogues) == expected_pl_count
+    )
+    if not is_count_ok:
         red_flags.append(
             {
                 "code": "LINE_COUNT_MISMATCH",
                 "line_id": None,
                 "ass_idx": None,
-                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)}",
-                "detail": f"Dialogue event count mismatch between PL ({len(pl_dialogues)}) and EN ({len(en_dialogues)}).",
+                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)} (clutter_dropped={dropped_clutter_count})",
+                "detail": (
+                    f"Dialogue event count mismatch between PL ({len(pl_dialogues)}) and "
+                    f"EN ({len(en_dialogues)}, expected={expected_pl_count} after clutter_dropped={dropped_clutter_count})."
+                ),
             }
         )
 
@@ -342,12 +398,27 @@ def evaluate_episode_e1(
         if f0_hz is None:
             f0_hz = _extract_f0_hz(str(le.get("whisper_tags") or ""))
         tel_upper = tel.upper()
-        first_seg = tel_upper.split("|", 1)[0]
-        tel_is_fem = (
-            ("MÓWCA" in first_seg or "MOWCA" in first_seg)
-            and ("KOBIETA" in first_seg or "FEMININE" in first_seg or "FEMALE" in first_seg)
+        speaker_segs = [
+            seg for seg in tel_upper.split("|")
+            if ("MÓWCA" in seg or "MOWCA" in seg)
+        ]
+        tel_is_fem = any(
+            ("KOBIETA" in seg or "FEMININE" in seg or "FEMALE" in seg)
+            for seg in speaker_segs
         )
-        if f0_hz is not None and f0_hz <= 135.0 and tel_is_fem and "p0" not in src_tag and "bible" not in src_tag:
+        legacy_p0_female = False
+        if not src_tag and tel_is_fem:
+            cand_names: List[str] = []
+            for raw_n in (le.get("actor"), le.get("raw_actor")):
+                if raw_n and str(raw_n).strip():
+                    cand_names.append(str(raw_n).strip().lower())
+            for seg in speaker_segs:
+                m_spk = re.search(r"M[ÓO]WCA\s*:\s*([^(\]|]+)", seg)
+                if m_spk and m_spk.group(1).strip():
+                    cand_names.append(m_spk.group(1).strip().lower())
+            legacy_p0_female = any(bible_alias_p0_gender.get(cn) == "FEMALE" for cn in cand_names)
+        has_p0_protection = ("p0" in src_tag or "bible" in src_tag) or legacy_p0_female
+        if f0_hz is not None and f0_hz <= 135.0 and tel_is_fem and not has_p0_protection:
             red_flags.append(
                 {
                     "code": "F0_FEMININE_CONFLICT",
@@ -552,6 +623,7 @@ def evaluate_episode_e1(
     metrics = {
         "pl_dialogue_count": len(pl_dialogues),
         "en_dialogue_count": len(en_dialogues),
+        "dropped_clutter_count": dropped_clutter_count,
         "anonymous_ratio": anonymous_ratio,
         "red_count": len(red_flags),
         "amber_count": len(amber_flags),
