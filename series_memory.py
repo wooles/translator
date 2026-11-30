@@ -6431,6 +6431,43 @@ class SeriesBible:
                 _gv_words = [w for w in _gv_words if w]
                 if (_gv_words and _INSTITUTIONAL_TITLE_RE.match(_gv_words[0])) or self.is_non_character_entity(_gv_str):
                     locational_glossary_tokens.update(_gv_words)
+                elif (
+                    _gv_words
+                    and (_gv_words[0] in title_female_markers or _gv_words[0] in title_male_markers)
+                    and any(_INSTITUTIONAL_TITLE_RE.match(rt) for rt in _gv_words[1:])
+                ):
+                    locational_glossary_tokens.update(_gv_words[1:])
+
+            relation_entity_low: Set[str] = set()
+            for _rel_src in (
+                self.data.get("relationships") or {},
+                self.data.get("relations") or {},
+                getattr(self, "relations", None) or {},
+                self.data.get("characters") or {},
+            ):
+                if isinstance(_rel_src, dict):
+                    for _rk in _rel_src.keys():
+                        if isinstance(_rk, str) and "->" in _rk:
+                            for _rp in _rk.split("->"):
+                                _rc = extract_clean_speaker_name(_rp).strip().lower()
+                                if _rc:
+                                    relation_entity_low.add(_rc)
+                                _rr = _rp.strip().lower()
+                                if _rr:
+                                    relation_entity_low.add(_rr)
+
+            bare_person_glossary_low: Set[str] = set()
+            for _gk, _gv in combined_terms.items():
+                _gk_str = str(_gk or "").strip()
+                _gv_str = str(_gv or "").strip()
+                if (
+                    _gk_str
+                    and len(_gk_str.split()) == 1
+                    and _gk_str.lower() == _gv_str.lower()
+                    and not _INSTITUTIONAL_TITLE_RE.match(_gk_str.lower())
+                    and not self.is_non_character_entity(_gk_str)
+                ):
+                    bare_person_glossary_low.add(_gk_str.lower())
 
             for t_key, t_val in combined_terms.items():
                 val_str = str(t_val).strip()
@@ -6502,6 +6539,37 @@ class SeriesBible:
                             d_tok = generate_polish_name_declension(c_tok, det_gender)
                             d_tok["gender"] = det_gender
                             self.data["declensions"][c_tok] = d_tok
+
+            # OBS-43 (12.2.9): Trwały purge historycznych fantomów instytucjonalnych i lokacyjnych wyłącznie w RAM (T4)
+            for c_name in list(self.data.get("characters", {}).keys()):
+                if "->" in c_name:
+                    continue
+                c_clean = extract_clean_speaker_name(str(c_name)).strip()
+                if len(c_clean.split()) != 1:
+                    continue
+                c_low = c_clean.lower()
+                c_rec = self.data["characters"].get(c_name)
+                is_anilist = (
+                    isinstance(c_rec, dict)
+                    and str(c_rec.get("source") or "").strip().lower() == "anilist"
+                )
+                is_inst_noun = bool(_INSTITUTIONAL_TITLE_RE.match(c_low))
+                is_loc_phantom = (
+                    (c_low in locational_glossary_tokens)
+                    and not is_anilist
+                    and (c_low not in relation_entity_low)
+                    and (c_low not in bare_person_glossary_low)
+                )
+                if (is_inst_noun and not is_anilist and c_low not in relation_entity_low) or is_loc_phantom:
+                    del self.data["characters"][c_name]
+                    if isinstance(self.data.get("declensions"), dict):
+                        self.data["declensions"].pop(c_name, None)
+                        if c_clean != c_name:
+                            self.data["declensions"].pop(c_clean, None)
+                    if isinstance(self.data.get("entity_categories"), dict):
+                        self.data["entity_categories"].pop(c_name, None)
+                        if c_clean != c_name:
+                            self.data["entity_categories"].pop(c_clean, None)
 
             # -------------------------------------------------------------
             # 0e. Generalizowana korekta płci rodzica w RAM (OBS-01 / B6)
