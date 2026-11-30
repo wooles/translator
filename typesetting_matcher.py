@@ -112,6 +112,17 @@ class TypesettingColorMatcher:
 
         return None
 
+    _PL_ASCII_TRANS = str.maketrans("ąćęłńóśźż", "acelnoszz")
+    _REGION_NOISE_WORDS = frozenset({"rog", "rogu", "czesc", "czesci", "ekranu", "corner", "part", "side", "of", "the", "screen"})
+
+    @classmethod
+    def _normalize_region_key(cls, region: Optional[str]) -> str:
+        """Normalizes Polish diacritics, separators, and filler nouns into canonical alignment keys."""
+        txt = (region or "").lower().strip().translate(cls._PL_ASCII_TRANS)
+        txt = re.sub(r"[-/\s]+", "_", txt)
+        tokens = [t for t in txt.split("_") if t and t not in cls._REGION_NOISE_WORDS]
+        return "_".join(tokens)
+
     @classmethod
     def calculate_optimal_sign_position(cls, sign_type: str = "sign", region: Optional[str] = None) -> str:
         """
@@ -120,22 +131,26 @@ class TypesettingColorMatcher:
         without clipping or rendering off-screen regardless of PlayResX/Y.
         """
         st = (sign_type or "").lower()
-        reg = (region or "").lower().strip()
+        reg = cls._normalize_region_key(region)
 
-        # 1. Exact Quadrant Mapping (Typesetting Proximity - Resolution Independent)
-        if reg in ["bottom_right", "right_bottom", "br", "dolny_prawy", "prawy_dolny"]:
+        # 1. Exact Quadrant Mapping (Typesetting Proximity - Resolution Independent, all 9 \an1..\an9)
+        if reg in ("bottom_right", "right_bottom", "br", "dolny_prawy", "prawy_dolny", "dol_prawy", "prawy_dol"):
             return r"{\an3}"
-        elif reg in ["bottom_left", "left_bottom", "bl", "dolny_lewy", "lewy_dolny"]:
+        elif reg in ("bottom_left", "left_bottom", "bl", "dolny_lewy", "lewy_dolny", "dol_lewy", "lewy_dol"):
             return r"{\an1}"
-        elif reg in ["top_right", "right_top", "tr", "gorny_prawy", "prawy_gorny"]:
+        elif reg in ("top_right", "right_top", "tr", "gorny_prawy", "prawy_gorny", "gora_prawy", "prawy_gora"):
             return r"{\an9}"
-        elif reg in ["top_left", "left_top", "tl", "gorny_lewy", "lewy_gorny"]:
+        elif reg in ("top_left", "left_top", "tl", "gorny_lewy", "lewy_gorny", "gora_lewy", "lewy_gora"):
             return r"{\an7}"
-        elif reg in ["center", "srodek", "middle"]:
+        elif reg in ("middle_left", "center_left", "left_center", "left_middle", "left", "ml", "lewy", "lewa", "lewy_srodek", "srodek_lewy", "srodkowy_lewy"):
+            return r"{\an4}"
+        elif reg in ("middle_right", "center_right", "right_center", "right_middle", "right", "mr", "prawy", "prawa", "prawy_srodek", "srodek_prawy", "srodkowy_prawy"):
+            return r"{\an6}"
+        elif reg in ("center", "srodek", "middle", "middle_center", "center_middle", "centralny", "centralna", "centrum", "c"):
             return r"{\an5}"
-        elif reg in ["bottom_center", "bottom", "dol", "dolny"]:
+        elif reg in ("bottom_center", "bottom_middle", "bottom", "bc", "dol", "dolny", "dolny_srodek", "srodek_dolny", "dol_srodek", "srodek_dol"):
             return r"{\an2}"
-        elif reg in ["top_center", "top", "gora", "gorny"]:
+        elif reg in ("top_center", "top_middle", "top", "tc", "gora", "gorny", "gorny_srodek", "srodek_gorny", "gora_srodek", "srodek_gora"):
             return r"{\an8}"
 
         # 2. Fallback based on semantic sign type
