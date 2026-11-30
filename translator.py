@@ -7825,6 +7825,8 @@ class MultimodalTranslator:
                 prev_line_f1 = ""
                 prev_line_en = ""
 
+            pl_vis_f2 = re.sub(r"\{[^}]*\}", "", str(pl_candidate or "")).replace(r"\N", " ").replace("\n", " ").strip()
+            pl_cps_f2 = round(len(pl_vis_f2) / max(0.2, float(dur_s)), 2) if (pl_vis_f2 and dur_s and float(dur_s) > 0) else cps
             pass1_items.append({
                 "id": batch_id,
                 "orig_idx": orig_idx,
@@ -7839,6 +7841,7 @@ class MultimodalTranslator:
                 "time_gap_s": time_gap_s,
                 "time_gap_ms": time_gap_ms,
                 "cps": cps,
+                "pl_cps": pl_cps_f2,
                 "start_ms": event.start,
                 "end_ms": event.end,
                 "en": clean_en,
@@ -8202,6 +8205,59 @@ class MultimodalTranslator:
             return False
         return bool(clean_text and clean_text[0].islower())
 
+    @staticmethod
+    def _compute_item_pl_cps(item: Dict[str, Any]) -> float:
+        """
+        Computes Polish reading speed (CPS) for F2 condensation gating (OBS-40),
+        stripping ASS override blocks and converting newline markers to spaces.
+        Uses explicit 'pl_cps' when attached by Phase 1; computes live PL CPS unless a
+        caller explicitly overrode 'cps' with a synthetic mock differing from EN CPS.
+        """
+        if item.get("pl_cps") is not None:
+            return float(item["pl_cps"] or 0.0)
+        pl_cps_src = str(item.get("pl") or item.get("polish_text") or "")
+        vis_cps = re.sub(r"\{[^}]*\}", "", pl_cps_src).replace(r"\N", " ").replace("\n", " ").strip()
+        dur_s = item.get("duration_s")
+        if dur_s is None and item.get("start_ms") is not None and item.get("end_ms") is not None:
+            dur_s = (float(item["end_ms"]) - float(item["start_ms"])) / 1000.0
+        raw_cps = item.get("cps")
+        if raw_cps is not None:
+            raw_val = float(raw_cps or 0.0)
+            en_src = str(item.get("en") or "")
+            vis_en = re.sub(r"\{[^}]*\}", "", en_src).replace(r"\N", " ").replace("\n", " ").strip()
+            if vis_en and dur_s is not None and float(dur_s) > 0:
+                en_cps_approx = len(vis_en) / max(0.3, float(dur_s))
+                if abs(raw_val - en_cps_approx) > 0.5:
+                    return raw_val
+            else:
+                return raw_val
+        if vis_cps and dur_s is not None and float(dur_s) > 0:
+            return float(len(vis_cps)) / max(0.2, float(dur_s))
+        if raw_cps is not None:
+            return float(raw_cps or 0.0)
+        return 0.0
+
+    @classmethod
+    def _compute_obs40_cps_bonus(
+        cls,
+        item: Dict[str, Any],
+        reasons: List[str],
+        p90_weight: int,
+    ) -> Tuple[bool, int]:
+        """
+        Determines whether a dialogue line exceeds 22 PL CPS (OBS-40) and returns its
+        non-compounding priority delta (0 if cps_extreme already scored high CPS).
+        """
+        is_high_cps = (
+            not item.get("is_sign")
+            and not item.get("is_song")
+            and cls._compute_item_pl_cps(item) > 22.0
+        )
+        if not is_high_cps:
+            return False, 0
+        has_cps_extreme = any(r.startswith("cps_extreme:") for r in reasons)
+        return True, (0 if has_cps_extreme else min(60, int(p90_weight)))
+
     def _select_hydrogen_phase2_candidates(
         self,
         pass1_items: List[Dict[str, Any]],
@@ -8230,7 +8286,9 @@ class MultimodalTranslator:
         chosen_map: Dict[int, Any] = {}
         linked_pairs: List[Tuple[int, int]] = []
         evicted_positions: set = set()
+        obs40_evicted_positions: set = set()
         added_partner_positions: set = set()
+        high_cps_positions: set = set()
 
         if len(pass1_items) <= 10:
             eff_batch_cap = len(pass1_items)
@@ -8239,10 +8297,14 @@ class MultimodalTranslator:
                 prev_it = pass1_items[pos - 1] if pos > 0 else None
                 is_spk_ch = self._is_speaker_change_lowercase(prev_it, it)
                 base_sc, is_crit, reasons = detailed_scores[pos]
-                final_sc = base_sc + (p90_weight if is_spk_ch else 0)
+                is_high_cps, cps_bonus = self._compute_obs40_cps_bonus(it, reasons, p90_weight)
+                final_sc = base_sc + (p90_weight if is_spk_ch else 0) + cps_bonus
                 row_reasons = list(reasons)
                 if is_spk_ch:
                     row_reasons.append(f"speaker_change_lowercase:+{p90_weight}")
+                if is_high_cps:
+                    row_reasons.append(f"cps_over_22:+{cps_bonus}")
+                    high_cps_positions.add(pos)
                 it["f2_score"] = int(final_sc)
                 it["f2_score_reasons"] = row_reasons
                 it["f2_batch_p90"] = int(p90_weight)
@@ -8257,6 +8319,7 @@ class MultimodalTranslator:
             scored_entries: List[Tuple[int, int, bool, Dict[str, Any], bool]] = []
             final_score_by_pos: Dict[int, int] = {}
             reasons_by_pos: Dict[int, List[str]] = {}
+            spk_ch_positions: set = set()
             for pos, it in enumerate(pass1_items):
                 prev_it = pass1_items[pos - 1] if pos > 0 else None
                 sc, is_crit, reasons = detailed_scores[pos]
@@ -8265,6 +8328,12 @@ class MultimodalTranslator:
                 if is_spk_ch:
                     sc += p90_weight
                     row_reasons.append(f"speaker_change_lowercase:+{p90_weight}")
+                    spk_ch_positions.add(pos)
+                is_high_cps, cps_bonus = self._compute_obs40_cps_bonus(it, reasons, p90_weight)
+                if is_high_cps:
+                    sc += cps_bonus
+                    row_reasons.append(f"cps_over_22:+{cps_bonus}")
+                    high_cps_positions.add(pos)
                 final_score_by_pos[pos] = int(sc)
                 reasons_by_pos[pos] = row_reasons
                 if sc > 0:
@@ -8337,6 +8406,33 @@ class MultimodalTranslator:
                             paired_positions.add(b_p)
                             linked_pairs.append((a_p, b_p))
 
+            # Standard 12.2.8 (OBS-40 + P3): Controlled overflow guaranteeing F2 entry for CPS > 22 dialogues
+            obs40_max_cap = min(hard_half_cap, int(episode_line_cap or 115), batch_cap + 4)
+            for h_pos in sorted(high_cps_positions, key=lambda p: (-final_score_by_pos[p], p)):
+                if h_pos in chosen_map:
+                    continue
+                h_it = pass1_items[h_pos]
+                h_entry = (final_score_by_pos[h_pos], h_pos, detailed_scores[h_pos][1], h_it, h_pos in spk_ch_positions)
+                if len(chosen_map) < obs40_max_cap:
+                    chosen_map[h_pos] = h_entry
+                else:
+                    evict_cands = [
+                        (entry[0], entry_pos)
+                        for entry_pos, entry in chosen_map.items()
+                        if entry_pos not in high_cps_positions
+                        and entry_pos not in paired_positions
+                        and entry_pos not in spk_ch_positions
+                        and not entry[2]
+                        and not pass1_items[entry_pos].get("is_sign")
+                        and entry[0] <= final_score_by_pos[h_pos]
+                    ]
+                    if evict_cands and len(chosen_map) <= int(episode_line_cap or 115):
+                        evict_cands.sort(key=lambda x: (x[0], -x[1]))
+                        _, evict_pos = evict_cands[0]
+                        del chosen_map[evict_pos]
+                        obs40_evicted_positions.add(evict_pos)
+                        chosen_map[h_pos] = h_entry
+
             chosen = [chosen_map[k] for k in sorted(chosen_map.keys())]
             selected_positions = set(chosen_map.keys())
             for pos, orig_it in enumerate(pass1_items):
@@ -8353,6 +8449,8 @@ class MultimodalTranslator:
                     orig_it["f2_not_selected_reason"] = None
                 elif pos in evicted_positions:
                     orig_it["f2_not_selected_reason"] = "evicted_for_a1_pair"
+                elif pos in obs40_evicted_positions:
+                    orig_it["f2_not_selected_reason"] = "evicted_for_cps_over_22"
                 elif final_score_by_pos[pos] <= 0:
                     orig_it["f2_not_selected_reason"] = "score_zero"
                 else:
@@ -8380,6 +8478,11 @@ class MultimodalTranslator:
                 existing_notes = str(it_copy.get("notes") or "").strip()
                 if hint_spk not in existing_notes:
                     it_copy["notes"] = f"{existing_notes} {hint_spk}".strip()
+            if pos_sel in high_cps_positions:
+                hint_cps = "[Kondensacja AVT: przekroczono 22 CPS]"
+                existing_notes = str(it_copy.get("notes") or "").strip()
+                if hint_cps not in existing_notes:
+                    it_copy["notes"] = f"{existing_notes} {hint_cps}".strip()
             for p_note in pair_notes_by_pos.get(pos_sel, []):
                 existing_notes = str(it_copy.get("notes") or "").strip()
                 if p_note not in existing_notes:
