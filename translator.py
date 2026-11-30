@@ -249,6 +249,120 @@ def _resolve_bible_path(title_or_path: str, storage_dir: Optional[Union[Path, st
     return bible._resolve_bible_path()
 
 
+_PROFILER_TITLE_CONFLICT_PREFIXES = (
+    "lady", "consort", "concubine", "lord", "master", "sir", "duke",
+    "duchess", "prince", "princess", "king", "queen", "emperor", "empress",
+    "saint", "general", "grandmaster", "archmage", "captain", "commander",
+    "professor", "doctor", "madam", "madame",
+)
+
+_DOUBLE_OR_BROKEN_TITLE_FIRST = (
+    r"(?:małżonk[aąięey]?|pani[aąęey]?|panie|lady|lord(?:a|owi|em|zie)?|"
+    r"młod[aąeęy]|starsz[aąeęy]|księżniczk[aąięey]?|królow[aąeęyj]?|"
+    r"generał(?:a|owi|em|e)?|cesarzow[aąeęyj]?|nałożnic[aąeęyi]?|"
+    r"mistrz(?:a|owi|em)?|książę|księci[au])"
+)
+_DOUBLE_OR_BROKEN_TITLE_SECOND = (
+    r"(?:Małżonka|Księżniczka|Król|Królowa|Cesarz|Cesarzowa|Generał|"
+    r"Lord|Mistrz|Mistrzyni|Kapłanka|Bogini|Bóg|Sierżant|Profesor|Doktor|Lady)"
+)
+_DOUBLE_OR_BROKEN_TITLE_GUARD_RE = re.compile(
+    rf"\b(?i:{_DOUBLE_OR_BROKEN_TITLE_FIRST})\s+{_DOUBLE_OR_BROKEN_TITLE_SECOND}\b"
+)
+
+
+def _has_broken_or_doubled_title(text: str) -> bool:
+    """Detects collided or doubled honorific titles across inline ASS breaks."""
+    if not text or not isinstance(text, str):
+        return False
+    norm = re.sub(r"\{[^}]*\}", "", text).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    return bool(_DOUBLE_OR_BROKEN_TITLE_GUARD_RE.search(norm))
+
+
+def _extract_glossary_pair(entry: Any) -> Tuple[str, str]:
+    term_en = getattr(entry, "term_en", None) if not isinstance(entry, dict) else entry.get("term_en")
+    trans_pl = getattr(entry, "translation_pl", None) if not isinstance(entry, dict) else entry.get("translation_pl")
+    return str(term_en or "").strip(), str(trans_pl or "").strip()
+
+
+def _is_profiler_bare_title_conflict(term_en: str, trans_pl: str, authoritative_keys_low: set) -> bool:
+    """Skips single-word profiler entries whose prefixed title collides with authoritative entries."""
+    if not term_en or not trans_pl or not authoritative_keys_low:
+        return False
+    if " " in term_en or "\t" in term_en:
+        return False
+    t_low = term_en.lower()
+    if not (trans_pl.lower().endswith(" " + t_low) and len(trans_pl) > len(term_en) + 1):
+        return False
+    if t_low in authoritative_keys_low:
+        return True
+    suffix = " " + t_low
+    for cg_k in authoritative_keys_low:
+        if cg_k.endswith(suffix):
+            lead = cg_k[: -len(suffix)].strip()
+            if lead in _PROFILER_TITLE_CONFLICT_PREFIXES:
+                return True
+    return False
+
+
+def _build_authoritative_glossary_entries(
+    combined_glossary: Optional[Dict[str, str]] = None,
+    episode_profile: Optional[Any] = None,
+    series_bible: Optional[Any] = None,
+    existing_entries: Optional[List[Any]] = None,
+) -> List[Dict[str, str]]:
+    """
+    Builds locked glossary entries following the strict 4-tier authority order:
+    combined_glossary (Canon > Bible > Profiler > User + locks) -> existing_entries /
+    series_bible -> remaining non-conflicting episode_profile.glossary entries.
+    """
+    entries: List[Dict[str, str]] = []
+    seen_keys_low: set = set()
+    cg_keys_low: set = set()
+
+    def _append_entry(term_en: str, trans_pl: str) -> None:
+        if not term_en or not trans_pl:
+            return
+        k_low = term_en.lower()
+        if k_low not in seen_keys_low:
+            seen_keys_low.add(k_low)
+            entries.append({"term_en": term_en, "translation_pl": trans_pl})
+
+    if combined_glossary and isinstance(combined_glossary, dict):
+        cg_keys_low = {str(k).strip().lower() for k in combined_glossary if k and str(k).strip()}
+        for k, v in combined_glossary.items():
+            _append_entry(str(k or "").strip(), str(v or "").strip())
+
+    if existing_entries:
+        for g in existing_entries:
+            k_str, v_str = _extract_glossary_pair(g)
+            if not _is_profiler_bare_title_conflict(k_str, v_str, cg_keys_low):
+                _append_entry(k_str, v_str)
+
+    if series_bible is not None and getattr(series_bible, "data", None):
+        g_dict = series_bible.data.get("glossary", {})
+        if isinstance(g_dict, dict):
+            for k, v in g_dict.items():
+                k_str, v_str = str(k or "").strip(), str(v or "").strip()
+                if not _is_profiler_bare_title_conflict(k_str, v_str, cg_keys_low):
+                    _append_entry(k_str, v_str)
+
+    if episode_profile is not None:
+        prof_gloss = (
+            episode_profile.get("glossary")
+            if isinstance(episode_profile, dict)
+            else getattr(episode_profile, "glossary", None)
+        )
+        if prof_gloss:
+            for g in prof_gloss:
+                k_str, v_str = _extract_glossary_pair(g)
+                if _is_profiler_bare_title_conflict(k_str, v_str, cg_keys_low):
+                    continue
+                _append_entry(k_str, v_str)
+
+    return entries
+
+
 def enforce_locked_glossary_terms(
     en_text: str,
     candidate_pl: str,
@@ -331,17 +445,16 @@ def enforce_locked_glossary_terms(
         return re.sub(r"[aąeęioóuy]$", "", n)
 
     updated_pl = candidate_pl
-
+    normalized_entries: List[Tuple[str, str]] = []
     for g_entry in glossary_entries:
-        term_en = getattr(g_entry, "term_en", None) if not isinstance(g_entry, dict) else g_entry.get("term_en")
-        trans_pl = getattr(g_entry, "translation_pl", None) if not isinstance(g_entry, dict) else g_entry.get("translation_pl")
-        if not term_en or not trans_pl:
-            continue
-        term_en_str = str(term_en).strip()
-        trans_pl_str = str(trans_pl).strip()
-        if not term_en_str or not trans_pl_str:
-            continue
+        term_en_str, trans_pl_str = _extract_glossary_pair(g_entry)
+        if term_en_str and trans_pl_str:
+            normalized_entries.append((term_en_str, trans_pl_str))
+    normalized_entries.sort(key=lambda pair: -len(pair[0]))
 
+    satisfied_en_terms: List[str] = []
+
+    for term_en_str, trans_pl_str in normalized_entries:
         # 1. Dopasowanie term_en w en_text (odcięcie prefiksu tytularnego i dopasowanie lm)
         tokens_en = term_en_str.split()
         if len(tokens_en) > 1 and tokens_en[0].lower() in TITLE_PREFIXES:
@@ -404,25 +517,36 @@ def enforce_locked_glossary_terms(
                         return f"{noun_w} {canon_mid} {canon_gen}"
                     updated_pl = re.sub(three_word_pat, repl_3w, updated_pl, flags=re.IGNORECASE)
 
-        # 3. Fallback: ochrona formy z Fazy 1 (Standard 11.2.23 DEF-01 + Standard 11.2.27 DEF-05 dla wariantów)
-        if phase1_pl:
+        cand_low_curr = updated_pl.lower()
+        has_cand_curr = any(
+            v.lower() in cand_low_curr
+            or v.lower()[:max(4, len(v.lower()) - 2)] in cand_low_curr
+            or _term_preserved_in_candidate(updated_pl, v)
+            for v in pl_variants
+        )
+        term_en_low = term_en_str.lower()
+        if has_cand_curr and term_en_low not in satisfied_en_terms:
+            satisfied_en_terms.append(term_en_low)
+
+        is_subsumed_by_longer = any(
+            (term_en_low != sup_en)
+            and bool(re.search(rf"\b{re.escape(term_en_str)}\b", sup_en, re.IGNORECASE))
+            for sup_en in satisfied_en_terms
+        )
+
+        # 3. Fallback: ochrona formy z Fazy 1 (Standard 11.2.23 DEF-01 + 11.2.27 DEF-05 + 12.2.9 OBS-41 Z3)
+        if phase1_pl and not is_subsumed_by_longer:
             p1_low = phase1_pl.lower()
-            cand_low = updated_pl.lower()
             has_p1 = any(
                 v.lower() in p1_low
                 or v.lower()[:max(4, len(v.lower()) - 2)] in p1_low
                 or _term_preserved_in_candidate(phase1_pl, v)
                 for v in pl_variants
             )
-            has_cand = any(
-                v.lower() in cand_low
-                or v.lower()[:max(4, len(v.lower()) - 2)] in cand_low
-                or _term_preserved_in_candidate(updated_pl, v)
-                for v in pl_variants
-            )
-            if has_p1 and not has_cand:
+            if has_p1 and not has_cand_curr:
                 if not (has_variant_sep and re.search(r"[/;]", phase1_pl)):
-                    updated_pl = phase1_pl
+                    if not (_has_broken_or_doubled_title(phase1_pl) and not _has_broken_or_doubled_title(updated_pl)):
+                        updated_pl = phase1_pl
 
     return updated_pl
 
@@ -6697,19 +6821,12 @@ class MultimodalTranslator:
                 history_snapshot = list(history)
             lookback_history = list(history_snapshot[-8:])
 
-        # Hotfix 11.1.6 (Zadanie 1.1): Przygotowanie listy zablokowanych wpisów glosariusza
-        batch_glossary_items: List[Any] = []
-        if episode_profile and getattr(episode_profile, "glossary", None):
-            batch_glossary_items = list(episode_profile.glossary)
-        elif hasattr(self, "series_bible") and self.series_bible and getattr(self.series_bible, "data", None):
-            g_dict = self.series_bible.data.get("glossary", {})
-            if isinstance(g_dict, dict):
-                batch_glossary_items = [{"term_en": k, "translation_pl": v} for k, v in g_dict.items()]
-        if combined_glossary and isinstance(combined_glossary, dict):
-            known_terms = {getattr(g, "term_en", None) if not isinstance(g, dict) else g.get("term_en") for g in batch_glossary_items}
-            for k, v in combined_glossary.items():
-                if k not in known_terms:
-                    batch_glossary_items.append({"term_en": k, "translation_pl": v})
+        # Hotfix 11.1.6 / 12.2.9 (OBS-41 Z3): Autorytatywna hierarchia glosariusza (combined_glossary przed profilerem)
+        batch_glossary_items: List[Any] = _build_authoritative_glossary_entries(
+            combined_glossary=combined_glossary if isinstance(combined_glossary, dict) else None,
+            episode_profile=episode_profile,
+            series_bible=getattr(self, "series_bible", None),
+        )
 
         # 2. Extract 3-4 intelligent key video frames for the batch (Storyboard & Visual OCR)
         temp_frames: List[str] = []
@@ -9139,24 +9256,13 @@ class MultimodalTranslator:
                 refined_region_dict.update({r.id: r.screen_region for r in refined_lines if getattr(r, 'screen_region', None)})
                 refined_typesetting_dict.update({r.id: r.visual_typesetting for r in refined_lines if getattr(r, 'visual_typesetting', None)})
 
-                # Hotfix 11.1.6 (Zadanie 1.1 / E-11): Strażnik zablokowanej terminologii po Fazie 2
-                active_gloss_entries = list(batch_glossary_items) if 'batch_glossary_items' in locals() and batch_glossary_items else []
-                if not active_gloss_entries:
-                    if episode_profile and getattr(episode_profile, "glossary", None):
-                        active_gloss_entries = list(episode_profile.glossary)
-                    elif hasattr(self, "series_bible") and self.series_bible and getattr(self.series_bible, "data", None):
-                        g_dict = self.series_bible.data.get("glossary", {})
-                        if isinstance(g_dict, dict):
-                            active_gloss_entries = [{"term_en": k, "translation_pl": v} for k, v in g_dict.items()]
-                if combined_glossary:
-                    _existing_g_keys = {
-                        str(g.get("term_en") if isinstance(g, dict) else getattr(g, "term_en", "") or "").strip().lower()
-                        for g in active_gloss_entries
-                    }
-                    for _cg_k, _cg_v in combined_glossary.items():
-                        if _cg_k and str(_cg_k).strip().lower() not in _existing_g_keys:
-                            active_gloss_entries.append({"term_en": _cg_k, "translation_pl": _cg_v})
-                            _existing_g_keys.add(str(_cg_k).strip().lower())
+                # Hotfix 11.1.6 / 12.2.9 (OBS-41 Z3): Autorytatywny strażnik zablokowanej terminologii po Fazie 2
+                active_gloss_entries = _build_authoritative_glossary_entries(
+                    combined_glossary=combined_glossary if isinstance(combined_glossary, dict) else None,
+                    episode_profile=episode_profile,
+                    series_bible=getattr(self, "series_bible", None),
+                    existing_entries=batch_glossary_items if 'batch_glossary_items' in locals() and batch_glossary_items else None,
+                )
 
                 for r_line in refined_lines:
                     orig_item = next((it for it in pass1_items if it["id"] == r_line.id), None)
