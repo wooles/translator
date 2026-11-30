@@ -3228,6 +3228,57 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
     text = re.sub(r"[ \t]+", " ", text).strip()
     return text
 
+_POLISH_SENTENCE_END_ABBREV_RE = re.compile(
+    r"\b(?:np|prof|dr|mgr|inż|itd|itp|tj|tzn|ok|tys|mln|mld|godz|min|sek|ul|al|pl|św|cdn|ws|ds|nr)\.$",
+    re.IGNORECASE,
+)
+_GENERIC_CONTINUITY_SPEAKERS = frozenset({"", "unknown", "/", "postać", "postac", "narrator", "none", "text"})
+
+
+def _is_full_sentence_end(text: str) -> bool:
+    """Returns True iff text ends with full sentence punctuation, excluding ellipses and abbreviations."""
+    clean = re.sub(r"\{[^}]*\}", "", text or "").replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+    if not clean:
+        return False
+    stripped = clean.rstrip(" \"'»”)]")
+    if not stripped or stripped.endswith("…") or stripped.endswith(".."):
+        return False
+    if stripped.endswith(("!", "?")):
+        return True
+    if stripped.endswith(".") and not _POLISH_SENTENCE_END_ABBREV_RE.search(stripped):
+        return True
+    return False
+
+
+def _classify_dialogue_track(style: str, text: str = "") -> str:
+    """Separates top dialogue tracks from main/bottom tracks so interjections do not break sentence continuity."""
+    st_low = (style or "").lower()
+    if "top" in st_low or bool(re.search(r"\\an[789](?![0-9])", text or "")):
+        return "top"
+    return "bottom"
+
+
+def _should_capitalize_after_sentence_end(
+    curr_text: str,
+    curr_speaker: str,
+    curr_track: str,
+    last_ended_by_track: Dict[str, bool],
+    last_ended_by_speaker: Dict[str, bool],
+) -> bool:
+    """Determines whether a dialogue line starting with lowercase follows a full sentence end on the same track."""
+    if not curr_text or not isinstance(curr_text, str):
+        return False
+    m = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", curr_text)
+    rest = curr_text[len(m.group(1)):] if m else curr_text
+    if not rest or rest.startswith("...") or rest.startswith("…") or not rest[0].islower():
+        return False
+    spk_low = (curr_speaker or "").strip().lower()
+    if spk_low and spk_low not in _GENERIC_CONTINUITY_SPEAKERS:
+        if last_ended_by_speaker.get(spk_low) is False:
+            return False
+    return bool(last_ended_by_track.get(curr_track, False))
+
+
 def _capitalize_leading_dialogue_char(text: str) -> str:
     """
     Capitalizes the first alphabetic character after leading ASS override tags,
@@ -11215,6 +11266,8 @@ class MultimodalTranslator:
             playres_y = 1080
 
         dropped_prev_clutter = False
+        last_ended_by_track: Dict[str, bool] = {}
+        last_ended_by_speaker: Dict[str, bool] = {}
         for orig_idx, orig_event, _, ts_prefix in raw_all_entries:
             master_id = sub_to_master.get(orig_idx, orig_idx)
             
@@ -11302,8 +11355,24 @@ class MultimodalTranslator:
                 clean_translated_text = _uppercase_preserving_ass_tags(clean_translated_text)
             elif not is_sign_flag:
                 clean_translated_text = _expand_spoken_numeric_abbreviations(clean_translated_text, is_sign=False)
-                if dropped_prev_clutter:
+                curr_track = _classify_dialogue_track(
+                    getattr(orig_event, "style", "") or "",
+                    ts_prefix_applied or getattr(orig_event, "text", "") or "",
+                )
+                curr_spk = str(translated_speakers.get(master_id) or getattr(orig_event, "name", "") or "").strip()
+                if dropped_prev_clutter or _should_capitalize_after_sentence_end(
+                    curr_text=clean_translated_text,
+                    curr_speaker=curr_spk,
+                    curr_track=curr_track,
+                    last_ended_by_track=last_ended_by_track,
+                    last_ended_by_speaker=last_ended_by_speaker,
+                ):
                     clean_translated_text = _capitalize_leading_dialogue_char(clean_translated_text)
+                ended_flag = _is_full_sentence_end(clean_translated_text)
+                last_ended_by_track[curr_track] = ended_flag
+                spk_key = curr_spk.lower()
+                if spk_key and spk_key not in _GENERIC_CONTINUITY_SPEAKERS:
+                    last_ended_by_speaker[spk_key] = ended_flag
             if not is_sign_flag:
                 dropped_prev_clutter = False
 

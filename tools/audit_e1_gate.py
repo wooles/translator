@@ -150,6 +150,32 @@ _NONHUMAN_1P2P_RE = re.compile(
     r"\b[a-ząćęłńóśźż]{2,}(?:łem|łam|łeś|łaś|łbym|łabym|łyśmy|liśmy)\b",
     re.IGNORECASE,
 )
+_POLISH_SENTENCE_END_ABBREV_RE = re.compile(
+    r"\b(?:np|prof|dr|mgr|inż|itd|itp|tj|tzn|ok|tys|mln|mld|godz|min|sek|ul|al|pl|św|cdn|ws|ds|nr)\.$",
+    re.IGNORECASE,
+)
+_GENERIC_CONTINUITY_ACTORS = frozenset({"", "unknown", "/", "postać", "postac", "narrator", "none", "text"})
+
+
+def _is_full_sentence_end(text: str) -> bool:
+    clean = _ASS_BLOCK_RE.sub("", text or "").replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+    if not clean:
+        return False
+    stripped = clean.rstrip(" \"'»”)]")
+    if not stripped or stripped.endswith("…") or stripped.endswith(".."):
+        return False
+    if stripped.endswith(("!", "?")):
+        return True
+    if stripped.endswith(".") and not _POLISH_SENTENCE_END_ABBREV_RE.search(stripped):
+        return True
+    return False
+
+
+def _classify_dialogue_track(style: str, text: str = "") -> str:
+    st_low = (style or "").lower()
+    if "top" in st_low or bool(re.search(r"\\an[789](?![0-9])", text or "")):
+        return "top"
+    return "bottom"
 
 
 def _strip_ass_blocks(text: str) -> str:
@@ -491,6 +517,8 @@ def evaluate_episode_e1(
 
     max_cps = 0.0
     max_cpl = 0
+    last_ended_by_track: Dict[str, bool] = {}
+    last_ended_by_speaker: Dict[str, bool] = {}
 
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):
@@ -565,6 +593,35 @@ def evaluate_episode_e1(
 
         if _is_sign_or_song_event(ev, le_entry):
             continue
+
+        # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity)
+        actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()
+        actor_low = actor.lower()
+        is_known_actor = bool(actor_low and actor_low not in _GENERIC_CONTINUITY_ACTORS)
+        track = _classify_dialogue_track(getattr(ev, "style", "") or "", raw_text)
+        m_lead = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", raw_text)
+        rest_txt = raw_text[len(m_lead.group(1)):] if m_lead else raw_text
+        if (
+            rest_txt
+            and not rest_txt.startswith("...")
+            and not rest_txt.startswith("…")
+            and rest_txt[0].islower()
+            and last_ended_by_track.get(track, False)
+            and not (is_known_actor and last_ended_by_speaker.get(actor_low) is False)
+        ):
+            amber_flags.append(
+                {
+                    "code": "LOWERCASE_AFTER_SENTENCE_END",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": f"ASS#{ass_idx} ({actor}): {_snippet(no_tags, 75)}",
+                    "detail": f"Dialogue line ASS#{ass_idx} starts with lowercase after a full sentence end on track '{track}'.",
+                }
+            )
+        ended_flag = _is_full_sentence_end(no_tags)
+        last_ended_by_track[track] = ended_flag
+        if is_known_actor:
+            last_ended_by_speaker[actor_low] = ended_flag
 
         # Dialogue-only AMBER metrics: ORPHAN_LINE_BREAK, CPL_OVER_42, CPS_OVER_22
         trimmed_no_tags = no_tags.strip()
