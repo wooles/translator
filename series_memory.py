@@ -5731,7 +5731,7 @@ class SeriesBible:
                 or any(has_japanese_male_name_suffix(t) for t in c_tokens)
                 or is_official_or_court_consonant_name(char_name, series_bible=self)
                 or any(is_official_or_court_consonant_name(t, series_bible=self) for t in c_tokens)
-                or bool(re.search(r"(?:'s\s+|\b)(?:kid|son|boy|bro|brother|brat|syn|chłopak|chłopiec|captain|kapitan)\b", char_name.lower()))
+                or bool(re.search(r"'s\s+kid\b|(?:'s\s+|\b)(?:son|boy|bro|brother|brat|syn|chłopak|chłopiec|captain|kapitan)\b", char_name.lower()))
             ) and not is_female_cand
 
             if is_confirmed_male:
@@ -5914,7 +5914,8 @@ class SeriesBible:
 
         age_prefixes = frozenset({
             "young", "old", "child", "little", "kid", "teen", "adult",
-            "elder", "baby", "past", "młody", "młoda", "stary", "stara"
+            "elder", "baby", "past", "future",
+            "młody", "młoda", "stary", "stara", "przyszły", "przyszła"
         })
         base_records: Dict[str, Tuple[str, Dict[str, Any]]] = {}
         for bk, bv in chars.items():
@@ -6306,7 +6307,8 @@ class SeriesBible:
 
             _AGE_STATE_PREFIXES = frozenset({
                 "young", "old", "child", "little", "kid", "teen", "adult",
-                "elder", "baby", "past", "młody", "młoda", "stary", "stara"
+                "elder", "baby", "past", "future",
+                "młody", "młoda", "stary", "stara", "przyszły", "przyszła"
             })
 
             # Budowa multi_token_p0 po zabezpieczeniu leksemów żeńskich

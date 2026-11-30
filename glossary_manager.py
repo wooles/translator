@@ -229,7 +229,7 @@ class GlossaryManager:
 
         HONORIFIC_TITLE_PREFIX_STEMS = (
             r"małżon[kc]",
-            r"(?:panią|pani|pań|panem|pan[aiueo]?)$",
+            r"(?:panie|panią|pani|pań|panem|pan[aiueo]?)$",
             r"lady$",
             r"lord(?:a|owi|em|zie|ów|om)?$",
             r"nałożnic",
@@ -333,7 +333,7 @@ class GlossaryManager:
 
                 def _sub_target(m):
                     raw_before = modified[:m.start()]
-                    clean_before = re.sub(r"(?:\\[Nn]|\{[^}]*\})", " ", raw_before).rstrip()
+                    clean_before = re.sub(r"(?:\\[Nnh]|\{[^}]*\})", " ", raw_before).rstrip()
                     if has_desc and matched_grp:
                         prev_word_match = re.search(r"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)$", clean_before)
                         if prev_word_match:
