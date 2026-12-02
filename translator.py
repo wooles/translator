@@ -5336,7 +5336,7 @@ class MultimodalTranslator:
 
         curr_track = _ev_track(event)
 
-        # Z16-amendment #19 (Zmiana a): Nadrzędność scene_discourse.turns.target przy conf >= 0.95 (D2)
+        # Z16-amendment #19 (Zmiana a): Nadrzędność scene_discourse.turns.target przy conf >= 0.90 (D2)
         _st_turn = getattr(event, "sub_turn", None) or getattr(event, "speaker_turn", None)
         _sd_target = getattr(event, "target_speaker", None) or getattr(event, "target_actor", None)
         if not _sd_target and _st_turn is not None:
@@ -5363,7 +5363,7 @@ class MultimodalTranslator:
                 if isinstance(_st_turn, dict)
                 else (getattr(_st_turn, "target_gender", None) or getattr(_st_turn, "gender", None))
             )
-        if _sd_target and str(_sd_target).strip().upper() != "UNSPECIFIED" and _sd_conf >= 0.95:
+        if _sd_target and str(_sd_target).strip().upper() != "UNSPECIFIED" and _sd_conf >= 0.90:
             _sd_spk_s = str(_sd_target).strip()
             _sd_clean = extract_clean_speaker_name(_sd_spk_s).lower()
             _curr_clean_a = extract_clean_speaker_name(curr_spk).lower() if curr_spk else ""
@@ -8523,9 +8523,18 @@ class MultimodalTranslator:
             signed_gap_ms = None
 
         en_raw = str(curr_item.get("en") or curr_item.get("en_text") or curr_item.get("source_en") or "")
-        en_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", en_raw).replace(r"\N", " ").strip()
+        en_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", en_raw).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
         en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
+        en_vis_tail = en_vis.rstrip(" \"'»”)]")
         en_starts_new = bool(en_vis and en_vis[0].isupper() and not en_vis.startswith(("...", "…")))
+        en_words = re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*", en_vis)
+        en_alpha_only = re.sub(r"[^a-z]+", "", en_vis.lower())
+        en_is_k10_full = bool(
+            en_starts_new
+            and len(en_words) >= 2
+            and not en_vis_tail.endswith(("...", "…"))
+            and en_alpha_only not in ("and", "but", "or", "so")
+        )
 
         prev_pl_raw = str(prev_item.get("pl") or prev_item.get("polish_text") or "")
         prev_pl_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", prev_pl_raw).replace(r"\N", " ").strip().rstrip(" \"'”»)]")
@@ -8538,7 +8547,7 @@ class MultimodalTranslator:
         is_k10_channel_switch = bool(
             _is_mono_item(prev_item)
             and (not _is_mono_item(curr_item))
-            and en_starts_new
+            and en_is_k10_full
         )
 
         spk_prev = _resolve_spk(prev_item)
@@ -8547,7 +8556,7 @@ class MultimodalTranslator:
         if has_known_pair:
             if spk_prev != spk_curr:
                 return True
-            return is_b2_ellipsis_gap or is_k10_channel_switch
+            return is_k10_channel_switch
         if signed_gap_ms is not None and (signed_gap_ms >= 3500 or signed_gap_ms <= -300):
             return True
         return is_b2_ellipsis_gap or is_k10_channel_switch

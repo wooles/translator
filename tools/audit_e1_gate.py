@@ -739,23 +739,36 @@ def evaluate_episode_e1(
             en_raw_curr = best_ov_en
         en_vis_curr = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
         en_vis_curr = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis_curr).strip()
+        en_vis_tail = en_vis_curr.rstrip(" \"'»”)]")
         en_starts_new = bool(
             en_vis_curr
             and en_vis_curr[0].isupper()
             and not en_vis_curr.startswith(("...", "…"))
         )
+        en_words_curr = re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*", en_vis_curr)
+        en_alpha_curr = re.sub(r"[^a-z]+", "", en_vis_curr.lower())
+        en_is_k10_full = bool(
+            en_starts_new
+            and len(en_words_curr) >= 2
+            and not en_vis_tail.endswith(("...", "…"))
+            and en_alpha_curr not in ("and", "but", "or", "so")
+        )
 
         m_lead = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", raw_text)
         rest_txt = raw_text[len(m_lead.group(1)):] if m_lead else raw_text
         prev_tr_state = last_state_by_track.get(track) or {}
+        prev_actor_low = str(prev_tr_state.get("actor") or "").strip().lower()
+        prev_is_known = bool(prev_actor_low and prev_actor_low not in _GENERIC_CONTINUITY_ACTORS)
+        has_known_pair = is_known_actor and prev_is_known
         is_b2_ellipsis_gap = bool(
             prev_tr_state.get("ended_ellipsis")
             and (int(ev.start) - int(prev_tr_state.get("end_ms", ev.start)) > 1000)
             and en_starts_new
+            and ((not has_known_pair) or (prev_actor_low != actor_low))
         )
         is_k10_channel_switch = bool(
             (not is_curr_mono)
-            and en_starts_new
+            and en_is_k10_full
             and (
                 (is_known_actor and prev_tr_state.get("actor") == actor_low and last_mono_by_speaker.get(actor_low) is True)
                 or (not is_known_actor and prev_tr_state.get("is_mono") is True)

@@ -12,6 +12,8 @@ from glossary_manager import GlossaryManager
 from scene_discourse import SceneDiscourseGraph, SpeakerTurn
 from series_memory import SeriesBible
 from tools.audit_e1_gate import evaluate_episode_e1
+from tools.import_to_corpus import import_episode_triple
+from tools.verify_historical_corpus import main as verify_corpus_main, verify_corpus
 from translator import MultimodalTranslator, segment_hybrid_events
 from avt_formatter import split_subtitle_syntactically
 from typesetting_matcher import TypesettingColorMatcher
@@ -754,3 +756,272 @@ def test_g4_series_memory_overrides_and_k3_unknown_heuristic_tag(tmp_path):
         pbar=_DummyPbar(),
     )
     assert p1_fem["pass1_items"][0]["speaker_gender_source"] == "scene_female_only"
+
+
+# ------------------------------------------------------------------------------
+# 13. F1a (Commit 6/6): B2 ellipsis+gap skips same known speaker, keeps anonymous/change
+# ------------------------------------------------------------------------------
+@pytest.mark.unit
+def test_f1_b2_skips_same_known_speaker(tmp_path: Path):
+    # (a) Positive case matching MGRP ASS#264 -> ASS#265 (known speaker -> anonymous "")
+    prev_anon = {
+        "style": "Default",
+        "speaker_name": "SpeakerAlpha",
+        "start_ms": 1091280,
+        "end_ms": 1092510,
+        "pl": "Drugi czekaj...",
+    }
+    curr_anon = {
+        "style": "Default",
+        "speaker_name": "",
+        "start_ms": 1094050,
+        "end_ms": 1097810,
+        "en": "I just need to give this to the girl in blue, huh.",
+        "pl": "mam to tylko oddać tej dziewczynie, tak?",
+    }
+    assert MultimodalTranslator._is_speaker_change_lowercase(prev_anon, curr_anon) is True
+
+    en_pos = _write_ass(
+        tmp_path / "b2_pos.en.ass",
+        [
+            (1091280, 1092510, "Default", "SpeakerAlpha", "Friend..."),
+            (1094050, 1097810, "Default", "", "I just need to give this to the girl in blue, huh."),
+        ],
+    )
+    pl_pos = _write_ass(
+        tmp_path / "b2_pos.pl.ass",
+        [
+            (1091280, 1092510, "Default", "SpeakerAlpha", "Przyjacielu..."),
+            (1094050, 1097810, "Default", "", "mam to tylko oddać tej dziewczynie, tak?"),
+        ],
+    )
+    ev_pos = _write_events(
+        tmp_path / "b2_pos_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "b2_pos.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "actor": "SpeakerAlpha", "raw_actor": "SpeakerAlpha", "style": "Default", "en_text": "Friend...", "linter_pl": "Przyjacielu...", "is_internal_monologue": False}},
+            {"stage": "line_evolution", "payload": {"line_id": 1, "actor": "", "raw_actor": "", "style": "Default", "en_text": "I just need to give this to the girl in blue, huh.", "linter_pl": "mam to tylko oddać tej dziewczynie, tak?", "is_internal_monologue": False}},
+        ],
+    )
+    res_pos = evaluate_episode_e1(ev_pos, pl_pos, en_pos)
+    assert any(f["code"] == "LOWERCASE_AFTER_SENTENCE_END" and f["ass_idx"] == 2 for f in res_pos["amber_flags"])
+
+    # (b) Negative cases: same known speaker after dramatic ellipsis + gap > 1000 ms (Chitose #67, Kusuriya #226, Boukyaku #123/#204, Sasaki #161 equivalents)
+    same_speaker_cases = [
+        ("Default", "SpeakerOne", False, "So, you know...", "Więc wiesz...", 416890, 418000, "I'm gonna try again.", "ja też znów spróbuję.", 421210, 424590),
+        ("Italics", "SpeakerTwo", True, "I watched him grow...", "Patrzyłam, jak dorasta...", 915100, 920190, "I was able to help the young ward.", "mogłam chronić podopieczną.", 926660, 931330),
+        ("Italics", "SpeakerThree", True, "But you know...", "Ale wiesz...", 408480, 410210, "You were the ace player.", "byłeś trzecim pałkarzem.", 414660, 419300),
+        ("Default", "SpeakerFour", False, "And summer means...", "A lato to...", 624040, 625400, "Last summer I went to the pool.", "w zeszłym roku byłem na basenie.", 626860, 631800),
+        ("Italics", "SpeakerFive", True, "If that was part of her plan...", "A jeśli to był jej plan...", 737750, 741110, "What a dangerous person she is.", "to niezwykle niebezpieczna osoba.", 742640, 744830),
+    ]
+    for idx_case, (st, spk, is_mono, p_en, p_pl, p_s, p_e, c_en, c_pl, c_s, c_e) in enumerate(same_speaker_cases):
+        assert (
+            MultimodalTranslator._is_speaker_change_lowercase(
+                {"style": st, "speaker_name": spk, "start_ms": p_s, "end_ms": p_e, "pl": p_pl, "is_internal_monologue": is_mono},
+                {"style": st, "speaker_name": spk, "start_ms": c_s, "end_ms": c_e, "en": c_en, "pl": c_pl, "is_internal_monologue": is_mono},
+            )
+            is False
+        )
+        en_neg = _write_ass(tmp_path / f"neg_{idx_case}.en.ass", [(p_s, p_e, st, spk, p_en), (c_s, c_e, st, spk, c_en)])
+        pl_neg = _write_ass(tmp_path / f"neg_{idx_case}.pl.ass", [(p_s, p_e, st, spk, p_pl), (c_s, c_e, st, spk, c_pl)])
+        ev_neg = _write_events(
+            tmp_path / f"neg_{idx_case}_events.jsonl",
+            [
+                {"stage": "cli_init", "payload": {"paths": {"subs_file": f"neg_{idx_case}.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+                {"stage": "line_evolution", "payload": {"line_id": 0, "actor": spk, "style": st, "en_text": p_en, "linter_pl": p_pl, "is_internal_monologue": is_mono}},
+                {"stage": "line_evolution", "payload": {"line_id": 1, "actor": spk, "style": st, "en_text": c_en, "linter_pl": c_pl, "is_internal_monologue": is_mono}},
+            ],
+        )
+        res_neg = evaluate_episode_e1(ev_neg, pl_neg, en_neg)
+        assert not any(f["code"] == "LOWERCASE_AFTER_SENTENCE_END" for f in res_neg["amber_flags"])
+
+
+# ------------------------------------------------------------------------------
+# 14. F1b (Commit 6/6): K10 skips conjunction/ellipsis fragments, keeps full EN sentence
+# ------------------------------------------------------------------------------
+@pytest.mark.unit
+def test_f1_k10_skips_single_conjunction_fragment(tmp_path: Path):
+    # (a) Full sentence on Italics -> Default (Sasaki #254 pattern) still triggers
+    prev_m = {"style": "Italics", "speaker_name": "SpeakerA", "start_ms": 1000, "end_ms": 3000, "pl": "Świetnie. W takim razie...", "is_internal_monologue": True}
+    curr_full = {
+        "style": "Default",
+        "speaker_name": "SpeakerA",
+        "start_ms": 3000,
+        "end_ms": 6000,
+        "en": "For various reasons, I cannot stay here long.",
+        "pl": r"z różnych powodów\Nnie mogę tu zostać długo.",
+        "is_internal_monologue": False,
+    }
+    assert MultimodalTranslator._is_speaker_change_lowercase(prev_m, curr_full) is True
+
+    en_f = _write_ass(tmp_path / "k10_full.en.ass", [(1000, 3000, "Italics", "SpeakerA", "Great. In that case..."), (3000, 6000, "Default", "SpeakerA", "For various reasons, I cannot stay here long.")])
+    pl_f = _write_ass(tmp_path / "k10_full.pl.ass", [(1000, 3000, "Italics", "SpeakerA", "Świetnie. W takim razie..."), (3000, 6000, "Default", "SpeakerA", r"z różnych powodów\Nnie mogę tu zostać długo.")])
+    ev_f = _write_events(
+        tmp_path / "k10_full_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "k10_full.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "actor": "SpeakerA", "style": "Italics", "en_text": "Great. In that case...", "linter_pl": "Świetnie. W takim razie...", "is_internal_monologue": True}},
+            {"stage": "line_evolution", "payload": {"line_id": 1, "actor": "SpeakerA", "style": "Default", "en_text": "For various reasons, I cannot stay here long.", "linter_pl": r"z różnych powodów\Nnie mogę tu zostać długo.", "is_internal_monologue": False}},
+        ],
+    )
+    res_f = evaluate_episode_e1(ev_f, pl_f, en_f)
+    assert any(f["code"] == "LOWERCASE_AFTER_SENTENCE_END" and f["ass_idx"] == 2 for f in res_f["amber_flags"])
+
+    # (b) Conjunction/short ellipsis fragments (Kusuriya #13 pattern: And..., But..., Or..., So...) must NOT trigger
+    for frag_idx, (en_frag, pl_frag) in enumerate([
+        ("And...", r"{\i1}i...{\i0}"),
+        ("But...", "ale..."),
+        ("Or…", "albo…"),
+        ("So...", "więc..."),
+        ("And,", "oraz"),
+        ("Wait...", "zaraz..."),
+    ]):
+        curr_frag = {
+            "style": "Default",
+            "speaker_name": "SpeakerA",
+            "start_ms": 3400,
+            "end_ms": 4600,
+            "en": en_frag,
+            "pl": pl_frag,
+            "is_internal_monologue": False,
+        }
+        assert MultimodalTranslator._is_speaker_change_lowercase(prev_m, curr_frag) is False
+        en_c = _write_ass(tmp_path / f"k10_frag_{frag_idx}.en.ass", [(1000, 3000, "Italics", "SpeakerA", "The ruler and his friend..."), (3400, 4600, "Default", "SpeakerA", en_frag)])
+        pl_c = _write_ass(tmp_path / f"k10_frag_{frag_idx}.pl.ass", [(1000, 3000, "Italics", "SpeakerA", "Władca i jego przyjaciółka..."), (3400, 4600, "Default", "SpeakerA", pl_frag)])
+        ev_c = _write_events(
+            tmp_path / f"k10_frag_{frag_idx}_events.jsonl",
+            [
+                {"stage": "cli_init", "payload": {"paths": {"subs_file": f"k10_frag_{frag_idx}.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+                {"stage": "line_evolution", "payload": {"line_id": 0, "actor": "SpeakerA", "style": "Italics", "en_text": "The ruler and his friend...", "linter_pl": "Władca i jego przyjaciółka...", "is_internal_monologue": True}},
+                {"stage": "line_evolution", "payload": {"line_id": 1, "actor": "SpeakerA", "style": "Default", "en_text": en_frag, "linter_pl": pl_frag, "is_internal_monologue": False}},
+            ],
+        )
+        res_c = evaluate_episode_e1(ev_c, pl_c, en_c)
+        assert not any(f["code"] == "LOWERCASE_AFTER_SENTENCE_END" for f in res_c["amber_flags"])
+
+
+# ------------------------------------------------------------------------------
+# 15. F2 (Commit 6/6, Z16-#19 @ 0.90): Real SeriesBible ASS#78-84 sequence at conf == 0.90
+# ------------------------------------------------------------------------------
+@pytest.mark.unit
+def test_d2_resolve_line_addressee_real_series_bible_at_0_90(monkeypatch):
+    from metadata import ExternalGenderResolver
+
+    monkeypatch.setattr(ExternalGenderResolver, "resolve_character_gender", classmethod(lambda cls, *a, **k: None))
+    bible_path = Path("series_memory") / "Sasaki_to_Pii_chan_2nd_Season_bible.json"
+    bytes_before = bible_path.read_bytes()
+
+    sb = SeriesBible(anime_title="Sasaki to Pii-chan 2nd Season")
+    try:
+        assert bible_path.read_bytes() == bytes_before  # 0 B write on disk
+
+        # Sequence matching ASS#78-84 where lookback turn gets target_confidence == 0.90
+        evs = [
+            pysubs2.SSAEvent(start=393500, end=397000, style="Default", name="Hoshizaki", text="So you met them there?"),
+            pysubs2.SSAEvent(start=397250, end=400210, style="Default", name="Sasaki", text="Oh, well, it's just..."),
+            pysubs2.SSAEvent(start=400210, end=405520, style="Default", name="Hoshizaki", text="The chief told me not to pry into the events at the hotel, too..."),
+            pysubs2.SSAEvent(start=405520, end=408930, style="Default", name="Hoshizaki", text="I have so many questions about you!"),
+            pysubs2.SSAEvent(start=409240, end=411890, style="Default", name="Hoshizaki", text="If we're going to continue being partners,"),
+            pysubs2.SSAEvent(start=411890, end=414230, style="Default", name="Hoshizaki", text=r"I need you to be a little \Nmore honest with me."),
+            pysubs2.SSAEvent(start=415620, end=417710, style="Default", name="Shizuka", text="Is that your relationship, now?"),
+        ]
+        SceneDiscourseGraph.build_discourse_topology(evs, series_bible=sb)
+        assert getattr(evs[5], "target_speaker", None) == "Sasaki"
+        assert getattr(evs[5], "target_confidence", None) == pytest.approx(0.90, abs=1e-6)
+
+        char_reg = {
+            cname: (
+                "mężczyzna"
+                if str(cdata.get("gender", "")).upper() == "MALE"
+                else ("kobieta" if str(cdata.get("gender", "")).upper() == "FEMALE" else "nieznana")
+            )
+            for cname, cdata in sb.characters.items()
+        }
+        tr = MultimodalTranslator.__new__(MultimodalTranslator)
+        tr.character_registry = char_reg
+        tr.series_bible = sb
+        tr.scene_cuts_ms = []
+        batch = [(i, ev, ev.text, "") for i, ev in enumerate(evs)]
+
+        cat, lbl = tr._resolve_line_addressee(
+            event=evs[5],
+            raw_phase1_addressee=None,
+            batch_events=batch,
+            event_idx=5,
+            clean_text=evs[5].text,
+            orig_idx=5,
+        )
+        assert cat == "mężczyzna"
+        assert lbl == "Sasaki (Mężczyzna)"
+    finally:
+        assert bible_path.read_bytes() == bytes_before
+
+
+# ------------------------------------------------------------------------------
+# 16. F3 (Commit 6/6): verify_historical_corpus detects CERTIFIED regression (AMBER or RED -> exit != 0)
+# ------------------------------------------------------------------------------
+@pytest.mark.unit
+def test_f3_verify_historical_corpus_detects_certified_regression(tmp_path: Path, capsys):
+    corpus_root = tmp_path / "corpus"
+    ev_src = _write_events(
+        tmp_path / "ep_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "ep.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "actor": "SpeakerAlpha", "style": "Default", "en_text": "Hello!", "linter_pl": "Cześć!", "is_internal_monologue": False}},
+            {"stage": "line_evolution", "payload": {"line_id": 1, "actor": "SpeakerBeta", "style": "Default", "en_text": "Ready?", "linter_pl": "Gotowy?", "is_internal_monologue": False}},
+        ],
+    )
+    en_src = _write_ass(
+        tmp_path / "ep.en.ass",
+        [(0, 2000, "Default", "SpeakerAlpha", "Hello!"), (2000, 4000, "Default", "SpeakerBeta", "Ready?")],
+    )
+    pl_src = _write_ass(
+        tmp_path / "ep.pl.ass",
+        [(0, 2000, "Default", "SpeakerAlpha", "Cześć!"), (2000, 4000, "Default", "SpeakerBeta", "Gotowy?")],
+    )
+
+    manifest = import_episode_triple(
+        events_path=ev_src,
+        pl_path=pl_src,
+        en_path=en_src,
+        series="SynthSeries",
+        ep="ep01_cert",
+        cohort="CERTIFIED",
+        corpus_root=corpus_root,
+        git_head="cd9cc63",
+    )
+    assert manifest["gate_verdict"]["status"] == "GREEN"
+
+    # (a) GREEN CERTIFIED passes with exit 0
+    rc_ok = verify_corpus_main(["--corpus-root", str(corpus_root)])
+    out_ok = capsys.readouterr().out
+    assert rc_ok == 0
+    assert "1 episodes: 1 GREEN, 0 regressions" in out_ok
+    assert "CORPUS VERDICT: PASS" in out_ok
+
+    # (b) Introducing AMBER flag into CERTIFIED episode triggers CERTIFIED_REGRESSION and exit != 0
+    ep_pl_dst = Path(manifest["manifest_path"]).parent / "ep.pl.ass"
+    _write_ass(
+        ep_pl_dst,
+        [(0, 2000, "Default", "SpeakerAlpha", "Cześć!"), (2000, 4000, "Default", "SpeakerBeta", "gotowy?")],
+    )
+    rep_amber = verify_corpus(corpus_root=corpus_root)
+    assert rep_amber["exit_code"] == 1
+    assert len(rep_amber["certified_regressions"]) == 1
+    assert rep_amber["certified_regressions"][0]["certified_regression"] is True
+    rc_amber = verify_corpus_main(["--corpus-root", str(corpus_root)])
+    out_amber = capsys.readouterr().out
+    assert rc_amber != 0
+    assert "CERTIFIED_REGRESSION" in out_amber
+    assert "CORPUS VERDICT: FAIL" in out_amber
+
+    # (c) Introducing RED flag (HTML tag leak) also triggers exit != 0
+    _write_ass(
+        ep_pl_dst,
+        [(0, 2000, "Default", "SpeakerAlpha", "<i>Cześć!</i>"), (2000, 4000, "Default", "SpeakerBeta", "Gotowy?")],
+    )
+    rc_red = verify_corpus_main(["--corpus-root", str(corpus_root)])
+    out_red = capsys.readouterr().out
+    assert rc_red != 0
+    assert "CERTIFIED_REGRESSION" in out_red
+    assert "HTML_TAG_LEAK" in out_red

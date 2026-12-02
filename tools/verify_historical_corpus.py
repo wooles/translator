@@ -47,6 +47,12 @@ def _find_triple_in_dir(ep_dir: Path) -> Optional[Tuple[Path, Path, Path]]:
         for p in sorted(ep_dir.glob("*.ass"))
         if p.resolve() not in en_set and not p.name.lower().endswith((".en.ass", ".extracted.ass"))
     ]
+    if not pl_cands:
+        pl_cands = [
+            p
+            for p in sorted(ep_dir.glob("*.srt"))
+            if p.resolve() not in en_set and not p.name.lower().endswith((".en.srt", ".extracted.srt"))
+        ]
     if not jsonls or not pl_cands or not en_cands:
         return None
     return jsonls[0], pl_cands[0], en_cands[0]
@@ -222,6 +228,9 @@ def verify_corpus(
         cur_red = len(res.get("red_flags") or [])
         cur_amber = len(res.get("amber_flags") or [])
 
+        is_certified_regression = bool(
+            cohort == "CERTIFIED" and (res["status"] != "GREEN" or cur_red > 0 or cur_amber > 0)
+        )
         entry = {
             "series": series_slug,
             "episode": ep_tag,
@@ -229,6 +238,7 @@ def verify_corpus(
             "cohort": cohort,
             "status": res["status"],
             "exit_code": res["exit_code"],
+            "certified_regression": is_certified_regression,
             "red_count": cur_red,
             "amber_count": cur_amber,
             "delta_red": (cur_red - prev_red) if isinstance(prev_red, int) else None,
@@ -239,7 +249,7 @@ def verify_corpus(
         }
         if cohort == "CERTIFIED":
             certified_results.append(entry)
-            if res["status"] != "GREEN":
+            if is_certified_regression:
                 certified_regressions.append(entry)
         else:
             legacy_results.append(entry)
@@ -251,6 +261,9 @@ def verify_corpus(
     return {
         "corpus_root": str(corpus_root),
         "total_episodes": len(certified_results) + len(legacy_results),
+        "certified_count": len(certified_results),
+        "certified_green_count": len(certified_results) - len(certified_regressions),
+        "legacy_count": len(legacy_results),
         "certified": certified_results,
         "legacy": legacy_results,
         "certified_regressions": certified_regressions,
@@ -282,18 +295,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return report["exit_code"]
 
+    cert_green = report.get("certified_green_count", len(report["certified"]) - len(report["certified_regressions"]))
     print(f"=== HISTORICAL CORPUS REPLAY (root={report['corpus_root']}, total={report['total_episodes']}) ===")
-    print(f"\n[COHORT: CERTIFIED] ({len(report['certified'])} episodes)")
+    print(f"\n[COHORT: CERTIFIED] ({len(report['certified'])} episodes: {cert_green} GREEN, {len(report['certified_regressions'])} regressions)")
     if not report["certified"]:
         print("  (none)")
     for item in report["certified"]:
         ov = item["metrics"].get("applied_override_file")
         ov_str = f" [override={Path(ov).name}]" if ov else ""
+        reg_tag = " [CERTIFIED_REGRESSION]" if item.get("certified_regression") else ""
         print(
-            f"  - {item['series']}/{item['episode']}: {item['status']} "
+            f"  - {item['series']}/{item['episode']}: {item['status']}{reg_tag} "
             f"(RED={item['red_count']}, AMBER={item['amber_count']}, "
             f"max_CPS={item['metrics'].get('max_cps')}, max_CPL={item['metrics'].get('max_cpl')}){ov_str}"
         )
+        for rf in item["red_flags"]:
+            print(f"      RED: {rf['code']} -> {rf['snippet']}")
+        for af in item["amber_flags"]:
+            print(f"      AMBER: {af['code']} -> {af['snippet']}")
 
     print(f"\n[COHORT: LEGACY] ({len(report['legacy'])} episodes)")
     if not report["legacy"]:
@@ -318,7 +337,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     for d in report["terminology_drifts"]:
         print(f"  - {d['series']} term={d['term']!r}: {d['per_episode']}")
 
-    verdict = "PASS" if report["exit_code"] == 0 else f"FAIL ({len(report['certified_regressions'])} CERTIFIED regressions)"
+    if report["certified_regressions"]:
+        reg_names = ", ".join(f"{r['series']}/{r['episode']}" for r in report["certified_regressions"])
+        print(f"\n[CERTIFIED_REGRESSION] Detected {len(report['certified_regressions'])} regression(s) on CERTIFIED cohort: {reg_names}")
+
+    verdict = "PASS" if report["exit_code"] == 0 else f"FAIL ({len(report['certified_regressions'])} CERTIFIED_REGRESSION)"
     print(f"\nCORPUS VERDICT: {verdict}")
     return report["exit_code"]
 
