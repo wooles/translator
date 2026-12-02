@@ -5067,11 +5067,51 @@ class MultimodalTranslator:
         # Jeśli postać nie ma rekordu P0 w SeriesBible/registry:
         # Rozstrzygaj na podstawie japońskich znaczników dyskursywnych (Whisper) oraz akustyki F0:
         if jp_male_marker:
-            if tag_is_fem or acoustic_gender == "kobieta":
-                alerts.append(f"[TELEMETRIA: mówca='{spk_clean}', płeć=mężczyzna, zaimek_boku_ore=crossgender_seiyū]")
-            else:
-                alerts.append("[TELEMETRIA: odsłuch_f0_whisper=mężczyzna, weto_akustyczne, źródło=whisper_marker]")
-            return "mężczyzna", alerts
+            _anon_ratio_val = float(
+                getattr(self, "episode_anonymous_ratio", getattr(self, "anonymous_ratio", 0.0)) or 0.0
+            )
+            _is_anon_ctx = (_anon_ratio_val >= 0.5) or (not spk_clean) or (not orig_raw_speaker)
+            _allow_whisper_male = True
+            if _is_anon_ctx:
+                _clean_jp_re = re.compile(
+                    r"(?:(?:(?<![A-Za-z])(?:boku|ore)\b)|(?:(?:僕|俺|ぼく|ボク|おれ|オレ)(?=(?:は|が|の|も|を|に|だ|って|ら|たち|と|で|へ|か|$|[\s、。,.!?！？…\-」』）\)\]\n]))))"
+                )
+                _clean_jp_hits = _clean_jp_re.findall(jp_text)
+                _ev1_clean = bool(_clean_jp_hits)
+                _f0_hz_g1 = None
+                if _raw_spk_tag:
+                    _hz_m = re.search(r"~?(\d+(?:\.\d+)?)\s*hz", str(_raw_spk_tag).lower())
+                    if _hz_m:
+                        _f0_hz_g1 = float(_hz_m.group(1))
+                if _f0_hz_g1 is None and hasattr(event, "f0") and getattr(event, "f0"):
+                    try:
+                        _f0_hz_g1 = float(getattr(event, "f0"))
+                    except (TypeError, ValueError):
+                        _f0_hz_g1 = None
+                _has_low_mid_f0 = (
+                    (_f0_hz_g1 is not None and _f0_hz_g1 <= 165.0)
+                    or ("baryton" in tag_text or "bas" in tag_text or "niski tembr" in tag_text)
+                )
+                _turn_jp_extra = ""
+                if hasattr(event, "speaker_turn") and getattr(event, "speaker_turn") is not None:
+                    _st_evs = getattr(event.speaker_turn, "events", None) or []
+                    _turn_jp_extra = " ".join(str(getattr(sev, "whisper_text", "") or "") for sev in _st_evs)
+                _has_second_hit = (len(_clean_jp_hits) >= 2) or (len(_clean_jp_re.findall(_turn_jp_extra.lower())) >= 2)
+                _raw_f1_spk = (raw_speaker_name or "").strip().lower()
+                _has_male_f1_spk = phase1_is_male or (bool(_raw_f1_spk) and any(k in _raw_f1_spk for k in self.MALE_ROLE_KEYWORDS))
+                _has_contradiction = (
+                    (_f0_hz_g1 is not None and _f0_hz_g1 > 240.0)
+                    or jp_female_marker
+                    or any(cm in jp_text for cm in ("私も", "あたし", "わたしも", "atashi", "あたい"))
+                )
+                _ev2_support = (_has_low_mid_f0 or _has_second_hit or _has_male_f1_spk) and (not _has_contradiction)
+                _allow_whisper_male = _ev1_clean and _ev2_support
+            if _allow_whisper_male:
+                if tag_is_fem or acoustic_gender == "kobieta":
+                    alerts.append(f"[TELEMETRIA: mówca='{spk_clean}', płeć=mężczyzna, zaimek_boku_ore=crossgender_seiyū]")
+                else:
+                    alerts.append("[TELEMETRIA: odsłuch_f0_whisper=mężczyzna, weto_akustyczne, źródło=whisper_marker]")
+                return "mężczyzna", alerts
         if jp_female_marker:
             alerts.append("[TELEMETRIA: odsłuch_f0_whisper=kobieta, weto_akustyczne, źródło=whisper_marker]")
             return "kobieta", alerts
@@ -5287,6 +5327,83 @@ class MultimodalTranslator:
         curr_spk = (getattr(event, "name", None) or getattr(event, "actor", None) or "").strip()
         from series_memory import resolve_actor_gender, extract_clean_speaker_name, is_inherently_female_name, is_generic_actor_or_category
 
+        def _ev_track(ev_obj: Any) -> str:
+            st_l = (getattr(ev_obj, "style", "") or "").lower()
+            tx_l = getattr(ev_obj, "text", "") or ""
+            if "top" in st_l or bool(re.search(r"\\an[789](?![0-9])", tx_l)):
+                return "top"
+            return "bottom"
+
+        curr_track = _ev_track(event)
+
+        # Z16-amendment #19 (Zmiana a): Nadrzędność scene_discourse.turns.target przy conf >= 0.95 (D2)
+        _st_turn = getattr(event, "sub_turn", None) or getattr(event, "speaker_turn", None)
+        _sd_target = getattr(event, "target_speaker", None) or getattr(event, "target_actor", None)
+        if not _sd_target and _st_turn is not None:
+            _sd_target = (
+                (_st_turn.get("target_speaker") or _st_turn.get("target"))
+                if isinstance(_st_turn, dict)
+                else (getattr(_st_turn, "target_speaker", None) or getattr(_st_turn, "target", None))
+            )
+        _sd_conf_raw = getattr(event, "target_confidence", None)
+        if _sd_conf_raw is None and _st_turn is not None:
+            _sd_conf_raw = (
+                (_st_turn.get("target_confidence") if _st_turn.get("target_confidence") is not None else _st_turn.get("conf"))
+                if isinstance(_st_turn, dict)
+                else (getattr(_st_turn, "target_confidence", None) if getattr(_st_turn, "target_confidence", None) is not None else getattr(_st_turn, "conf", None))
+            )
+        try:
+            _sd_conf = float(_sd_conf_raw or 0.0)
+        except (TypeError, ValueError):
+            _sd_conf = 0.0
+        _sd_gender = getattr(event, "target_gender", None)
+        if not _sd_gender and _st_turn is not None:
+            _sd_gender = (
+                (_st_turn.get("target_gender") or _st_turn.get("gender"))
+                if isinstance(_st_turn, dict)
+                else (getattr(_st_turn, "target_gender", None) or getattr(_st_turn, "gender", None))
+            )
+        if _sd_target and str(_sd_target).strip().upper() != "UNSPECIFIED" and _sd_conf >= 0.95:
+            _sd_spk_s = str(_sd_target).strip()
+            _sd_clean = extract_clean_speaker_name(_sd_spk_s).lower()
+            _curr_clean_a = extract_clean_speaker_name(curr_spk).lower() if curr_spk else ""
+            if _sd_clean and _sd_clean != _curr_clean_a and not is_generic_actor_or_category(_sd_spk_s):
+                _cross_track_artifact = False
+                if batch_events and event_idx > 0 and not getattr(event, "vocative_lock", False):
+                    _seen_diff = False
+                    _seen_same = False
+                    _frontier_a = int(getattr(event, "start", 0) or 0)
+                    for _a_off in range(1, min(9, event_idx + 1)):
+                        _a_item = batch_events[event_idx - _a_off]
+                        _a_ev = _a_item[1] if len(_a_item) > 1 else None
+                        if _a_ev is None:
+                            continue
+                        _a_end = int(getattr(_a_ev, "end", 0) or 0)
+                        if _is_scene_cut_boundary(_a_end, _frontier_a):
+                            break
+                        _a_start = int(getattr(_a_ev, "start", _frontier_a) or _frontier_a)
+                        if _a_start <= _frontier_a:
+                            _frontier_a = _a_start
+                        _a_spk = (getattr(_a_ev, "name", None) or getattr(_a_ev, "actor", None) or "").strip()
+                        if extract_clean_speaker_name(_a_spk).lower() == _sd_clean:
+                            if _ev_track(_a_ev) != curr_track:
+                                _seen_diff = True
+                            else:
+                                _seen_same = True
+                    _cross_track_artifact = (_seen_diff and not _seen_same)
+                if not _cross_track_artifact:
+                    _sd_g_res = resolve_actor_gender(_sd_spk_s, self.character_registry, getattr(self, "series_bible", None))
+                    if _sd_g_res not in ("FEMALE", "MALE") and _sd_gender:
+                        _sd_g_low = str(_sd_gender).strip().lower()
+                        if _sd_g_low in ("female", "kobieta", "żeński", "feminine"):
+                            _sd_g_res = "FEMALE"
+                        elif _sd_g_low in ("male", "mężczyzna", "męski", "masculine"):
+                            _sd_g_res = "MALE"
+                    if _sd_g_res == "FEMALE":
+                        return "kobieta", f"{_sd_spk_s} (Kobieta)"
+                    elif _sd_g_res == "MALE":
+                        return "mężczyzna", f"{_sd_spk_s} (Mężczyzna)"
+
         # Standard 12.2.0 (OBS-13a): Local polylogue Z2 guard before prev_interlocutor / forward lookahead
         curr_start_ms_val = int(getattr(event, "start", 0) or 0)
         curr_end_ms_val = int(getattr(event, "end", curr_start_ms_val) or curr_start_ms_val or 0)
@@ -5320,6 +5437,8 @@ class MultimodalTranslator:
                 cand_item = batch_events[cand_pos]
                 cand_ev = cand_item[1] if len(cand_item) > 1 else None
                 if cand_ev is None:
+                    continue
+                if _ev_track(cand_ev) != curr_track:
                     continue
                 cand_end_ms = int(getattr(cand_ev, "end", 0) or 0)
                 if _is_scene_cut_boundary(cand_end_ms, curr_start_ms):
@@ -5398,6 +5517,8 @@ class MultimodalTranslator:
                 next_item = batch_events[event_idx + f_off]
                 next_ev = next_item[1] if len(next_item) > 1 else None
                 if next_ev is None:
+                    continue
+                if _ev_track(next_ev) != curr_track:
                     continue
                 next_start_ms = int(getattr(next_ev, "start", 0) or 0)
                 if _is_scene_cut_boundary(curr_end_ms, next_start_ms):
