@@ -145,3 +145,7 @@ tracked_after_cleanup.txt
 
 # Runtime artefacts (generowane przez UserFeedbackManager)
 user_feedback.json
+
+# Lokalne nakładki G4 i lokalny korpus historyczny (Standard 12.3.0)
+series_memory_overrides/
+Artefakty/Tłumaczenia/

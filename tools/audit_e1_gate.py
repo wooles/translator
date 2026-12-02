@@ -205,6 +205,11 @@ def _is_sign_or_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, An
     raw = ev.text or ""
     if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or "\\p1" in raw:
         return True
+    if le_entry is None and re.search(r"\\an[135789](?![0-9])", raw):
+        pure_caps = _pure_onscreen_text(raw)
+        alpha_chars = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", pure_caps)
+        if len(alpha_chars) >= 4 and not any(c.islower() for c in pure_caps):
+            return True
     return False
 
 
@@ -235,6 +240,7 @@ def evaluate_episode_e1(
     events_path: Union[str, Path],
     pl_path: Union[str, Path],
     en_path: Union[str, Path],
+    overrides_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """
     Runs deterministic 5-layer E1 verification over episode logs and subtitle tracks.
@@ -262,6 +268,8 @@ def evaluate_episode_e1(
     bible_records: Dict[str, Dict[str, Any]] = {}
     bible_alias_p0_gender: Dict[str, str] = {}
     anonymous_ratio: Optional[float] = None
+    cli_init_subs_file: str = ""
+    g2_srt_dups_merged: int = 0
     f0_by_batch_local: Dict[Tuple[Any, str], float] = {}
     line_evolutions: Dict[int, Dict[str, Any]] = {}
 
@@ -269,10 +277,19 @@ def evaluate_episode_e1(
         stage = rec.get("stage", "")
         payload = rec.get("payload") or {}
         if stage == "cli_init":
+            paths_p = payload.get("paths") or {}
+            cli_args_p = payload.get("cli_args") or {}
+            cli_init_subs_file = str(paths_p.get("subs_file") or cli_args_p.get("subs_path") or "")
             models_dict = payload.get("models") or {}
             model_vals = " ".join(str(v).lower() for v in models_dict.values()) if isinstance(models_dict, dict) else str(models_dict).lower()
             if "hydrogen" in model_vals or "gemini-4-hydrogen" in model_vals:
                 initialized_hydrogen = True
+        elif stage in ("ingestion", "g2_srt"):
+            if payload.get("srt_dups_merged"):
+                try:
+                    g2_srt_dups_merged = max(g2_srt_dups_merged, int(payload.get("srt_dups_merged") or 0))
+                except (TypeError, ValueError):
+                    pass
         elif stage in ("phase1_batch", "phase2_verifier"):
             tu = payload.get("token_usage") or {}
             model_name = str(tu.get("model") or payload.get("model") or "").strip()
@@ -336,21 +353,55 @@ def evaluate_episode_e1(
             if _is_isolated_paralinguistic_clutter(orig_en_txt, tr_pl_txt, is_sign=False):
                 dropped_clutter_count += 1
 
+    srt_split_extra = 0
+    srt_dedup_extra = g2_srt_dups_merged
+    if en_p.suffix.lower() == ".srt":
+        for en_ev in en_dialogues:
+            raw_en_ev = en_ev.text or ""
+            parts = [
+                re.sub(r"</?[^>]+>", "", p).strip()
+                for p in re.split(r"\\[Nnh]|\r?\n", raw_en_ev)
+                if re.sub(r"</?[^>]+>", "", p).strip()
+            ]
+            if len(parts) >= 2:
+                sign_parts = []
+                for p_part in parts:
+                    clean_p = _strip_ass_blocks(p_part).strip()
+                    letters_p = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", clean_p)
+                    has_low_p = any(c.islower() for c in clean_p)
+                    is_sp = (len(letters_p) >= 4 and not has_low_p) or (
+                        clean_p.startswith("[") and clean_p.endswith("]") and not has_low_p
+                    )
+                    sign_parts.append(is_sp)
+                if any(sign_parts) and not all(sign_parts):
+                    srt_split_extra += len(parts) - 1
+        if srt_dedup_extra == 0:
+            try:
+                from extract import merge_adjacent_duplicate_srt_dialogues
+                from translator import segment_hybrid_events
+                seg_en = segment_hybrid_events(list(en_dialogues))
+                _, srt_dedup_extra = merge_adjacent_duplicate_srt_dialogues(seg_en)
+            except Exception:
+                srt_dedup_extra = 0
+
     # RED 1: LINE_COUNT_MISMATCH
-    expected_pl_count = len(en_dialogues) - dropped_clutter_count
-    is_count_ok = (len(pl_dialogues) == len(en_dialogues)) or (
-        dropped_clutter_count > 0 and len(pl_dialogues) == expected_pl_count
-    )
+    expected_pl_base = len(en_dialogues) + srt_split_extra
+    expected_pl_count = expected_pl_base - dropped_clutter_count
+    valid_expected_counts = {expected_pl_base, expected_pl_count}
+    if srt_dedup_extra > 0:
+        valid_expected_counts.add(expected_pl_base - srt_dedup_extra)
+        valid_expected_counts.add(expected_pl_count - srt_dedup_extra)
+    is_count_ok = len(pl_dialogues) in valid_expected_counts
     if not is_count_ok:
         red_flags.append(
             {
                 "code": "LINE_COUNT_MISMATCH",
                 "line_id": None,
                 "ass_idx": None,
-                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)} (clutter_dropped={dropped_clutter_count})",
+                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)} (clutter_dropped={dropped_clutter_count}, srt_split={srt_split_extra})",
                 "detail": (
                     f"Dialogue event count mismatch between PL ({len(pl_dialogues)}) and "
-                    f"EN ({len(en_dialogues)}, expected={expected_pl_count} after clutter_dropped={dropped_clutter_count})."
+                    f"EN ({len(en_dialogues)}, expected={expected_pl_count} after clutter_dropped={dropped_clutter_count}, srt_split={srt_split_extra})."
                 ),
             }
         )
@@ -390,6 +441,73 @@ def evaluate_episode_e1(
                     "detail": f"Moderate anonymous speaker ratio {anonymous_ratio:.2%} (25%..50%).",
                 }
             )
+
+    # G4: Apply local series_memory_overrides/<slug>.json if present for this episode/series
+    applied_override_path: Optional[str] = None
+    _cand_slugs: List[str] = []
+    if cli_init_subs_file:
+        subs_parent_name = Path(cli_init_subs_file).parent.name
+        if subs_parent_name:
+            slug_p = re.sub(r"[^A-Za-z0-9]+", "_", subs_parent_name).strip("_")
+            if slug_p:
+                _cand_slugs.append(slug_p)
+    for _dir_cand in (ev_p.parent.name, ev_p.parent.parent.name):
+        if _dir_cand:
+            slug_d = re.sub(r"[^A-Za-z0-9]+", "_", _dir_cand).strip("_")
+            if slug_d and slug_d not in _cand_slugs:
+                _cand_slugs.append(slug_d)
+    _cand_ov_dirs: List[Path] = []
+    if overrides_dir:
+        _cand_ov_dirs.append(Path(overrides_dir))
+    for _d in (
+        ev_p.parent / "series_memory_overrides",
+        ev_p.parent.parent / "series_memory_overrides",
+        ev_p.parent.parent.parent / "series_memory_overrides",
+        Path(__file__).resolve().parent.parent / "series_memory_overrides",
+        Path.cwd() / "series_memory_overrides",
+    ):
+        if _d not in _cand_ov_dirs:
+            _cand_ov_dirs.append(_d)
+    _norm_cands = [re.sub(r"[^a-z0-9]", "", s.lower()) for s in _cand_slugs if s]
+    for _ov_dir in _cand_ov_dirs:
+        if not _ov_dir.is_dir():
+            continue
+        _hit_ov: Optional[Path] = None
+        for _sl in _cand_slugs:
+            _p = _ov_dir / f"{_sl}.json"
+            if _p.exists() and _p.is_file():
+                _hit_ov = _p
+                break
+        if _hit_ov is None and _norm_cands:
+            for _p in sorted(_ov_dir.glob("*.json")):
+                _stem_n = re.sub(r"[^a-z0-9]", "", _p.stem.lower())
+                if any(_nc and (_stem_n == _nc or _stem_n == f"{_nc}tv" or f"{_stem_n}tv" == _nc) for _nc in _norm_cands):
+                    _hit_ov = _p
+                    break
+        if _hit_ov is not None:
+            try:
+                _ov_data = json.loads(_hit_ov.read_text(encoding="utf-8-sig"))
+                if isinstance(_ov_data, dict):
+                    for _ov_name, _ov_val in (_ov_data.get("characters") or {}).items():
+                        if not isinstance(_ov_val, dict):
+                            continue
+                        _ov_gen = str(_ov_val.get("gender") or "").strip().upper()
+                        if _ov_gen in ("MALE", "FEMALE"):
+                            _ov_low = str(_ov_name).strip().lower()
+                            bible_genders[_ov_low] = (_ov_name, _ov_gen)
+                            bible_alias_p0_gender[_ov_low] = _ov_gen
+                            for _al in _ov_val.get("aliases") or []:
+                                if str(_al).strip():
+                                    bible_alias_p0_gender[str(_al).strip().lower()] = _ov_gen
+                            _ex_rec = bible_records.get(_ov_low)
+                            if isinstance(_ex_rec, dict):
+                                for _al in _ex_rec.get("aliases") or []:
+                                    if str(_al).strip():
+                                        bible_alias_p0_gender[str(_al).strip().lower()] = _ov_gen
+                    applied_override_path = str(_hit_ov)
+                break
+            except Exception:
+                pass
 
     # RED 9: PROFILER_BIBLE_GENDER_CONTRADICTION
     for key_low in sorted(set(profiler_genders) & set(bible_genders)):
@@ -736,6 +854,8 @@ def evaluate_episode_e1(
         "pl_dialogue_count": len(pl_dialogues),
         "en_dialogue_count": len(en_dialogues),
         "dropped_clutter_count": dropped_clutter_count,
+        "srt_split_extra": srt_split_extra,
+        "applied_override_file": applied_override_path,
         "anonymous_ratio": anonymous_ratio,
         "red_count": len(red_flags),
         "amber_count": len(amber_flags),

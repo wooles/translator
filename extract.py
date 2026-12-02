@@ -9,7 +9,7 @@ import logging
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Tuple
 from PIL import Image
 
 logger = logging.getLogger(__name__)
@@ -223,3 +223,172 @@ def extract_audio_slice(
             except OSError:
                 pass
         raise e
+
+
+def _is_srt_non_dialogue_event(ev: Any) -> bool:
+    """Determines whether a segmented subtitle event is an on-screen sign or song."""
+    if getattr(ev, "is_sign", False) or getattr(ev, "is_song", False):
+        return True
+    style_low = str(getattr(ev, "style", "") or "").lower()
+    name_low = str(getattr(ev, "name", "") or "").lower()
+    if any(k in style_low or k in name_low for k in ("sign", "title", "caption", "song", "op", "ed", "lyric", "screen", "szyld", "napis")):
+        return True
+    raw = str(getattr(ev, "text", "") or "")
+    if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or r"\p1" in raw:
+        return True
+    clean = re.sub(r"\{[^}]*\}|</?[^>]+>", "", raw).replace(r"\N", " ").replace("\n", " ").strip()
+    if not clean:
+        return True
+    if any(sym in clean for sym in ("♪", "♫", "♬")):
+        return True
+    letters = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", clean)
+    has_lower = any(c.islower() for c in clean)
+    if len(letters) >= 4 and not has_lower:
+        return True
+    if clean.startswith("[") and clean.endswith("]") and not has_lower:
+        return True
+    return False
+
+
+def _normalize_srt_dialogue_text(text: str) -> str:
+    """Normalizes EN dialogue text for duplicate adjacency comparison."""
+    clean = re.sub(r"\{[^}]*\}|</?[^>]+>", "", text or "")
+    clean = clean.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").replace("\n", " ")
+    return re.sub(r"\s+", " ", clean).strip().lower()
+
+
+def merge_adjacent_duplicate_srt_dialogues(
+    events: List[Any],
+    max_gap_ms: int = 150,
+) -> Tuple[List[Any], int]:
+    """
+    Standard 12.3.0 (G2): Post-segmentation deduplication for .srt sources.
+    Merges consecutive dialogue events (excluding signs/songs) with identical normalized
+    EN text and gap <= max_gap_ms (e.g. split around transient on-screen sign changes).
+    """
+    if not events:
+        return [], 0
+    merged: List[Any] = []
+    merged_count = 0
+    last_dlg_idx: Optional[int] = None
+
+    for ev in events:
+        if _is_srt_non_dialogue_event(ev):
+            merged.append(ev)
+            continue
+
+        norm_curr = _normalize_srt_dialogue_text(str(getattr(ev, "text", "") or ""))
+        if last_dlg_idx is not None and norm_curr:
+            prev_ev = merged[last_dlg_idx]
+            norm_prev = _normalize_srt_dialogue_text(str(getattr(prev_ev, "text", "") or ""))
+            prev_start = int(getattr(prev_ev, "start", 0) or 0)
+            prev_end = int(getattr(prev_ev, "end", 0) or 0)
+            curr_start = int(getattr(ev, "start", 0) or 0)
+            curr_end = int(getattr(ev, "end", 0) or 0)
+            gap_ms = curr_start - prev_end
+            if norm_curr == norm_prev and curr_start >= prev_start and gap_ms <= max_gap_ms:
+                prev_ev.end = max(prev_end, curr_end)
+                merged_count += 1
+                continue
+
+        merged.append(ev)
+        last_dlg_idx = len(merged) - 1
+
+    return merged, merged_count
+
+
+def scan_en_quality_warnings(
+    events: List[Any],
+    allowed_catchphrases: Optional[Any] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Standard 12.3.0 (G2): Scans source EN events for technical OCR/fansub defects:
+    double commas, unpaired straight quotes, broken control/replacement chars,
+    and ungrounded trailing catchphrase markers outside known speaker/series scope.
+    """
+    if not events:
+        return []
+    allowed_low = {str(x).strip().lower() for x in (allowed_catchphrases or ()) if str(x).strip()}
+    warnings: List[Dict[str, Any]] = []
+    n = len(events)
+
+    def _clean(ev_obj: Any) -> str:
+        raw = str(getattr(ev_obj, "text", "") or "")
+        c = re.sub(r"\{[^}]*\}|</?[^>]+>", "", raw)
+        return re.sub(r"\s+", " ", c.replace(r"\N", " ").replace("\n", " ")).strip()
+
+    cleaned_all = [_clean(ev) for ev in events]
+
+    for idx, ev in enumerate(events):
+        raw_t = str(getattr(ev, "text", "") or "")
+        clean_t = cleaned_all[idx]
+        if not clean_t:
+            continue
+
+        if ",," in clean_t:
+            warnings.append(
+                {
+                    "code": "EN_QUALITY_WARNING",
+                    "kind": "double_comma",
+                    "line_id": idx,
+                    "ass_idx": idx + 1,
+                    "snippet": clean_t[:120],
+                    "detail": f"Double comma artifact ',,' in EN event #{idx + 1}.",
+                }
+            )
+
+        if clean_t.count('"') % 2 == 1:
+            ev_start = int(getattr(ev, "start", 0) or 0)
+            ev_end = int(getattr(ev, "end", 0) or 0)
+            prev_closes = (
+                idx > 0
+                and cleaned_all[idx - 1].count('"') % 2 == 1
+                and abs(ev_start - int(getattr(events[idx - 1], "end", 0) or 0)) <= 2500
+            )
+            next_closes = (
+                idx + 1 < n
+                and cleaned_all[idx + 1].count('"') % 2 == 1
+                and abs(int(getattr(events[idx + 1], "start", 0) or 0) - ev_end) <= 2500
+            )
+            if not (prev_closes or next_closes):
+                warnings.append(
+                    {
+                        "code": "EN_QUALITY_WARNING",
+                        "kind": "unpaired_quote",
+                        "line_id": idx,
+                        "ass_idx": idx + 1,
+                        "snippet": clean_t[:120],
+                        "detail": f"Unpaired double quote in EN event #{idx + 1}.",
+                    }
+                )
+
+        if "\ufffd" in clean_t or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", raw_t) or re.search(r"(?:^|\s)[|¦](?:\s|$)", clean_t):
+            warnings.append(
+                {
+                    "code": "EN_QUALITY_WARNING",
+                    "kind": "ocr_artifact",
+                    "line_id": idx,
+                    "ass_idx": idx + 1,
+                    "snippet": clean_t[:120],
+                    "detail": f"Truncated or invalid OCR character in EN event #{idx + 1}.",
+                }
+            )
+
+        m_catch = re.search(r",\s*([a-z]{2,8})(?:\.|[!?,]+|$)", clean_t, re.IGNORECASE)
+        if m_catch:
+            cand_sfx = m_catch.group(1).lower()
+            if cand_sfx in {"pon"} and cand_sfx not in allowed_low:
+                spk_raw = str(getattr(ev, "name", "") or "").strip()
+                if not spk_raw:
+                    warnings.append(
+                        {
+                            "code": "EN_QUALITY_WARNING",
+                            "kind": "stray_catchphrase_marker",
+                            "line_id": idx,
+                            "ass_idx": idx + 1,
+                            "snippet": clean_t[:120],
+                            "detail": f"Stray catchphrase suffix ', {cand_sfx}.' in anonymous EN event #{idx + 1}.",
+                        }
+                    )
+
+    return warnings

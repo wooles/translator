@@ -10139,6 +10139,11 @@ class MultimodalTranslator:
         from style_matrix import analyze_subtitles
         self.style_report = analyze_subtitles(subs)
         subs.events = segment_hybrid_events(subs.events, style_report=self.style_report)
+        if not is_ass:
+            from extract import merge_adjacent_duplicate_srt_dialogues, scan_en_quality_warnings
+            subs.events, _srt_dups = merge_adjacent_duplicate_srt_dialogues(subs.events)
+            _srt_warns = scan_en_quality_warnings(subs.events)
+            if _srt_dups or _srt_warns: logger.warning("G2 SRT: merged=%d warnings=%d", _srt_dups, len(_srt_warns))
         print(self.style_report.format_user_friendly_summary())
 
         if self.flight_recorder:

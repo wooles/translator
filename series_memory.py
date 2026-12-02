@@ -5592,6 +5592,7 @@ class SeriesBible:
                                     for item in v:
                                         if item not in self.data[k]:
                                             self.data[k].append(item)
+                    self._apply_local_overrides_in_ram()
                     self._sanitize_bible_integrity()
                     self._sanitize_loaded_bible_in_ram()
                 except Exception:
@@ -5620,6 +5621,153 @@ class SeriesBible:
 
             self._sanitize_loaded_bible_in_ram()
 
+    def _resolve_override_path(self) -> Optional[Path]:
+        """Resolves optional local gitignored series_memory_overrides/<slug>.json without mutating tracked files."""
+        slug_raw = self.file_path.stem[:-6] if self.file_path.stem.endswith("_bible") else self.file_path.stem
+        cand_slugs = [slug_raw]
+        if getattr(self, "anime_title", None):
+            title_slug = _slugify_title(self.anime_title) if "_slugify_title" in globals() else re.sub(r"[^A-Za-z0-9]+", "_", str(self.anime_title)).strip("_")
+            if title_slug and title_slug not in cand_slugs:
+                cand_slugs.append(title_slug)
+        cand_dirs: List[Path] = []
+        for d in (
+            self.file_path.parent.parent / "series_memory_overrides",
+            self.file_path.parent / "series_memory_overrides",
+            Path.cwd() / "series_memory_overrides",
+        ):
+            if d not in cand_dirs:
+                cand_dirs.append(d)
+        for d in cand_dirs:
+            if not d.is_dir():
+                continue
+            for sl in cand_slugs:
+                p = d / f"{sl}.json"
+                if p.exists() and p.is_file():
+                    return p
+        return None
+
+    def _apply_local_overrides_in_ram(self):
+        """
+        Standard 12.3.0 (G4): Wczytuje opcjonalną lokalną nakładkę series_memory_overrides/<slug>.json
+        wyłącznie w RAM z najwyższym priorytetem (zero zapisów do *_bible.json).
+        """
+        ov_path = self._resolve_override_path()
+        if ov_path is None:
+            return
+        try:
+            ov_data = json.loads(ov_path.read_text(encoding="utf-8-sig"))
+        except Exception:
+            logger.warning("Nie udało się wczytać lokalnej nakładki %s", ov_path, exc_info=True)
+            return
+        if not isinstance(ov_data, dict):
+            return
+
+        locked_names: Set[str] = set(getattr(self, "_override_locked_chars", set()) or set())
+
+        ov_chars = ov_data.get("characters")
+        if isinstance(ov_chars, dict):
+            chars_dst = self.data.setdefault("characters", {})
+            for ov_name, ov_val in ov_chars.items():
+                if not isinstance(ov_val, dict):
+                    continue
+                target_key = ov_name if ov_name in chars_dst else None
+                if target_key is None:
+                    ov_low = str(ov_name).strip().lower()
+                    for ex_k, ex_v in chars_dst.items():
+                        if str(ex_k).strip().lower() == ov_low:
+                            target_key = ex_k
+                            break
+                        if isinstance(ex_v, dict) and any(str(a).strip().lower() == ov_low for a in (ex_v.get("aliases") or [])):
+                            target_key = ex_k
+                            break
+                if target_key is None:
+                    target_key = ov_name
+
+                existing = chars_dst.get(target_key)
+                merged_rec = dict(existing) if isinstance(existing, dict) else {"description": str(existing or "postać")}
+                merged_rec.update(ov_val)
+
+                new_gender = str(merged_rec.get("gender") or "").strip().upper()
+                if new_gender in ("MALE", "FEMALE"):
+                    merged_rec["gender"] = new_gender
+                    if not ov_val.get("grammatical_gender"):
+                        merged_rec["grammatical_gender"] = "MASCULINE" if new_gender == "MALE" else "FEMININE"
+                    merged_rec["has_verified_gender"] = True
+                    merged_rec["priority"] = "P0"
+                    desc_cur = str(merged_rec.get("description") or "")
+                    if "description" not in ov_val and desc_cur:
+                        if new_gender == "MALE":
+                            desc_cur = re.sub(r"\(\s*kobieta\s*\)", "(mężczyzna)", desc_cur, flags=re.IGNORECASE)
+                            desc_cur = re.sub(r"\bkobieta\b", "mężczyzna", desc_cur, flags=re.IGNORECASE)
+                        else:
+                            desc_cur = re.sub(r"\(\s*mężczyzna\s*\)", "(kobieta)", desc_cur, flags=re.IGNORECASE)
+                            desc_cur = re.sub(r"\bmężczyzna\b", "kobieta", desc_cur, flags=re.IGNORECASE)
+                        merged_rec["description"] = desc_cur
+
+                chars_dst[target_key] = merged_rec
+                locked_names.add(target_key)
+                match_aliases = {str(target_key).strip().lower(), str(ov_name).strip().lower()}
+                for al in (merged_rec.get("aliases") or []):
+                    if str(al).strip():
+                        match_aliases.add(str(al).strip().lower())
+
+                if new_gender in ("MALE", "FEMALE"):
+                    tag_repl = (
+                        "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+                        if new_gender == "MALE"
+                        else "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
+                    )
+                    tag_search = r"\[(?:KOBIETA|MĘŻCZYZNA)\s+\(Adresat[^\]]*\]"
+                    for rel_sec in ("relations", "relationships"):
+                        rel_dict = self.data.get(rel_sec)
+                        if not isinstance(rel_dict, dict):
+                            continue
+                        for rk, rv in list(rel_dict.items()):
+                            if "->" not in str(rk):
+                                continue
+                            tgt_part = str(rk).split("->")[-1].strip()
+                            tgt_clean = extract_clean_speaker_name(tgt_part).strip().lower()
+                            if tgt_part.lower() in match_aliases or tgt_clean in match_aliases:
+                                if isinstance(rv, dict):
+                                    rv_desc = str(rv.get("description") or "")
+                                    if re.search(tag_search, rv_desc, flags=re.IGNORECASE):
+                                        rv["description"] = re.sub(tag_search, tag_repl, rv_desc, flags=re.IGNORECASE)
+                                    else:
+                                        rv["description"] = f"{rv_desc} {tag_repl}".strip()
+                                    rv["target_gender"] = new_gender
+                                else:
+                                    rv_str = str(rv or "")
+                                    if re.search(tag_search, rv_str, flags=re.IGNORECASE):
+                                        rel_dict[rk] = re.sub(tag_search, tag_repl, rv_str, flags=re.IGNORECASE)
+                                    else:
+                                        rel_dict[rk] = f"{rv_str} {tag_repl}".strip()
+
+        ov_locked_gloss = ov_data.get("locked_glossary")
+        if isinstance(ov_locked_gloss, dict):
+            self.data.setdefault("locked_glossary", {}).update(ov_locked_gloss)
+            self.data.setdefault("glossary", {}).update(ov_locked_gloss)
+        ov_gloss = ov_data.get("glossary")
+        if isinstance(ov_gloss, dict):
+            self.data.setdefault("glossary", {}).update(ov_gloss)
+        ov_decl = ov_data.get("declensions")
+        if isinstance(ov_decl, dict):
+            self.data.setdefault("declensions", {}).update(ov_decl)
+        ov_rels = ov_data.get("relations")
+        if isinstance(ov_rels, dict):
+            self.data.setdefault("relations", {}).update(ov_rels)
+            self.data.setdefault("relationships", {}).update(ov_rels)
+
+        self._override_locked_chars = locked_names
+        _locked_als: Set[str] = {str(n).strip().lower() for n in locked_names if str(n).strip()}
+        for _ln in locked_names:
+            _lrec = (self.data.get("characters") or {}).get(_ln)
+            if isinstance(_lrec, dict):
+                for _la in (_lrec.get("aliases") or []):
+                    if str(_la).strip():
+                        _locked_als.add(str(_la).strip().lower())
+        self._override_locked_aliases = _locked_als
+        self._applied_override_path = str(ov_path)
+
     def _sanitize_bible_integrity(self):
         """
         Self-healing relational and biological gender consistency audit.
@@ -5645,8 +5793,9 @@ class SeriesBible:
                     confirmed_females.add(rec)
 
         # 2. Check characters table
+        _ov_locked = getattr(self, "_override_locked_chars", set()) or set()
         for char_name, c_val in list(self.data.get("characters", {}).items()):
-            if "->" in char_name:
+            if "->" in char_name or char_name in _ov_locked:
                 continue
             desc = c_val.get("description", "") if isinstance(c_val, dict) else str(c_val)
             d_lower = desc.lower()
@@ -5710,7 +5859,7 @@ class SeriesBible:
                             self.data["characters"][rel_name]["description"] = fixed_rel
 
         for char_name, c_val in list(self.data.get("characters", {}).items()):
-            if "->" in char_name:
+            if "->" in char_name or char_name in _ov_locked:
                 continue
             desc = c_val.get("description", "") if isinstance(c_val, dict) else str(c_val)
             d_lower = desc.lower()
@@ -6280,11 +6429,15 @@ class SeriesBible:
             # -------------------------------------------------------------
             # 0c. Ochrona leksemów żeńskich i propagacja zweryfikowanej płci P0 (Operacje H2 i H5)
             # -------------------------------------------------------------
+            _ov_locked_chars_ram = getattr(self, "_override_locked_chars", set()) or set()
+            _ov_locked_aliases_ram = getattr(self, "_override_locked_aliases", set()) or set()
             for c_k, c_v in list(self.data["characters"].items()):
-                if "->" in c_k or not isinstance(c_v, dict):
+                if "->" in c_k or c_k in _ov_locked_chars_ram or not isinstance(c_v, dict):
                     continue
                 c_clean = extract_clean_speaker_name(c_k).strip()
                 c_lower = c_clean.lower()
+                if c_lower in _ov_locked_aliases_ram or any(t.lower() in _ov_locked_aliases_ram for t in c_clean.split()):
+                    continue
                 first_tok = c_lower.split()[0] if c_lower.split() else ""
                 is_fem = (
                     c_lower in FEMALE_LEXICON_NAMES
