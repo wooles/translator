@@ -7516,7 +7516,12 @@ class MultimodalTranslator:
                 elif "prymat_akustyczny" in alerts_joined:
                     speaker_gender_source = "whisper_marker" if "whisper_marker" in alerts_joined else "f0_audio"
                 elif "mówca_sceny=" in alerts_joined or "baza_wiedzy_scena=" in alerts_joined:
-                    speaker_gender_source = "scene_female_only" if speaker_gender == "kobieta" else "p0_bible"
+                    if "baza_wiedzy_scena=żeńska" in alerts_joined and speaker_gender == "kobieta":
+                        speaker_gender_source = "scene_female_only"
+                    elif bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor)):
+                        speaker_gender_source = "scene_female_only" if speaker_gender == "kobieta" else "p0_bible"
+                    else:
+                        speaker_gender_source = "heuristic"
                 elif any(k in alerts_joined for k in ("rekord_p0", "weto_kanonu", "rola_chłopięca")):
                     speaker_gender_source = "p0_bible"
                 elif "faza1_draft" in alerts_joined or "wizja_faza1" in alerts_joined:

@@ -6540,27 +6540,55 @@ class SeriesBible:
                             d_tok["gender"] = det_gender
                             self.data["declensions"][c_tok] = d_tok
 
-            # OBS-43 (12.2.9): Trwały purge historycznych fantomów instytucjonalnych i lokacyjnych wyłącznie w RAM (T4)
+            # OBS-43 (12.2.9 + 12.3.0): Trwały purge historycznych fantomów instytucjonalnych, lokacyjnych i gatunkowych wyłącznie w RAM (T4/T6)
+            _OBS43_ASCII_TRANS = str.maketrans("ąćęłńóśźż", "acelnoszz")
+            _OBS43_LOC_GENERIC_RE = re.compile(
+                r"^(?:"
+                r"zamek|zamk(?:u|owi|iem|i|ow|om|ami|ach)|"
+                r"obszar(?:u|owi|em|ze|y|ow|om|ami|ach)?|"
+                r"palac(?:u|owi|em|e|ow|om|ami|ach)?|"
+                r"sal(?:a|i|e|om|ami|ach)|"
+                r"krain(?:a|y|ie|e|om|ami|ach)?|"
+                r"wiez(?:a|y|e|om|ami|ach)|"
+                r"czarodziejk(?:a|i|e|om|ami|ach)?|czarodziejek"
+                r")$",
+                re.IGNORECASE,
+            )
             for c_name in list(self.data.get("characters", {}).keys()):
                 if "->" in c_name:
                     continue
                 c_clean = extract_clean_speaker_name(str(c_name)).strip()
-                if len(c_clean.split()) != 1:
-                    continue
                 c_low = c_clean.lower()
+                c_toks_low = [
+                    re.sub(r"^[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+|[^\wĄĆĘŁŃÓŚŹŻąćęłńóśźż-]+$", "", t).lower()
+                    for t in c_clean.split()
+                ]
+                c_toks_low = [t for t in c_toks_low if t]
+                if not c_toks_low:
+                    continue
+                c_toks_ascii = [t.translate(_OBS43_ASCII_TRANS) for t in c_toks_low]
                 c_rec = self.data["characters"].get(c_name)
                 is_anilist = (
                     isinstance(c_rec, dict)
                     and str(c_rec.get("source") or "").strip().lower() == "anilist"
                 )
-                is_inst_noun = bool(_INSTITUTIONAL_TITLE_RE.match(c_low))
+                is_loc_generic_phrase = bool(
+                    _OBS43_LOC_GENERIC_RE.match(c_toks_ascii[0])
+                    or (len(c_toks_ascii) == 1 and _OBS43_LOC_GENERIC_RE.match(c_toks_ascii[0]))
+                )
+                is_single_word = len(c_toks_low) == 1
+                is_inst_noun = is_single_word and bool(_INSTITUTIONAL_TITLE_RE.match(c_low))
                 is_loc_phantom = (
-                    (c_low in locational_glossary_tokens)
+                    is_single_word
+                    and (c_low in locational_glossary_tokens)
                     and not is_anilist
                     and (c_low not in relation_entity_low)
                     and (c_low not in bare_person_glossary_low)
                 )
-                if (is_inst_noun and not is_anilist and c_low not in relation_entity_low) or is_loc_phantom:
+                if (
+                    (not is_anilist and (c_low not in relation_entity_low) and (is_inst_noun or is_loc_generic_phrase))
+                    or is_loc_phantom
+                ):
                     del self.data["characters"][c_name]
                     if isinstance(self.data.get("declensions"), dict):
                         self.data["declensions"].pop(c_name, None)

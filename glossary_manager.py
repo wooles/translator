@@ -185,7 +185,8 @@ class GlossaryManager:
     def apply_deterministic_overrides(
         cls,
         text: str,
-        glossary_dict: Dict[str, str]
+        glossary_dict: Dict[str, str],
+        en_text: Optional[str] = None,
     ) -> Tuple[str, List[str]]:
         """
         Post-processing deterministic filter.
@@ -284,6 +285,24 @@ class GlossaryManager:
         _OBLIQUE_PREPOSITIONS = frozenset({
             "z", "ze", "od", "do", "dla", "u", "bez", "przy", "przed", "nad", "pod", "po", "za", "o"
         })
+        _TITULAR_VOC_OBLIQUE_WORDS = frozenset({
+            "lordzie", "lorda", "lordowi", "lordem", "lord",
+            "panie", "pana", "panu", "panem", "pani",
+            "księciu", "księcia", "księciem", "księżniczko", "księżno",
+            "hrabio", "hrabiego", "hrabiemu", "hrabią", "hrabino",
+            "mistrzu", "mistrza", "mistrzowi", "mistrzem", "mistrzyni",
+            "królu", "króla", "królowi", "królem", "królowo",
+            "cesarzu", "cesarza", "cesarzowi", "cesarzem", "cesarzowo",
+            "baronie", "barona", "baronowi", "baronem", "baronowo",
+            "wicehrabio", "wicehrabiego", "wicehrabiemu",
+            "ekscelencjo", "ekscelencję", "ekscelencji",
+            "generale", "generała", "kapitanie", "kapitana",
+            "wasza", "waszą", "waszej", "waszego", "waszemu",
+            "sir", "lady",
+        })
+        _ROYAL_STYLE_NOUNS = frozenset({
+            "mość", "mości", "wysokość", "wysokości", "miłość", "miłości", "cesarska", "królewska",
+        })
 
         # Sort glossary by length descending so longer phrases match first
         sorted_glossary = sorted(glossary_dict.items(), key=lambda kv: len(kv[0]), reverse=True)
@@ -303,6 +322,22 @@ class GlossaryManager:
             # Prevent duplication if target already exists
             if trg.lower() in modified.lower() and src.lower() in trg.lower():
                 continue
+
+            src_word_re = re.compile(rf"\b{re.escape(src)}\b", re.IGNORECASE)
+            longer_conflicts: List[Tuple[str, str]] = []
+            for k_other, v_other in sorted_glossary:
+                if not k_other or not v_other or len(k_other) <= len(src):
+                    continue
+                if src.lower() in k_other.lower() and src_word_re.search(k_other):
+                    longer_conflicts.append((k_other, cls.clean_target_term(v_other)))
+
+            if en_text and longer_conflicts:
+                src_en_total = len(src_word_re.findall(en_text))
+                covered_by_longer = 0
+                for k_other, _ in longer_conflicts:
+                    covered_by_longer += len(re.findall(rf"\b{re.escape(k_other)}\b", en_text, re.IGNORECASE))
+                if src_en_total > 0 and covered_by_longer >= src_en_total:
+                    continue
 
             # Check if source term remains untranslated
             pattern_src = re.compile(rf"\b{re.escape(src)}\b", re.IGNORECASE)
@@ -330,10 +365,23 @@ class GlossaryManager:
                     prefix_phrase = trg[:-len(src)].strip()
                     honorific_prefix_words = [w for w in prefix_phrase.split() if w]
                     is_honorific_prefixed = bool(honorific_prefix_words)
+                is_multiword_nominative_trg = len(trg.split()) >= 2
 
                 def _sub_target(m):
-                    raw_before = modified[:m.start()]
+                    m_s, m_e = m.start(), m.end()
+                    raw_before = modified[:m_s]
                     clean_before = re.sub(r"(?:\\[Nnh]|\{[^}]*\})", " ", raw_before).rstrip()
+
+                    # OBS-45 (i): Longer-key containment guard around matched span
+                    for k_other, v_other in longer_conflicts:
+                        for lm in re.finditer(rf"\b{re.escape(k_other)}\b", modified, re.IGNORECASE):
+                            if lm.start() <= m_s and lm.end() >= m_e:
+                                return m.group(0)
+                        if v_other and len(v_other) > len(src):
+                            for vm in re.finditer(rf"\b{re.escape(v_other)}\b", modified, re.IGNORECASE):
+                                if vm.start() <= m_s and vm.end() >= m_e:
+                                    return m.group(0)
+
                     if has_desc and matched_grp:
                         prev_word_match = re.search(r"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)$", clean_before)
                         if prev_word_match:
@@ -341,8 +389,44 @@ class GlossaryManager:
                             if re.match(rf"^(?:{matched_grp})", prev_w, re.IGNORECASE):
                                 return core_name
 
+                    prev_word_match = re.search(r"\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)$", clean_before)
+                    if longer_conflicts and prev_word_match:
+                        prev_w_lc = prev_word_match.group(1).lower()
+                        for k_other, v_other in longer_conflicts:
+                            if not v_other:
+                                continue
+                            k_toks = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", k_other)]
+                            v_toks = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", v_other)]
+                            pref_cand = k_toks[:-1] + (v_toks[:-1] if len(v_toks) >= 2 and src.lower() == v_toks[-1] else [])
+                            if any(
+                                len(pt) >= 4 and prev_w_lc.startswith(pt[:min(4, len(pt))])
+                                for pt in pref_cand
+                            ):
+                                return m.group(0)
+
+                    # OBS-45 (ii): Vocative / oblique titular precedence guard for multi-word nominative targets
+                    if is_multiword_nominative_trg:
+                        tail_chunk = re.split(r"[.!?;:\n]", clean_before)[-1].strip()
+                        phrase_tail = tail_chunk.split(",")[-1].strip()
+                        phrase_words = [
+                            w.lower()
+                            for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", phrase_tail)
+                        ]
+                        if phrase_words:
+                            last_w = phrase_words[-1]
+                            if last_w in _TITULAR_VOC_OBLIQUE_WORDS or any(
+                                re.match(rf"^(?:{stem})", last_w, re.IGNORECASE)
+                                for stem in HONORIFIC_TITLE_PREFIX_STEMS
+                            ):
+                                return m.group(0)
+                            if (
+                                len(phrase_words) >= 2
+                                and last_w in _ROYAL_STYLE_NOUNS
+                                and phrase_words[-2] in _TITULAR_VOC_OBLIQUE_WORDS
+                            ):
+                                return m.group(0)
+
                     if is_honorific_prefixed:
-                        prev_word_match = re.search(r"\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)$", clean_before)
                         if prev_word_match:
                             prev_w = prev_word_match.group(1).lower()
                             if any(re.match(rf"^(?:{stem})", prev_w, re.IGNORECASE) for stem in HONORIFIC_TITLE_PREFIX_STEMS):

@@ -113,7 +113,11 @@ class TypesettingColorMatcher:
         return None
 
     _PL_ASCII_TRANS = str.maketrans("ąćęłńóśźż", "acelnoszz")
-    _REGION_NOISE_WORDS = frozenset({"rog", "rogu", "czesc", "czesci", "ekranu", "corner", "part", "side", "of", "the", "screen"})
+    _REGION_NOISE_WORDS = frozenset({
+        "rog", "rogu", "czesc", "czesci", "ekranu", "ekran",
+        "plansza", "planszy", "kadr", "kadru", "napis", "napisu",
+        "corner", "part", "side", "of", "the", "screen",
+    })
 
     @classmethod
     def _normalize_region_key(cls, region: Optional[str]) -> str:
@@ -146,7 +150,7 @@ class TypesettingColorMatcher:
             return r"{\an4}"
         elif reg in ("middle_right", "center_right", "right_center", "right_middle", "right", "mr", "prawy", "prawa", "prawy_srodek", "srodek_prawy", "srodkowy_prawy"):
             return r"{\an6}"
-        elif reg in ("center", "srodek", "middle", "middle_center", "center_middle", "centralny", "centralna", "centrum", "c"):
+        elif reg in ("center", "srodek", "middle", "middle_center", "center_middle", "centralny", "centralna", "centrum", "c", "okladka", "cover"):
             return r"{\an5}"
         elif reg in ("bottom_center", "bottom_middle", "bottom", "bc", "dol", "dolny", "dolny_srodek", "srodek_dolny", "dol_srodek", "srodek_dol"):
             return r"{\an2}"
