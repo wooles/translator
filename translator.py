@@ -8462,9 +8462,12 @@ class MultimodalTranslator:
         curr_item: Dict[str, Any]
     ) -> bool:
         """
-        Standard 11.2.23 / 12.2.3 / 12.2.6 (DEF-03 + Q4/OBS-18 + OBS-31): Wykrywa wejście nowego mówcy
-        rozpoczynające się małą literą (zmiana znanego aktora z fallbackiem do raw_actor,
-        pauza sceniczna >= 3500 ms lub nakładka czasowa <= -300 ms przy nieznanym mówcy).
+        Standard 11.2.23 / 12.2.3 / 12.2.6 / 12.3.0 (DEF-03 + Q4/OBS-18 + OBS-31 + OBS-42 B2/K10):
+        Wykrywa wejście nowego mówcy rozpoczynające się małą literą (zmiana znanego aktora z fallbackiem do raw_actor,
+        pauza sceniczna >= 3500 ms lub nakładka <= -300 ms), oraz u tego samego/anonimowego mówcy na tym samym paśmie:
+        (B2) pauzę > 1000 ms po wielokropku gdy źródło EN otwiera nowe zdanie wielką literą,
+        (K10) zmianę kanału z monologu/kursywy na mowę głośną przy nowym zdaniu w EN.
+        Zachowuje izolację pasm top/bottom i ciągłość tego samego kanału (P1).
         """
         if not prev_item or not curr_item or curr_item.get("is_sign"):
             return False
@@ -8477,27 +8480,77 @@ class MultimodalTranslator:
                     return val
             return ""
 
-        spk_prev = _resolve_spk(prev_item)
-        spk_curr = _resolve_spk(curr_item)
-        has_known_pair = bool(spk_prev and spk_curr)
-        if has_known_pair:
-            if spk_prev == spk_curr:
-                return False
-        else:
-            if prev_item.get("end_ms") is not None and curr_item.get("start_ms") is not None:
-                signed_gap_ms = int(curr_item["start_ms"]) - int(prev_item["end_ms"])
-            elif curr_item.get("time_gap_ms") is not None:
-                signed_gap_ms = int(curr_item["time_gap_ms"])
-            else:
-                signed_gap_ms = 0
-            if not (signed_gap_ms >= 3500 or signed_gap_ms <= -300):
-                return False
+        def _item_track(it: Dict[str, Any]) -> str:
+            st = str(it.get("style") or getattr(it.get("event"), "style", "") or "").lower()
+            tx = str(it.get("pl") or it.get("en") or it.get("text") or getattr(it.get("event"), "text", "") or "")
+            if "top" in st or bool(re.search(r"\\an[789](?![0-9])", tx)):
+                return "top"
+            return "bottom"
+
+        def _is_mono_item(it: Dict[str, Any]) -> bool:
+            if "is_internal_monologue" in it:
+                if bool(it.get("is_internal_monologue")):
+                    return True
+            ev_obj = it.get("event")
+            if ev_obj is not None and bool(getattr(ev_obj, "is_internal_monologue", False)):
+                return True
+            st = str(it.get("style") or getattr(ev_obj, "style", "") or "").lower()
+            if any(k in st for k in ("italic", "thought", "internal")):
+                return True
+            if ev_obj is not None and getattr(ev_obj, "italic", 0) in (1, -1):
+                return True
+            if "is_internal_monologue" not in it:
+                pl_s = str(it.get("pl") or "").strip()
+                if pl_s.startswith(r"{\i1}") and r"{\i0}" not in pl_s[:-5]:
+                    return True
+            return False
+
+        if _item_track(prev_item) != _item_track(curr_item):
+            return False
 
         pl_text = str(curr_item.get("pl") or "")
         clean_text = re.sub(r"^(?:\{[^}]*\}|\s)+", "", pl_text)
         if clean_text.startswith("...") or clean_text.startswith("…"):
             return False
-        return bool(clean_text and clean_text[0].islower())
+        if not (clean_text and clean_text[0].islower()):
+            return False
+
+        if prev_item.get("end_ms") is not None and curr_item.get("start_ms") is not None:
+            signed_gap_ms: Optional[int] = int(curr_item["start_ms"]) - int(prev_item["end_ms"])
+        elif curr_item.get("time_gap_ms") is not None:
+            signed_gap_ms = int(curr_item["time_gap_ms"])
+        else:
+            signed_gap_ms = None
+
+        en_raw = str(curr_item.get("en") or curr_item.get("en_text") or curr_item.get("source_en") or "")
+        en_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", en_raw).replace(r"\N", " ").strip()
+        en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
+        en_starts_new = bool(en_vis and en_vis[0].isupper() and not en_vis.startswith(("...", "…")))
+
+        prev_pl_raw = str(prev_item.get("pl") or prev_item.get("polish_text") or "")
+        prev_pl_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", prev_pl_raw).replace(r"\N", " ").strip().rstrip(" \"'”»)]")
+        is_b2_ellipsis_gap = bool(
+            prev_pl_vis.endswith(("...", "…"))
+            and signed_gap_ms is not None
+            and signed_gap_ms > 1000
+            and en_starts_new
+        )
+        is_k10_channel_switch = bool(
+            _is_mono_item(prev_item)
+            and (not _is_mono_item(curr_item))
+            and en_starts_new
+        )
+
+        spk_prev = _resolve_spk(prev_item)
+        spk_curr = _resolve_spk(curr_item)
+        has_known_pair = bool(spk_prev and spk_curr)
+        if has_known_pair:
+            if spk_prev != spk_curr:
+                return True
+            return is_b2_ellipsis_gap or is_k10_channel_switch
+        if signed_gap_ms is not None and (signed_gap_ms >= 3500 or signed_gap_ms <= -300):
+            return True
+        return is_b2_ellipsis_gap or is_k10_channel_switch
 
     @staticmethod
     def _compute_item_pl_cps(item: Dict[str, Any]) -> float:
@@ -8552,6 +8605,34 @@ class MultimodalTranslator:
         has_cps_extreme = any(r.startswith("cps_extreme:") for r in reasons)
         return True, (0 if has_cps_extreme else min(60, int(p90_weight)))
 
+    @classmethod
+    def _compute_k9_cpl_bonus(
+        cls,
+        item: Dict[str, Any],
+        reasons: List[str],
+        p90_weight: int,
+    ) -> Tuple[bool, int]:
+        """Standard 12.3.0 (K9a): Gwarantuje wejście dialogów z CPL > 42 do F2 ponad batch_cap."""
+        if item.get("is_sign") or item.get("is_song"):
+            return False, 0
+        pl_src = str(item.get("pl") or item.get("polish_text") or "").strip()
+        if not pl_src:
+            return False, 0
+        if r"\N" in pl_src or "\n" in pl_src:
+            raw_segs = re.split(r"\\N|\r?\n", pl_src)
+            max_cpl = max((len(re.sub(r"\{[^}]*\}", "", s).strip()) for s in raw_segs), default=0)
+        else:
+            clean_one = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", pl_src)).strip()
+            if len(clean_one) <= 42:
+                max_cpl = len(clean_one)
+            else:
+                sim_wrapped = split_subtitle_syntactically(clean_one, max_line_len=42, is_ass=True, is_sign=False)
+                sim_segs = re.split(r"\\N|\r?\n", sim_wrapped)
+                max_cpl = max((len(re.sub(r"\{[^}]*\}", "", s).strip()) for s in sim_segs), default=0)
+        if max_cpl <= 42:
+            return False, 0
+        return True, min(60, int(p90_weight))
+
     def _select_hydrogen_phase2_candidates(
         self,
         pass1_items: List[Dict[str, Any]],
@@ -8583,6 +8664,7 @@ class MultimodalTranslator:
         obs40_evicted_positions: set = set()
         added_partner_positions: set = set()
         high_cps_positions: set = set()
+        high_cpl_positions: set = set()
 
         if len(pass1_items) <= 10:
             eff_batch_cap = len(pass1_items)
@@ -8592,13 +8674,16 @@ class MultimodalTranslator:
                 is_spk_ch = self._is_speaker_change_lowercase(prev_it, it)
                 base_sc, is_crit, reasons = detailed_scores[pos]
                 is_high_cps, cps_bonus = self._compute_obs40_cps_bonus(it, reasons, p90_weight)
-                final_sc = base_sc + (p90_weight if is_spk_ch else 0) + cps_bonus
+                is_high_cpl, cpl_bonus = self._compute_k9_cpl_bonus(it, reasons, p90_weight)
+                final_sc = base_sc + (p90_weight if is_spk_ch else 0) + cps_bonus + cpl_bonus
                 row_reasons = list(reasons)
                 if is_spk_ch:
                     row_reasons.append(f"speaker_change_lowercase:+{p90_weight}")
                 if is_high_cps:
                     row_reasons.append(f"cps_over_22:+{cps_bonus}")
                     high_cps_positions.add(pos)
+                if is_high_cpl:
+                    row_reasons.append(f"cpl_over_42:+{cpl_bonus}"); high_cpl_positions.add(pos)
                 it["f2_score"] = int(final_sc)
                 it["f2_score_reasons"] = row_reasons
                 it["f2_batch_p90"] = int(p90_weight)
@@ -8628,6 +8713,9 @@ class MultimodalTranslator:
                     sc += cps_bonus
                     row_reasons.append(f"cps_over_22:+{cps_bonus}")
                     high_cps_positions.add(pos)
+                is_high_cpl, cpl_bonus = self._compute_k9_cpl_bonus(it, reasons, p90_weight)
+                if is_high_cpl:
+                    sc += cpl_bonus; row_reasons.append(f"cpl_over_42:+{cpl_bonus}"); high_cpl_positions.add(pos)
                 final_score_by_pos[pos] = int(sc)
                 reasons_by_pos[pos] = row_reasons
                 if sc > 0:
@@ -8700,9 +8788,13 @@ class MultimodalTranslator:
                             paired_positions.add(b_p)
                             linked_pairs.append((a_p, b_p))
 
-            # Standard 12.2.8 (OBS-40 + P3): Controlled overflow guaranteeing F2 entry for CPS > 22 dialogues
+            # Standard 12.2.8 / 12.3.0 (OBS-40 + K9 + P3): Controlled overflow guaranteeing F2 entry for CPS > 22 and CPL > 42
             obs40_max_cap = min(hard_half_cap, int(episode_line_cap or 115), batch_cap + 4)
-            for h_pos in sorted(high_cps_positions, key=lambda p: (-final_score_by_pos[p], p)):
+            overflow_targets = sorted(
+                high_cps_positions | high_cpl_positions,
+                key=lambda p: (0 if p in high_cps_positions else 1, -final_score_by_pos[p], p),
+            )
+            for h_pos in overflow_targets:
                 if h_pos in chosen_map:
                     continue
                 h_it = pass1_items[h_pos]
@@ -8714,6 +8806,7 @@ class MultimodalTranslator:
                         (entry[0], entry_pos)
                         for entry_pos, entry in chosen_map.items()
                         if entry_pos not in high_cps_positions
+                        and entry_pos not in high_cpl_positions
                         and entry_pos not in paired_positions
                         and entry_pos not in spk_ch_positions
                         and not entry[2]

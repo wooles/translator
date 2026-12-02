@@ -95,10 +95,27 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 eff_p0_tag = tags0 if tags0 else ts_prefix
                 return f"{eff_p0_tag}- {clean_p0}{sep}{tags1}- {clean_p1}"
 
-            len_p0 = len(clean_text_for_len(existing_parts[0]))
-            len_p1 = len(clean_text_for_len(existing_parts[1]))
+            clean_e0 = clean_text_for_len(existing_parts[0])
+            clean_e1 = clean_text_for_len(existing_parts[1])
+            len_p0 = len(clean_e0)
+            len_p1 = len(clean_e1)
             target_limit = 22 if is_tight_pos else (36 if is_sign else 38)
-            if len_p0 <= target_limit and len_p1 <= target_limit:
+            e0_words = clean_e0.split()
+            e1_words = clean_e1.split()
+            last_w0 = re.sub(r"[^\w]", "", e0_words[-1].lower()) if e0_words else ""
+            has_existing_orphan = (
+                len(e0_words) <= 1
+                or len(e1_words) <= 1
+                or (last_w0 in NO_BREAK_AFTER)
+            )
+            eff_keep_limit = 42 if (not is_positioned_sign and max_line_len >= 38) else target_limit
+            if (len_p0 <= target_limit and len_p1 <= target_limit) or (
+                not is_positioned_sign
+                and max_line_len >= 38
+                and not has_existing_orphan
+                and len_p0 <= eff_keep_limit
+                and len_p1 <= eff_keep_limit
+            ):
                 return f"{ts_prefix}{existing_parts[0]}{sep}{existing_parts[1]}"
 
     # 1b. DETECT IN-LINE DUAL-SPEAKER DIALOGUE TURNS (Filar LVII)
@@ -223,6 +240,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
     best_split_idx = -1
     best_score = -999999.0
+    best_le42_idx = -1
+    best_le42_score = -999999.0
+    cpl_hard_ceiling = max(42, max_line_len) if (not is_positioned_sign and max_line_len >= 38) else max_line_len
 
     total_clean_len = len(clean_full)
     target_midpoint = total_clean_len / 2.0
@@ -287,7 +307,19 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             best_score = score
             best_split_idx = i
 
+        has_no_orphan_break = (last_word_left not in NO_BREAK_AFTER) and (
+            is_positioned_sign or (len(left_words) > 1 and len(right_words) > 1)
+        )
+        if len_left <= cpl_hard_ceiling and len_right <= cpl_hard_ceiling and has_no_orphan_break:
+            if score > best_le42_score:
+                best_le42_score = score
+                best_le42_idx = i
+
     if best_split_idx != -1:
+        win_left_len = len(clean_text_for_len(" ".join(words[:best_split_idx])))
+        win_right_len = len(clean_text_for_len(" ".join(words[best_split_idx:])))
+        if max(win_left_len, win_right_len) > cpl_hard_ceiling and best_le42_idx != -1:
+            best_split_idx = best_le42_idx
         line1 = " ".join(words[:best_split_idx]).strip()
         line2 = " ".join(words[best_split_idx:]).strip()
         return f"{ts_prefix}{line1}{sep}{line2}"

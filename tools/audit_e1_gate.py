@@ -519,6 +519,8 @@ def evaluate_episode_e1(
     max_cpl = 0
     last_ended_by_track: Dict[str, bool] = {}
     last_ended_by_speaker: Dict[str, bool] = {}
+    last_state_by_track: Dict[str, Dict[str, Any]] = {}
+    last_mono_by_speaker: Dict[str, bool] = {}
 
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):
@@ -594,20 +596,63 @@ def evaluate_episode_e1(
         if _is_sign_or_song_event(ev, le_entry):
             continue
 
-        # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity)
+        # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity, + B2 ellipsis gap + K10 Italics->Default)
         actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()
         actor_low = actor.lower()
         is_known_actor = bool(actor_low and actor_low not in _GENERIC_CONTINUITY_ACTORS)
         track = _classify_dialogue_track(getattr(ev, "style", "") or "", raw_text)
+        st_low_curr = (getattr(ev, "style", "") or "").lower()
+        is_curr_mono = bool(
+            (le_entry.get("is_internal_monologue") if le_entry else False)
+            or any(k in st_low_curr for k in ("italic", "thought", "internal"))
+            or getattr(ev, "italic", 0) in (1, -1)
+        )
+        en_raw_curr = str((le_entry.get("en_text") if le_entry else None) or "")
+        if not en_raw_curr and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
+            en_raw_curr = en_dialogues[lid].text or ""
+        elif not en_raw_curr and en_dialogues:
+            best_ov_en = ""
+            best_ov_ms = 0
+            for en_ev in en_dialogues:
+                ov_ms = min(int(ev.end), int(en_ev.end)) - max(int(ev.start), int(en_ev.start))
+                if ov_ms > best_ov_ms:
+                    best_ov_ms = ov_ms
+                    best_ov_en = en_ev.text or ""
+            en_raw_curr = best_ov_en
+        en_vis_curr = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
+        en_vis_curr = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis_curr).strip()
+        en_starts_new = bool(
+            en_vis_curr
+            and en_vis_curr[0].isupper()
+            and not en_vis_curr.startswith(("...", "…"))
+        )
+
         m_lead = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", raw_text)
         rest_txt = raw_text[len(m_lead.group(1)):] if m_lead else raw_text
+        prev_tr_state = last_state_by_track.get(track) or {}
+        is_b2_ellipsis_gap = bool(
+            prev_tr_state.get("ended_ellipsis")
+            and (int(ev.start) - int(prev_tr_state.get("end_ms", ev.start)) > 1000)
+            and en_starts_new
+        )
+        is_k10_channel_switch = bool(
+            (not is_curr_mono)
+            and en_starts_new
+            and (
+                (is_known_actor and prev_tr_state.get("actor") == actor_low and last_mono_by_speaker.get(actor_low) is True)
+                or (not is_known_actor and prev_tr_state.get("is_mono") is True)
+            )
+        )
+        is_std_lowercase = bool(
+            last_ended_by_track.get(track, False)
+            and not (is_known_actor and last_ended_by_speaker.get(actor_low) is False)
+        )
         if (
             rest_txt
             and not rest_txt.startswith("...")
             and not rest_txt.startswith("…")
             and rest_txt[0].islower()
-            and last_ended_by_track.get(track, False)
-            and not (is_known_actor and last_ended_by_speaker.get(actor_low) is False)
+            and (is_std_lowercase or is_b2_ellipsis_gap or is_k10_channel_switch)
         ):
             amber_flags.append(
                 {
@@ -619,9 +664,19 @@ def evaluate_episode_e1(
                 }
             )
         ended_flag = _is_full_sentence_end(no_tags)
+        stripped_end = _ASS_BLOCK_RE.sub("", no_tags).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip().rstrip(" \"'»”)]")
+        ended_ellipsis = stripped_end.endswith(("...", "…"))
         last_ended_by_track[track] = ended_flag
+        last_state_by_track[track] = {
+            "ended_ellipsis": ended_ellipsis,
+            "end_ms": int(ev.end),
+            "is_mono": is_curr_mono,
+            "actor": actor_low,
+            "ended_full": ended_flag,
+        }
         if is_known_actor:
             last_ended_by_speaker[actor_low] = ended_flag
+            last_mono_by_speaker[actor_low] = is_curr_mono
 
         # Dialogue-only AMBER metrics: ORPHAN_LINE_BREAK, CPL_OVER_42, CPS_OVER_22
         trimmed_no_tags = no_tags.strip()
