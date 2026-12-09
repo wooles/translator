@@ -405,7 +405,7 @@ def enforce_locked_glossary_terms(
             return False
         cand_norm = re.sub(r'(?:\\N|\s)+', ' ', str(cand_text)).lower()
         term_low = str(term).strip().lower()
-        if term_low in cand_norm:
+        if re.search(rf'(?<!\w){re.escape(term_low)}(?!\w)', cand_norm):
             return True
 
         term_words = re.findall(r'[a-ząćęłńóśźż0-9]+', term_low)
@@ -526,9 +526,14 @@ def enforce_locked_glossary_terms(
                 return False
             if re.search(rf"(?<!\w){re.escape(v_clean)}(?!\w)", cand_txt, re.IGNORECASE):
                 return True
-            stem_v = v_clean[:max(4, len(v_clean) - 2)]
-            if len(stem_v) >= 3 and re.search(rf"(?<!\w){re.escape(stem_v)}[a-ząćęłńóśźż]*(?!\w)", cand_txt, re.IGNORECASE):
-                return True
+            if len(v_clean) <= 5 and " " not in v_clean:
+                v_root = v_clean[:-1] if (len(v_clean) >= 4 and v_clean[-1].lower() in "aeouyi") else v_clean
+                if re.search(rf"(?<!\w){re.escape(v_root)}(?:a|u|y|i|e|ę|ą|o|em|ie|ów|om|ami|ach)?(?!\w)", cand_txt, re.IGNORECASE):
+                    return True
+            else:
+                stem_v = v_clean[:max(4, len(v_clean) - 2)]
+                if len(stem_v) >= 4 and re.search(rf"(?<!\w){re.escape(stem_v)}[a-ząćęłńóśźż]*(?!\w)", cand_txt, re.IGNORECASE):
+                    return True
             return _term_preserved_in_candidate(cand_txt, variant_pl)
 
         has_cand_curr = any(
@@ -3579,11 +3584,20 @@ def _apply_k15_dramatic_sequence_telemetry_guard(
                     episode_profile=episode_profile,
                     character_registry=character_registry,
                 )
-                cur_tgt_low = str(out["target_name"] or "").strip().lower()
+                cur_tgt_raw = str(out["target_name"] or "").strip()
+                cur_tgt_low = cur_tgt_raw.lower()
+                cur_tgt_clean = extract_clean_speaker_name(cur_tgt_raw).strip() if cur_tgt_raw else ""
                 cur_cat_low = str(out["addressee_cat"] or "").strip().lower()
+                is_generic_tgt = bool(
+                    not cur_tgt_clean
+                    or is_generic_actor_or_category(cur_tgt_clean)
+                    or "pre-pass" in cur_tgt_low
+                    or "scena wyłącznie" in cur_tgt_low
+                )
                 needs_target = (
                     not cur_tgt_low
                     or out["target_conf"] < 0.90
+                    or is_generic_tgt
                     or cur_tgt_low in ("nieokreślony / monolog", "grupa kobiet", "grupa mężczyzn", "grupa mieszana", "unknown")
                     or cur_cat_low in ("", "unknown", "unknown_individual", "grupa_kobiet", "grupa_mężczyzn", "grupa_mieszana", "kobieta_dual", "mężczyzna_dual", "para_mieszana_dual")
                 )
