@@ -3331,7 +3331,7 @@ def _parse_dramatic_sequence_range_ms(tr_str: str) -> Optional[Tuple[int, int]]:
     """Parses DramaticSequence.time_range ('MM:SS-MM:SS' or 'HH:MM:SS-HH:MM:SS') into milliseconds."""
     if not tr_str or ("-" not in tr_str and "–" not in tr_str):
         return None
-    parts = re.split(r"[-–]", tr_str)
+    parts = re.split(r"\s*[-–—]\s*", str(tr_str).strip(), maxsplit=1)
     if len(parts) != 2:
         return None
 
@@ -3383,6 +3383,223 @@ def _get_active_dramatic_sequence(episode_profile: Any, event_or_item: Any) -> O
         if overlap_candidate is None and ((s_ms <= ev_s <= e_ms) or (s_ms <= ev_e <= e_ms) or (ev_s <= s_ms and ev_e >= e_ms)):
             overlap_candidate = seq
     return overlap_candidate
+
+
+_K15_COLLECTIVE_WE_EN_RE = re.compile(
+    r"(?:^|(?<!\w))(?:we(?:'(?:d|ll|re|ve))?|our|us)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _norm_gram_gender_k15(raw_val: Any) -> Optional[str]:
+    if not raw_val:
+        return None
+    val_l = str(raw_val).strip().lower()
+    if any(k in val_l for k in ("feminine", "female", "kobieta", "dziewczyn", "żeńsk")):
+        return "FEMININE"
+    if any(k in val_l for k in ("masculine", "male", "mężczyzna", "chłopak", "męsk")):
+        return "MASCULINE"
+    return None
+
+
+def _resolve_k15_participant_gender(
+    name: str,
+    series_bible: Any = None,
+    episode_profile: Any = None,
+    character_registry: Any = None,
+) -> Optional[str]:
+    """Resolves verified MASCULINE/FEMININE gender for a DramaticSequence participant."""
+    if not name or not str(name).strip():
+        return None
+    cand = extract_clean_speaker_name(str(name)).strip() or str(name).strip()
+    if series_bible is not None:
+        if hasattr(series_bible, "resolve_character_record"):
+            rec = series_bible.resolve_character_record(cand) or series_bible.resolve_character_record(str(name).strip())
+            if isinstance(rec, dict):
+                g_rec = _norm_gram_gender_k15(rec.get("gender") or rec.get("grammatical_gender"))
+                if g_rec:
+                    return g_rec
+        if hasattr(series_bible, "get_character_gender"):
+            g_bib = _norm_gram_gender_k15(series_bible.get_character_gender(cand, allow_generic_nouns=False))
+            if g_bib:
+                return g_bib
+    if episode_profile is not None:
+        dossiers = (
+            episode_profile.get("character_dossiers")
+            if isinstance(episode_profile, dict)
+            else getattr(episode_profile, "character_dossiers", None)
+        ) or []
+        cand_low = cand.lower()
+        for cd in dossiers:
+            cd_name = str(cd.get("name", "") if isinstance(cd, dict) else getattr(cd, "name", "") or "").strip()
+            cd_clean = extract_clean_speaker_name(cd_name).strip().lower()
+            if cd_name and (cd_name.lower() == cand_low or cd_clean == cand_low):
+                g_dos = _norm_gram_gender_k15(cd.get("gender") if isinstance(cd, dict) else getattr(cd, "gender", None))
+                if g_dos:
+                    return g_dos
+    if isinstance(character_registry, dict):
+        for k_reg, v_reg in character_registry.items():
+            if not k_reg or "->" in str(k_reg):
+                continue
+            k_clean = extract_clean_speaker_name(str(k_reg)).strip().lower()
+            if str(k_reg).strip().lower() == cand.lower() or k_clean == cand.lower():
+                raw_g = v_reg.get("gender") if isinstance(v_reg, dict) else (getattr(v_reg, "gender", None) or v_reg)
+                g_reg = _norm_gram_gender_k15(raw_g)
+                if g_reg:
+                    return g_reg
+    return None
+
+
+def _same_k15_character(a: str, b: str, series_bible: Any = None) -> bool:
+    """Checks whether two speaker/participant identifiers refer to the same character."""
+    ca = extract_clean_speaker_name(str(a or "")).strip()
+    cb = extract_clean_speaker_name(str(b or "")).strip()
+    if not ca or not cb:
+        return False
+    ca_low, cb_low = ca.lower(), cb.lower()
+    if ca_low == cb_low:
+        return True
+    if series_bible is not None and hasattr(series_bible, "resolve_character_record"):
+        ra = series_bible.resolve_character_record(ca)
+        rb = series_bible.resolve_character_record(cb)
+        if ra is not None and rb is not None and ra is rb:
+            return True
+    toks_a = ca_low.split()
+    toks_b = cb_low.split()
+    if len(toks_a) == 1 and len(toks_a[0]) >= 3 and toks_a[0] in toks_b:
+        return True
+    if len(toks_b) == 1 and len(toks_b[0]) >= 3 and toks_b[0] in toks_a:
+        return True
+    return False
+
+
+def _apply_k15_dramatic_sequence_telemetry_guard(
+    active_seq: Any,
+    en_text: str,
+    speaker_name: Optional[str],
+    speaker_gender_gram: Optional[str],
+    target_name: Optional[str],
+    target_gender_gram: Optional[str],
+    target_conf: float,
+    addressee_cat: Optional[str],
+    pl_grp: Optional[str],
+    you_grp: Optional[str],
+    polylogue: Optional[str],
+    is_internal_monologue: bool = False,
+    is_sign: bool = False,
+    series_bible: Any = None,
+    episode_profile: Any = None,
+    character_registry: Any = None,
+) -> Dict[str, Any]:
+    """
+    Standard 12.3.1 (K15 — D6, D8, D9): Constrains F1/F2 telemetry tags using the active
+    DramaticSequence topology without modifying scene_discourse.py or _resolve_line_addressee.
+    Preserves female_only_scene == True (NON_VIRILE) untouched.
+    """
+    out: Dict[str, Any] = {
+        "target_name": target_name,
+        "target_gender_gram": target_gender_gram,
+        "target_conf": float(target_conf or 0.0),
+        "addressee_cat": addressee_cat,
+        "pl_grp": pl_grp,
+        "you_grp": you_grp,
+        "polylogue": polylogue,
+        "you_grp_forced": False,
+    }
+    if is_sign or active_seq is None:
+        return out
+
+    fem_only_seq = bool(
+        active_seq.get("female_only_scene", False)
+        if isinstance(active_seq, dict)
+        else getattr(active_seq, "female_only_scene", False)
+    )
+    if fem_only_seq:
+        return out
+
+    topo_type = str(
+        (active_seq.get("topology_type") if isinstance(active_seq, dict) else getattr(active_seq, "topology_type", ""))
+        or ""
+    ).strip().upper()
+    raw_chars = (
+        (active_seq.get("characters_present") if isinstance(active_seq, dict) else getattr(active_seq, "characters_present", None))
+        or []
+    )
+    uniq_chars: List[str] = []
+    for cp in raw_chars:
+        cp_s = str(cp or "").strip()
+        if cp_s and cp_s.lower() not in {u.lower() for u in uniq_chars}:
+            uniq_chars.append(cp_s)
+
+    # D8: Strict DYAD (exactly 2 participants: speaker + 1 confirmed interlocutor)
+    if topo_type == "DYAD" and len(uniq_chars) == 2:
+        out["polylogue"] = "DYAD"
+        if out["you_grp"] in ("VIRILE", "NON_VIRILE"):
+            out["you_grp"] = None
+
+        spk_clean = extract_clean_speaker_name(str(speaker_name or "")).strip()
+        if spk_clean and not is_generic_actor_or_category(spk_clean):
+            matched_idx = [i for i, cp in enumerate(uniq_chars) if _same_k15_character(spk_clean, cp, series_bible=series_bible)]
+            if len(matched_idx) == 1:
+                partner_raw = uniq_chars[1 - matched_idx[0]]
+                partner_gram = _resolve_k15_participant_gender(
+                    partner_raw,
+                    series_bible=series_bible,
+                    episode_profile=episode_profile,
+                    character_registry=character_registry,
+                )
+                cur_tgt_low = str(out["target_name"] or "").strip().lower()
+                cur_cat_low = str(out["addressee_cat"] or "").strip().lower()
+                needs_target = (
+                    not cur_tgt_low
+                    or out["target_conf"] < 0.90
+                    or cur_tgt_low in ("nieokreślony / monolog", "grupa kobiet", "grupa mężczyzn", "grupa mieszana", "unknown")
+                    or cur_cat_low in ("", "unknown", "unknown_individual", "grupa_kobiet", "grupa_mężczyzn", "grupa_mieszana", "kobieta_dual", "mężczyzna_dual", "para_mieszana_dual")
+                )
+                if not is_internal_monologue and needs_target and partner_gram in ("MASCULINE", "FEMININE"):
+                    partner_clean = extract_clean_speaker_name(partner_raw).strip() or partner_raw
+                    out["target_name"] = partner_clean
+                    out["target_gender_gram"] = partner_gram
+                    out["target_conf"] = 1.0
+                    out["addressee_cat"] = "kobieta" if partner_gram == "FEMININE" else "mężczyzna"
+        return out
+
+    has_male_in_seq = any(
+        _resolve_k15_participant_gender(
+            cp,
+            series_bible=series_bible,
+            episode_profile=episode_profile,
+            character_registry=character_registry,
+        ) == "MASCULINE"
+        for cp in uniq_chars
+    )
+    if not has_male_in_seq:
+        return out
+
+    # D6: Mixed non-female-only sequence with verified MALE participant -> block "Grupa Kobiet" & NON_VIRILE 2P
+    cur_tgt_low = str(out["target_name"] or "").strip().lower()
+    cur_cat_low = str(out["addressee_cat"] or "").strip().lower()
+    is_fem_group_target = (
+        cur_cat_low in ("grupa_kobiet", "kobieta_dual")
+        or cur_tgt_low in ("grupa kobiet", "grupa_kobiet", "kobieta_dual", "grupa kobiet (kobiety)")
+    )
+    if is_fem_group_target or out["you_grp"] == "NON_VIRILE":
+        if is_fem_group_target:
+            out["target_name"] = None
+            out["target_gender_gram"] = None
+            out["target_conf"] = 0.0
+            out["addressee_cat"] = None
+        out["you_grp"] = "VIRILE"
+        out["you_grp_forced"] = True
+
+    # D9: Mixed POLYLOGUE with verified MALE participant & FEMALE speaker using 1P plural cue -> VIRILE
+    is_poly_or_mixed = (topo_type == "POLYLOGUE") or bool(out["polylogue"] and "POLYLOGUE" in str(out["polylogue"]).upper()) or (len(uniq_chars) >= 3)
+    if is_poly_or_mixed and out["pl_grp"] == "NON_VIRILE":
+        spk_gram = _norm_gram_gender_k15(speaker_gender_gram)
+        if spk_gram in ("FEMININE", "MASCULINE", None) and _K15_COLLECTIVE_WE_EN_RE.search(en_text or ""):
+            out["pl_grp"] = "VIRILE"
+
+    return out
 
 
 def is_song_line(ev: Any, text: str) -> bool:
@@ -6263,9 +6480,36 @@ class MultimodalTranslator:
                     else None
                 )
 
+                # Pre-wire K15 DramaticSequence guard for F1 header & Pydantic contract alignment
+                _k15_pre_f1 = _apply_k15_dramatic_sequence_telemetry_guard(
+                    active_seq=active_seq_f1,
+                    en_text=clean_text,
+                    speaker_name=disc_telem.get("speaker_name") or event.name,
+                    speaker_gender_gram=p0_spk_gram or line_spk_gender,
+                    target_name=line_addr_lbl or (getattr(event, "target_actor", None) or getattr(event, "target_speaker", None)),
+                    target_gender_gram=disc_telem.get("target_gender"),
+                    target_conf=eff_tgt_conf_f1,
+                    addressee_cat=eff_addr_cat_f1,
+                    pl_grp=None,
+                    you_grp=None,
+                    polylogue=None,
+                    is_internal_monologue=is_internal_monologue,
+                    is_sign=False,
+                    series_bible=getattr(self, "series_bible", None),
+                    episode_profile=eff_ep_prof_f1,
+                    character_registry=getattr(self, "character_registry", None),
+                )
+                eff_addr_cat_f1 = _k15_pre_f1["addressee_cat"]
+                eff_tgt_conf_f1 = _k15_pre_f1["target_conf"]
+                if _k15_pre_f1["target_name"] != (line_addr_lbl or (getattr(event, "target_actor", None) or getattr(event, "target_speaker", None))):
+                    line_addr_lbl = _k15_pre_f1["target_name"] or ""
+                    line_addr_cat = _k15_pre_f1["addressee_cat"] or line_addr_cat
+                if _k15_pre_f1["target_name"] is None and eff_addr_cat_f1 is None and _k15_pre_f1["you_grp_forced"]:
+                    line_addr_cat = None
+
                 if eff_addr_cat_f1 in ["grupa_kobiet", "kobieta_dual"]:
                     reg_desc = "L. mnoga niemęskoosobowa"
-                elif eff_addr_cat_f1 in ["grupa_mężczyzn", "mężczyzna_dual"]:
+                elif eff_addr_cat_f1 in ["grupa_mężczyzn", "mężczyzna_dual"] or _k15_pre_f1["you_grp_forced"]:
                     reg_desc = "L. mnoga męskoosobowa"
                 elif eff_addr_cat_f1 in ["grupa_mieszana", "para_mieszana_dual"]:
                     reg_desc = "L. mnoga / para mieszana"
@@ -6326,6 +6570,7 @@ class MultimodalTranslator:
 
                 contract_addr_number = "PLURAL" if (
                     line_addr_cat in ["grupa_kobiet", "grupa_mężczyzn", "grupa_mieszana", "kobieta_dual", "mężczyzna_dual", "para_mieszana_dual"]
+                    or _k15_pre_f1["you_grp_forced"]
                     or is_plural_actor(addr_label)
                 ) else "SINGULAR"
 
@@ -6422,6 +6667,31 @@ class MultimodalTranslator:
                 if not poly_val and len(batch_actors) >= 3:
                     poly_val = f"POLYLOGUE (n={len(batch_actors)})"
 
+                _k15_f1 = _apply_k15_dramatic_sequence_telemetry_guard(
+                    active_seq=active_seq_f1,
+                    en_text=clean_text,
+                    speaker_name=disc_telem.get("speaker_name") or event.name,
+                    speaker_gender_gram=contract_spk_gender,
+                    target_name=(target_actor_name if (target_actor_name and eff_tgt_conf_f1 >= 0.90) else None),
+                    target_gender_gram=(contract_target_gender if eff_tgt_conf_f1 >= 0.90 else "UNKNOWN"),
+                    target_conf=eff_tgt_conf_f1,
+                    addressee_cat=eff_addr_cat_f1,
+                    pl_grp=pl_grp_val,
+                    you_grp=("VIRILE" if _k15_pre_f1["you_grp_forced"] else (you_grp_val if (eff_tgt_conf_f1 >= 0.90 or contract_addr_number == "PLURAL") else None)),
+                    polylogue=poly_val,
+                    is_internal_monologue=is_internal_monologue,
+                    is_sign=False,
+                    series_bible=getattr(self, "series_bible", None),
+                    episode_profile=eff_ep_prof_f1,
+                    character_registry=getattr(self, "character_registry", None),
+                )
+                pl_grp_val = _k15_f1["pl_grp"]
+                you_grp_val_eff = _k15_f1["you_grp"]
+                poly_val = _k15_f1["polylogue"]
+                eff_tgt_conf_f1 = _k15_f1["target_conf"]
+                target_actor_name = _k15_f1["target_name"]
+                contract_target_gender = _k15_f1["target_gender_gram"] or "UNKNOWN"
+
                 dry_telemetry = format_dry_telemetry_tag(
                     speaker_gender=contract_spk_gender,
                     speaker_confidence=1.0 if str(contract_spk_gender).lower() in ("masculine", "feminine") else 0.0,
@@ -6429,8 +6699,8 @@ class MultimodalTranslator:
                     target_confidence=eff_tgt_conf_f1,
                     plural_group_gender=pl_grp_val,
                     plural_confidence=1.0 if pl_grp_val else 0.0,
-                    you_group_gender=you_grp_val if (eff_tgt_conf_f1 >= 0.90 or contract_addr_number == "PLURAL") else None,
-                    you_group_confidence=1.0 if (you_grp_val and (eff_tgt_conf_f1 >= 0.90 or contract_addr_number == "PLURAL")) else 0.0,
+                    you_group_gender=you_grp_val_eff,
+                    you_group_confidence=1.0 if you_grp_val_eff else 0.0,
                     speaker_name=disc_telem.get("speaker_name") or event.name or "UNKNOWN",
                     target_name=(target_actor_name if (target_actor_name and eff_tgt_conf_f1 >= 0.90) else None),
                     register=reg_name if reg_name else None,
@@ -7776,6 +8046,36 @@ class MultimodalTranslator:
                 resolved_tgt_name = None
                 tgt_gram_tag = None
 
+            _k15_f2 = _apply_k15_dramatic_sequence_telemetry_guard(
+                active_seq=active_seq_f2,
+                en_text=clean_en,
+                speaker_name=resolved_spk_name,
+                speaker_gender_gram=spk_gram_tag,
+                target_name=resolved_tgt_name,
+                target_gender_gram=tgt_gram_tag,
+                target_conf=tgt_conf,
+                addressee_cat=addressee_cat,
+                pl_grp=(line_pl_grp if line_pl_grp != "AMBIGUOUS" else None),
+                you_grp=(line_you_grp if line_you_grp != "AMBIGUOUS" else None),
+                polylogue=poly_val_f2,
+                is_internal_monologue=is_internal_monologue,
+                is_sign=vtype.get("is_sign", False),
+                series_bible=sb_inst,
+                episode_profile=eff_ep_prof_f2,
+                character_registry=getattr(self, "character_registry", None),
+            )
+            resolved_tgt_name = _k15_f2["target_name"]
+            tgt_gram_tag = _k15_f2["target_gender_gram"]
+            tgt_conf = _k15_f2["target_conf"]
+            addressee_cat = _k15_f2["addressee_cat"]
+            if _k15_f2["target_name"] and _k15_f2["target_name"] != addressee_label:
+                addressee_label = _k15_f2["target_name"]
+            elif _k15_f2["target_name"] is None and addressee_cat is None:
+                addressee_label = ""
+            line_pl_grp = _k15_f2["pl_grp"] or "AMBIGUOUS"
+            line_you_grp = _k15_f2["you_grp"] or "AMBIGUOUS"
+            poly_val_f2 = _k15_f2["polylogue"]
+
             # Zadanie 1 (P2-RES-01): Ewaluacja rejestru socjopragmatycznego przed formatowaniem telemetrii i notes
             if vtype.get("is_sign"):
                 raw_jp_cand = ""
@@ -8536,6 +8836,10 @@ class MultimodalTranslator:
             and en_alpha_only not in ("and", "but", "or", "so")
         )
 
+        def _is_flashback_layer(it: Dict[str, Any]) -> bool:
+            st = str(it.get("style") or getattr(it.get("event"), "style", "") or "").lower()
+            return "flashback" in st
+
         prev_pl_raw = str(prev_item.get("pl") or prev_item.get("polish_text") or "")
         prev_pl_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", prev_pl_raw).replace(r"\N", " ").strip().rstrip(" \"'”»)]")
         is_b2_ellipsis_gap = bool(
@@ -8544,10 +8848,27 @@ class MultimodalTranslator:
             and signed_gap_ms > 1000
             and en_starts_new
         )
+        prev_is_mono = _is_mono_item(prev_item)
+        curr_is_mono = _is_mono_item(curr_item)
+        flashback_shift = _is_flashback_layer(prev_item) != _is_flashback_layer(curr_item)
+        is_k13_new_sentence = bool(
+            en_starts_new
+            and not en_vis_tail.endswith(("...", "…"))
+            and en_alpha_only not in ("and", "but", "or", "so")
+        )
         is_k10_channel_switch = bool(
-            _is_mono_item(prev_item)
-            and (not _is_mono_item(curr_item))
-            and en_is_k10_full
+            (prev_is_mono and (not curr_is_mono) and en_is_k10_full)
+            or (
+                (not prev_is_mono)
+                and curr_is_mono
+                and is_k13_new_sentence
+                and (_is_full_sentence_end(prev_pl_raw) or flashback_shift)
+            )
+            or (
+                flashback_shift
+                and is_k13_new_sentence
+                and (_is_full_sentence_end(prev_pl_raw) or flashback_shift)
+            )
         )
 
         spk_prev = _resolve_spk(prev_item)
