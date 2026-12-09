@@ -11398,6 +11398,17 @@ class EpisodeQualityGate:
                         split_pat = rf"\b{re.escape(p1)}\s*\\N\s*{re.escape(p2)}\b"
                         if re.search(split_pat, ev.text, re.IGNORECASE):
                             ev.text = re.sub(split_pat, rf"\\N{p1} {p2}", ev.text, flags=re.IGNORECASE)
+        # OBS-46: Ochrona przed zjadaniem litery 'N' w polskich słowach (\Nie, \Nikt, \Na...) i wiszących '\'
+        ev.text = re.sub(
+            r"(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[a-ząćęłńóśźż]+\b)",
+            r"\1",
+            ev.text,
+        )
+        if "\\" in ev.text:
+            ev.text = "".join(
+                seg if seg.startswith("{") else re.sub(r"\\(?![Nnh])", "", seg)
+                for seg in re.split(r"(\{[^}]*\})", ev.text)
+            )
         ev.text = re.sub(r"^\\N+", "", ev.text).strip()
         ev.text = re.sub(r"\\N+$", "", ev.text).strip()
 

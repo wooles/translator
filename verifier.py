@@ -1173,8 +1173,20 @@ class DialogueVerifier:
                 if hasattr(response, "parsed") and response.parsed is not None:
                     raw_lines = response.parsed.lines
                 else:
-                    # Fallback to response.text if SDK returned raw string
-                    data = json.loads(response.text)
+                    # Fallback to response.text if SDK returned raw string (OBS-47: naprawa \N\t/\N\r/\N\b/\N\f przed json.loads)
+                    raw_json_text = str(response.text or "")
+                    raw_json_text = re.sub(
+                        r"((?:^|[^\\])(?:\\\\)+[Nn])\\([trbf])",
+                        r"\1\2",
+                        raw_json_text,
+                    )
+                    _ctrl_esc_map = {"\t": "t", "\r": "r", "\b": "b", "\f": "f"}
+                    raw_json_text = re.sub(
+                        r"((?:^|[^\\])(?:\\\\)+[Nn])([\t\r\b\f])",
+                        lambda m: m.group(1) + _ctrl_esc_map[m.group(2)],
+                        raw_json_text,
+                    )
+                    data = json.loads(raw_json_text)
                     batch_resp = effective_schema.model_validate(data)
                     raw_lines = batch_resp.lines
 
@@ -1207,8 +1219,28 @@ class DialogueVerifier:
                 for r in result_lines:
                     orig_it = items_by_id.get(r.id)
                     if orig_it:
+                        _raw_ref = str(r.refined_pl or "")
+                        _ctrl_map = {"\t": "t", "\r": "r", "\b": "b", "\f": "f"}
+                        _restored_ref = re.sub(
+                            r"(\\[Nn])(\r(?!\n)|[\t\b\f])",
+                            lambda m: m.group(1) + _ctrl_map[m.group(2)],
+                            _raw_ref,
+                        )
+                        _n_guard_applied = (_restored_ref != _raw_ref)
+                        _cleaned_ref = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", _restored_ref)
+                        _cleaned_ref = re.sub(r"\r(?!\n)", " ", _cleaned_ref)
+                        _ctrl_cleaned = (_cleaned_ref != _restored_ref)
+                        _obs47_diag = ""
+                        if _n_guard_applied or _ctrl_cleaned:
+                            _obs47_diag = (
+                                "[OBS-47: przywrócono znak kontrolny po \\N]"
+                                if _n_guard_applied
+                                else "[OBS-47: oczyszczono znak kontrolny]"
+                            )
+                            if _obs47_diag not in (r.changes_made or ""):
+                                r.changes_made = ((r.changes_made or "") + " " + _obs47_diag).strip()
                         r.refined_pl = (
-                            str(r.refined_pl or "")
+                            _cleaned_ref
                             .replace("\\r\\n", "\\N")
                             .replace("\\n", "\\N")
                             .replace("\r\n", "\\N")
@@ -1290,6 +1322,8 @@ class DialogueVerifier:
 
                         # Operacja 2B.11 / 2C.5: normalizacja znaków nowej linii oraz eliminacja pozornych uzasadnień
                         r.refined_pl, r.changes_made = self.normalize_phase2_line_and_reason(f1_text, r.refined_pl, r.changes_made)
+                        if _obs47_diag and _obs47_diag not in (r.changes_made or ""):
+                            r.changes_made = f"{r.changes_made} {_obs47_diag}".strip() if r.changes_made else _obs47_diag
 
                 with DialogueVerifier._STATUS_LOCK:
                     if DialogueVerifier._STATUS_ACTIVE:

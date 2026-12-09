@@ -714,6 +714,18 @@ def evaluate_episode_e1(
         if _is_sign_or_song_event(ev, le_entry):
             continue
 
+        # RED (OBS-46): STRAY_BACKSLASH outside ASS override blocks and not part of \N / \n / \h (or broken leading \Nie)
+        if re.search(r"\\(?![Nnh])", no_tags) or re.match(r"^(?:\s)*\\N[a-ząćęłńóśźż]+\b", no_tags):
+            red_flags.append(
+                {
+                    "code": "STRAY_BACKSLASH",
+                    "line_id": lid,
+                    "ass_idx": ass_idx,
+                    "snippet": _snippet(no_tags),
+                    "detail": f"Stray backslash or broken escaped tag in dialogue ASS#{ass_idx}.",
+                }
+            )
+
         # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity, + B2 ellipsis gap + K10 Italics->Default)
         actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()
         actor_low = actor.lower()

@@ -3198,7 +3198,25 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
     """
     if not text:
         return ""
-    
+
+    # OBS-47: Restore corrupted control characters swallowed after \N/\n (\t, \r, \b, \f) before whitespace collapse
+    _ctrl_n_map = {"\t": "t", "\r": "r", "\b": "b", "\f": "f"}
+    text = re.sub(
+        r"(\\[Nn])(\r(?!\n)|[\t\b\f])",
+        lambda m: m.group(1) + _ctrl_n_map[m.group(2)],
+        text,
+    )
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    text = re.sub(r"\r(?!\n)", " ", text)
+
+    # OBS-46: Unescape backslashed ASS formatting braces (e.g. \{\i1}) and protect leading \Nie/\Na/\No
+    text = re.sub(r"\\+\{(\\[ib][01])\\*\}", r"{\1}", text)
+    text = re.sub(
+        r"(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[a-ząćęłńóśźż]+\b)",
+        r"\1",
+        text,
+    )
+
     if is_ass:
         # Convert <i> and <b> to ASS {\i1} and {\b1}
         text = re.sub(r"<i>(.*?)</i>", r"{\\i1}\1{\\i0}", text, flags=re.IGNORECASE)
@@ -3224,6 +3242,11 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
 
     # Normalize Cyrillic visual homoglyphs inside Latin/Polish subtitle text
     text = _normalize_cyrillic_homoglyphs_in_latin(text)
+    if is_ass and "\\" in text:
+        text = "".join(
+            seg if seg.startswith("{") else re.sub(r"\\(?![Nnh])", "", seg)
+            for seg in re.split(r"(\{[^}]*\})", text)
+        )
     # Normalize whitespace and line breaks
     text = re.sub(r"[ \t]+", " ", text).strip()
     return text
@@ -7038,7 +7061,15 @@ class MultimodalTranslator:
                 if hasattr(response, "parsed") and response.parsed is not None:
                     raw_res = response.parsed
                 else:
-                    raw_res = effective_schema.model_validate(json.loads(response.text))
+                    _raw_f1_json = str(response.text or "")
+                    _raw_f1_json = re.sub(r"((?:^|[^\\])(?:\\\\)+[Nn])\\([trbf])", r"\1\2", _raw_f1_json)
+                    _f1_ctrl_map = {"\t": "t", "\r": "r", "\b": "b", "\f": "f"}
+                    _raw_f1_json = re.sub(
+                        r"((?:^|[^\\])(?:\\\\)+[Nn])([\t\r\b\f])",
+                        lambda m: m.group(1) + _f1_ctrl_map[m.group(2)],
+                        _raw_f1_json,
+                    )
+                    raw_res = effective_schema.model_validate(json.loads(_raw_f1_json))
 
                 if schema_class is BatchTranslationResponse and isinstance(raw_res, LeanBatchTranslationResponse):
                     res = BatchTranslationResponse.model_validate(raw_res.model_dump())
@@ -9807,7 +9838,18 @@ class MultimodalTranslator:
                         it_style = str(orig_it.get("style", "")).lower()
                         if any(k in it_style for k in ["italic", "flashback_italic", "thoughts", "internal"]):
                             _before_it = r.refined_pl
-                            r.refined_pl = re.sub(r"\{\\i[01]\}", "", r.refined_pl)
+                            # OBS-46: Strip escaped \{\i1}/\{\i0} with leading backslashes first, then protect \Nie & strip stray '\'
+                            r.refined_pl = re.sub(r"\\*\{\s*\\i[01]\s*\\*\}", "", r.refined_pl)
+                            r.refined_pl = re.sub(
+                                r"(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[a-ząćęłńóśźż]+\b)",
+                                r"\1",
+                                r.refined_pl,
+                            )
+                            if "\\" in r.refined_pl:
+                                r.refined_pl = "".join(
+                                    seg if seg.startswith("{") else re.sub(r"\\(?![Nnh])", "", seg)
+                                    for seg in re.split(r"(\{[^}]*\})", r.refined_pl)
+                                )
                             if r.refined_pl != _before_it:
                                 post_f2_fixes_map.setdefault(r.id, []).append("post_f2:italic_style_strip")
 
