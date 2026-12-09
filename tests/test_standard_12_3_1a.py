@@ -17,10 +17,10 @@ def _write_ass(
     rows: List[Tuple[int, int, str, str, str]],
 ) -> Path:
     subs = pysubs2.SSAFile()
-    for style_name in ("Default", "Italics", "Signs", "Credits"):
+    for style_name in ("Default", "Italics", "Signs", "Credits", "Flashback", "FlashbackItalics"):
         if style_name not in subs.styles:
             subs.styles[style_name] = subs.styles["Default"].copy()
-            if style_name == "Italics":
+            if style_name in ("Italics", "FlashbackItalics"):
                 subs.styles[style_name].italic = True
     for start_ms, end_ms, style, name, text in rows:
         subs.events.append(
@@ -370,3 +370,95 @@ def test_12_3_1a_health_summary_info_only_never_alters_verdict(tmp_path: Path, c
     assert rc == 0
     assert out_lines[0].startswith("E1 GATE: GREEN (exit_code=0)")
     assert out_lines[1] == hs["line"]
+
+
+@pytest.mark.unit
+def test_12_3_1a_plural_virility_skips_flashback_and_multi_female_subgroup(tmp_path: Path):
+    # Case 1: Flashback / FlashbackItalics with -łyśmy in mixed scene (< 3 FEMALE) -> 0 flags
+    en_fb = _write_ass(
+        tmp_path / "r6_fb.en.ass",
+        [
+            (1000, 3500, "Flashback", "Mila", "We practiced every day until evening."),
+            (4000, 6500, "FlashbackItalics", "Elena", "We promised to win together."),
+        ],
+    )
+    pl_fb = _write_ass(
+        tmp_path / "r6_fb.pl.ass",
+        [
+            (1000, 3500, "Flashback", "Mila", "Trenowałyśmy codziennie do wieczora."),
+            (4000, 6500, "FlashbackItalics", "Elena", "Obiecałyśmy sobie wygrać."),
+        ],
+    )
+    seq_2fem = [{"sequence_name": "Mixed 2F", "time_range": "00:00:00 - 00:00:15", "characters_present": ["Marcus", "Mila", "Elena"], "female_only_scene": False, "topology_type": "POLYLOGUE"}]
+    dossiers_2fem = [{"name": "Marcus", "gender": "MALE"}, {"name": "Mila", "gender": "FEMALE"}, {"name": "Elena", "gender": "FEMALE"}]
+    ev_fb = _write_events(
+        tmp_path / "r6_fb_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "r6_fb.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "profile_prepass", "payload": {"profile": {"character_dossiers": dossiers_2fem, "dramatic_sequences": seq_2fem}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "start_ms": 1000, "actor": "Mila", "style": "Flashback", "telemetry_tag": "[Mówca: Mila (FEMININE) | Grupa_1os_lm: NON_VIRILE]", "en_text": "We practiced every day until evening.", "linter_pl": "Trenowałyśmy codziennie do wieczora."}},
+            {"stage": "line_evolution", "payload": {"line_id": 1, "start_ms": 4000, "actor": "Elena", "style": "FlashbackItalics", "telemetry_tag": "[Mówca: Elena (FEMININE) | Grupa_1os_lm: NON_VIRILE]", "en_text": "We promised to win together.", "linter_pl": "Obiecałyśmy sobie wygrać."}},
+        ],
+    )
+    res_fb = evaluate_episode_e1(ev_fb, pl_fb, en_fb)
+    assert res_fb["amber_flags"] == [] and res_fb["red_flags"] == []
+    assert res_fb["status"] == "GREEN" and res_fb["exit_code"] == 0
+
+    # Case 2: Default with -łyśmy in mixed scene with >= 3 verified FEMALE -> 0 flags
+    en_3fem = _write_ass(
+        tmp_path / "r6_3f.en.ass",
+        [(1000, 3500, "Default", "Mila", "We practiced every day until evening.")],
+    )
+    pl_3fem = _write_ass(
+        tmp_path / "r6_3f.pl.ass",
+        [(1000, 3500, "Default", "Mila", "Trenowałyśmy codziennie do wieczora.")],
+    )
+    seq_3fem = [{"sequence_name": "Mixed 3F", "time_range": "00:00:00 - 00:00:15", "characters_present": ["Marcus", "Mila", "Elena", "Valeria"], "female_only_scene": False, "topology_type": "POLYLOGUE"}]
+    dossiers_3fem = [{"name": "Marcus", "gender": "MALE"}, {"name": "Mila", "gender": "FEMALE"}, {"name": "Elena", "gender": "FEMALE"}, {"name": "Valeria", "gender": "FEMALE"}]
+    ev_3fem = _write_events(
+        tmp_path / "r6_3f_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "r6_3f.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "profile_prepass", "payload": {"profile": {"character_dossiers": dossiers_3fem, "dramatic_sequences": seq_3fem}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "start_ms": 1000, "actor": "Mila", "style": "Default", "telemetry_tag": "[Mówca: Mila (FEMININE) | Grupa_1os_lm: NON_VIRILE]", "en_text": "We practiced every day until evening.", "linter_pl": "Trenowałyśmy codziennie do wieczora."}},
+        ],
+    )
+    res_3fem = evaluate_episode_e1(ev_3fem, pl_3fem, en_3fem)
+    assert not any(f["code"] == "PLURAL_VIRILITY_CONFLICT" for f in res_3fem["amber_flags"])
+    assert res_3fem["status"] == "GREEN" and res_3fem["exit_code"] == 0
+
+    # Case 3: Default with -łyśmy in mixed scene with < 3 verified FEMALE -> 1 PLURAL_VIRILITY_CONFLICT
+    ev_lt3 = _write_events(
+        tmp_path / "r6_lt3_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "r6_3f.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "profile_prepass", "payload": {"profile": {"character_dossiers": dossiers_2fem, "dramatic_sequences": seq_2fem}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "start_ms": 1000, "actor": "Mila", "style": "Default", "telemetry_tag": "[Mówca: Mila (FEMININE) | Grupa_1os_lm: NON_VIRILE]", "en_text": "We practiced every day until evening.", "linter_pl": "Trenowałyśmy codziennie do wieczora."}},
+        ],
+    )
+    res_lt3 = evaluate_episode_e1(ev_lt3, pl_3fem, en_3fem)
+    pv_lt3 = [f for f in res_lt3["amber_flags"] if f["code"] == "PLURAL_VIRILITY_CONFLICT"]
+    assert len(pv_lt3) == 1
+    assert res_lt3["status"] == "AMBER-SPOT" and res_lt3["exit_code"] == 2
+
+    # Case 4: Default with -łyście (2P pl) in mixed scene with >= 3 verified FEMALE -> 1 PLURAL_VIRILITY_CONFLICT
+    en_2p = _write_ass(
+        tmp_path / "r6_2p.en.ass",
+        [(1000, 3500, "Default", "Mila", "Could you all help us right now?")],
+    )
+    pl_2p = _write_ass(
+        tmp_path / "r6_2p.pl.ass",
+        [(1000, 3500, "Default", "Mila", "Czy mogłybyście nam teraz pomóc?")],
+    )
+    ev_2p = _write_events(
+        tmp_path / "r6_2p_events.jsonl",
+        [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": "r6_2p.en.ass"}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {"stage": "profile_prepass", "payload": {"profile": {"character_dossiers": dossiers_3fem, "dramatic_sequences": seq_3fem}}},
+            {"stage": "line_evolution", "payload": {"line_id": 0, "start_ms": 1000, "actor": "Mila", "style": "Default", "telemetry_tag": "[Mówca: Mila (FEMININE) | Adresat: Grupa Kobiet (FEMININE) | Grupa_2os_lm: NON_VIRILE]", "en_text": "Could you all help us right now?", "linter_pl": "Czy mogłybyście nam teraz pomóc?"}},
+        ],
+    )
+    res_2p = evaluate_episode_e1(ev_2p, pl_2p, en_2p)
+    pv_2p = [f for f in res_2p["amber_flags"] if f["code"] == "PLURAL_VIRILITY_CONFLICT"]
+    assert len(pv_2p) == 1
+    assert res_2p["status"] == "AMBER-SPOT" and res_2p["exit_code"] == 2

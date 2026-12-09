@@ -9,14 +9,18 @@
 
 ## 1. Granice modyfikacji (`T1`) i nienaruszalność silnika (`T3`–`T6`)
 
-Realizacja przebiegła w **2 atomowych commitach** na zamkniętej liście dokładnie **`4` plików `T1`**:
+Realizacja przebiegła w **3 lokalnych commitach** (`[1/2]` tooling + testy, `[2/2]` dokumentacja `ARB-097` + raport, `[3/3]` kalibracja `12.3.1a-fix` `Flashback` + `>= 3` `FEMALE`) na zamkniętej liście dokładnie **`4` plików `T1`**:
 
 1. **Commit `[1/2]` (`7c1aa94`):** `tooling(12.3.1a): add 5 E1 gate rules (GENDER_2P, PLURAL_VIRILITY, HONORIFIC, CTRL/EMPTY/EN_LEAK, HEALTH_SUMMARY) + 5 Z1-pure tests`
    - `tools/audit_e1_gate.py`
    - `tests/test_standard_12_3_1a.py` *(nowy plik)*
-2. **Commit `[2/2]` (`HEAD`):** `docs(12.3.1a): ARB-097 in PROJECT_MEMORY.md and Raport_wdrozenia_12.3.1a.md`
+2. **Commit `[2/2]` (`4ea1ca0`):** `docs(12.3.1a): ARB-097 in PROJECT_MEMORY.md and Raport_wdrozenia_12.3.1a.md`
    - `PROJECT_MEMORY.md` *(wpis `ARB-097`)*
    - `Artefakty/Raport_wdrozenia_12.3.1a.md` *(nowy plik)*
+3. **Commit `[3/3]` (`HEAD`):** `fix(12.3.1a): [3/3] skip Flashback styles and >=3 FEMALE 1P plural subgroups in PLURAL_VIRILITY_CONFLICT`
+   - `tools/audit_e1_gate.py`
+   - `tests/test_standard_12_3_1a.py`
+   - `Artefakty/Raport_wdrozenia_12.3.1a.md`
 
 **Weryfikacja granic (`0 B diff`):**
 - **`0 B diff` w silniku tłumacza:** `translator.py`, `verifier.py`, `avt_linter.py`, `avt_formatter.py`, `series_memory.py`, `glossary_manager.py`, `profiler.py`, `extract.py`, `typesetting_matcher.py`.
@@ -33,7 +37,7 @@ Realizacja przebiegła w **2 atomowych commitach** na zamkniętej liście dokła
    - Zgłasza niezgodność 2. os. lp. (`-łeś/-łbyś` do `FEMININE`; `-łaś/-łabyś` do `MASCULINE`) oraz dodatkowo konflikt dyady z 2. os. lm. (`topology_type == "DYAD"` + `jesteście / -liście / -łyście / -libyście / -łybyście`, z opisem `DYAD vs 2. os. lm.`).
 2. **`PLURAL_VIRILITY_CONFLICT` (`AMBER-SPOT`):**
    - Parsuje `dramatic_sequences` z `profile_prepass` (`HH:MM:SS - HH:MM:SS` → ms), dopasowując sekwencję do czasu startu linii `.ass` oraz wspierając wyrównywanie `line_evolution` przy liniach usuniętych/posortowanych (`_align_line_evolutions`).
-   - **Konflikt A:** `female_only_scene == False` + potwierdzona postać `MALE` w `characters_present` (`series_bible`/`character_dossiers`) + nazwany mówca (`Mówca:` w `telemetry_tag` z wykluczeniem markerów ogólnych lub zweryfikowany `actor` w bazie) + czasownik niemęskoosobowy `-łyśmy/-łybyśmy/-łyście/-łybyście` (wykrywa `D6` i `D9`, chroniąc anonimowe role bez `Mówca:`, np. *Kusuriya ep10 `ASS#113`*).
+   - **Konflikt A (`12.3.1a-fix`):** `female_only_scene == False` + potwierdzona postać `MALE` w `characters_present` (`series_bible`/`character_dossiers`) + nazwany mówca (`Mówca:` w `telemetry_tag` z wykluczeniem markerów ogólnych lub zweryfikowany `actor` w bazie) + brak stylu retrospekcji (`"flashback" not in style_low`), z rozdzieleniem czasowników 2. os. lm. (`-łyście`/`-łybyście` — bez wyjątku licznościowego, utrzymuje wykrywanie `D6` *Kusuriya ASS#308*) oraz 1. os. lm. (`-łyśmy`/`-łybyśmy` — pomijane przy `>= 3` zweryfikowanych `FEMALE` w `characters_present`, dzięki czemu *Hyouken `ASS#320`* z `5` kobietami spada do `0` flag przy zachowaniu wykrywania `D9` *Sasaki PL#21* z `2` kobietami i ochrony ról bez `Mówca:` jak *Kusuriya `ASS#113`*).
    - **Konflikt B:** `female_only_scene == True` + mówczyni `FEMALE` + czasownik męskoosobowy `-liśmy/-libyśmy/-liście/-libyście`.
 3. **`HONORIFIC_LEAK` (`AMBER-SPOT`):**
    - Aktywuje się wyłącznie, gdy `cli_init.payload.cli_args.keep_honorifics is False`, wykrywając `-kun`, `-chan`, `-san`, `-sama` w liniach dialogowych (poza `is_sign`, `is_song`, `Credits`/`STAFF_METADATA`).
@@ -50,10 +54,10 @@ Realizacja przebiegła w **2 atomowych commitach** na zamkniętej liście dokła
 
 | Kontrola | Wynik | Status |
 |---|---|---|
-| `.\.venv\Scripts\python.exe -m pytest tests/test_standard_12_3_1a.py -v` | **`5 passed in 0.28s`** (`100% Z1-pure`) | **PASS** |
-| `.\.venv\Scripts\python.exe -m pytest tests/ -q` | **`619 passed in 268.98s (0 failed)`** | **PASS** |
+| `.\.venv\Scripts\python.exe -m pytest tests/test_standard_12_3_1a.py -v` | **`6 passed in 0.44s`** (`100% Z1-pure`) | **PASS** |
+| `.\.venv\Scripts\python.exe -m pytest tests/ -q` | **`620 passed, 0 failed`** | **PASS** |
 | `.\.venv\Scripts\python.exe verify_purity.py` | **`12/12 CZYSTY`** | **PASS** |
-| `tools/check_z16_lock.ps1 -BaseRef "56de791..HEAD"` | **`PASS`** (`0 B` diffu w Z16 i DEF-02, bez `-AllowZ16Amendment`) | **PASS** |
+| `tools/check_z16_lock.ps1 -BaseRef "2c2816c..HEAD"` | **`PASS`** (`0 B` diffu w Z16 i DEF-02, bez `-AllowZ16Amendment`) | **PASS** |
 | `.\.venv\Scripts\python.exe tools/verify_historical_corpus.py` | **`CORPUS VERDICT: PASS`** (`CERTIFIED 1/1 GREEN`, `drifts=0`, `total=10`) | **PASS** |
 
 ### Szczegółowy wynik `tools/audit_e1_gate.py` na `5` odcinkach Fazy 2 + `Chitose-kun P2-08` + logi wsteczne + symulacja `Hyouken`
@@ -101,20 +105,20 @@ Realizacja przebiegła w **2 atomowych commitach** na zamkniętej liście dokła
 
 6. **`Hyouken S2-09` (`ep09_103c6ca`, `LEGACY`) + symulacja `OBS-47`/`HONORIFIC_LEAK`:**
    ```text
-   E1 GATE: RED (exit_code=1) | RED=4 | AMBER-SPOT=2 | Dialogues PL=407/EN=407 | max_CPS=24.32 | max_CPL=39
+   E1 GATE: RED (exit_code=1) | RED=4 | AMBER-SPOT=1 | Dialogues PL=407/EN=407 | max_CPS=24.32 | max_CPL=39
    [INFO] HEALTH_SUMMARY: cost=4.45 PLN (-9.9%) | Flex F1=0/9 (0.0%) F2=0/9 (0.0%) | retries=36 | K15_guarded=4
    [RED] STRAY_BACKSLASH (line_id=165, ass_idx=166): \Więc obiad i kolacja odpadają.\
    [RED] STRAY_BACKSLASH (line_id=166, ass_idx=167): ie mam doświadczenia\Nw randkowaniu z dżentelmenami.\
    [RED] STRAY_BACKSLASH (line_id=169, ass_idx=170): Ie mogę tak dalej.\
    [RED] STRAY_BACKSLASH (line_id=172, ass_idx=173): \O swoich uczuciach do Raya!\
    [AMBER-SPOT] CPS_OVER_22 (line_id=16, ass_idx=17): ASS#17: 24.3 CPS (18ch/0.74s) | Nie patrz na nich!
-   [AMBER-SPOT] PLURAL_VIRILITY_CONFLICT (line_id=319, ass_idx=320): ASS#320 (Stella): 'Bałyśmy' in mixed scene | Bałyśmy się.
    ```
+   *(Po dodaniu wyjątku `>= 3` `FEMALE` dla 1. os. lm. w `[3/3]` linia `ASS#320` („Bałyśmy się.” w sekwencji z `5` kobietami) daje **`0` flag**.)*
    - Symulacja w katalogu tymczasowym na *Hyouken S2-09*: wstrzyknięcie literalnego `\t` (`ASS#64`) → `[RED] CONTROL_CHAR_LEAK`; wstrzyknięcie `-kun` przy `keep_honorifics=False` (`ASS#65`) → `[AMBER-SPOT] HONORIFIC_LEAK`.
 
 7. **Odcinki wsteczne (`Chii Fuyo-08` i `Chitose-kun P2-07`, odtworzone w `tmp` z `logs/*_events.jsonl` z powodu braku zewnętrznych `.ass` na tym dysku):**
    - ***Chii Fuyo-08* (`DA40984E`):** `[INFO] HEALTH_SUMMARY: cost=2.69 PLN (-48.0%) | Flex F1=8/9 (88.9%) F2=9/9 (100.0%) | retries=4 | K15_guarded=1`; **`0` flag z wszystkich 5 nowych reguł** (ochrona nazw własnych `'Rein, Lily, Elsie!'` w `EN_LEAK`).
-   - ***Chitose-kun P2-07* (`111CED0E`):** `[INFO] HEALTH_SUMMARY: cost=2.37 PLN (-37.3%) | Flex F1=5/6 (83.3%) F2=1/6 (16.7%) | retries=14 | K15_guarded=7`; `0` flag z `GENDER_2P_MISMATCH`, `HONORIFIC_LEAK`, `CONTROL_CHAR_LEAK`, `EMPTY_DIALOGUE_LINE`, `EN_LEAK`; reguła `PLURAL_VIRILITY_CONFLICT` zgłasza `6` linii `YUZUKI` (`ASS#251, 253, 254, 256, 257, 258`) z żeńskiej retrospekcji koszykarskiej wpisanej w gruboziarnistą sekwencję mieszaną `Sekwencja 4 (00:15:15 - 00:23:00)` zawierającą `Saku Chitose (MALE)`.
+   - ***Chitose-kun P2-07* (`111CED0E`):** `[INFO] HEALTH_SUMMARY: cost=2.37 PLN (-37.3%) | Flex F1=5/6 (83.3%) F2=1/6 (16.7%) | retries=14 | K15_guarded=7`; `0` flag z `GENDER_2P_MISMATCH`, `HONORIFIC_LEAK`, `CONTROL_CHAR_LEAK`, `EMPTY_DIALOGUE_LINE`, `EN_LEAK`. Dla `ASS#251, 253, 254, 256, 257, 258` (`YUZUKI`) pozostaje `6` ostrzeżeń `PLURAL_VIRILITY_CONFLICT`: faktograficznie w logu `111CED0E` linie te zapisano pod stylem **`Default`** (styl `Flashback` zaczyna się dopiero od `line_id=262`), a w `Sekwencja 4` spośród `["Yuzuki Nanase", "Saku Chitose", "Haru Aomi", "Sen", "Yoh", "Zawodniczki koszykówki"]` wyłącznie `2` postacie mają zweryfikowaną płeć `FEMALE` (`Yuzuki Nanase`, `Haru Aomi`), gdyż `SEN` i `YOH` mają tam `gender='UNKNOWN'`.
 
 ---
 

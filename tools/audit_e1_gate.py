@@ -221,7 +221,8 @@ _FEM_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łaś|łabyś)\b", r
 _PLURAL_2P_DYAD_VERB_RE = re.compile(r"\b(?:jesteście|[a-ząćęłńóśźż]+(?:liście|łyście|libyście|łybyście))\b", re.IGNORECASE)
 
 _SEQ_TIME_RANGE_RE = re.compile(r"^\s*(\d{1,2}):(\d{2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2}):(\d{2})\s*$")
-_NON_VIRILE_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyśmy|łybyśmy|łyście|łybyście)\b", re.IGNORECASE)
+_NON_VIRILE_1P_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyśmy|łybyśmy)\b", re.IGNORECASE)
+_NON_VIRILE_2P_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyście|łybyście)\b", re.IGNORECASE)
 _VIRILE_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:liśmy|libyśmy|liście|libyście)\b", re.IGNORECASE)
 
 _HONORIFIC_LEAK_RE = re.compile(
@@ -1249,17 +1250,36 @@ def evaluate_episode_e1(
                     and (actor_low in bible_genders or actor_low in profiler_genders)
                 )
                 if seq_fo is False and seq_has_male and has_named_speaker:
-                    m_nv = _NON_VIRILE_PL_VERB_RE.search(pl_clean_no_quotes)
-                    if m_nv:
-                        amber_flags.append(
-                            {
-                                "code": "PLURAL_VIRILITY_CONFLICT",
-                                "line_id": lid,
-                                "ass_idx": ass_idx,
-                                "snippet": f"ASS#{ass_idx} ({actor or tel_spk_low}): {m_nv.group(0)!r} in mixed scene | {_snippet(pl_clean_no_quotes, 60)}",
-                                "detail": f"Mixed scene with confirmed MALE character uses non-virile plural '{m_nv.group(0)}' in ASS#{ass_idx}.",
-                            }
+                    is_flashback_line = ("flashback" in st_low_curr) or (
+                        "flashback" in str((le_entry or {}).get("style") or "").lower()
+                    )
+                    if not is_flashback_line:
+                        verified_female_count = sum(
+                            1
+                            for c in dict.fromkeys(chars_pres)
+                            if (
+                                bible_genders.get(c, (None, None))[1]
+                                or bible_alias_p0_gender.get(c)
+                                or profiler_genders.get(c, (None, None))[1]
+                            ) == "FEMALE"
                         )
+                        m_2p_nv = _NON_VIRILE_2P_PL_VERB_RE.search(pl_clean_no_quotes)
+                        m_1p_nv = _NON_VIRILE_1P_PL_VERB_RE.search(pl_clean_no_quotes)
+                        m_nv = None
+                        if m_2p_nv is not None:
+                            m_nv = m_2p_nv
+                        elif m_1p_nv is not None and verified_female_count < 3:
+                            m_nv = m_1p_nv
+                        if m_nv is not None:
+                            amber_flags.append(
+                                {
+                                    "code": "PLURAL_VIRILITY_CONFLICT",
+                                    "line_id": lid,
+                                    "ass_idx": ass_idx,
+                                    "snippet": f"ASS#{ass_idx} ({actor or tel_spk_low}): {m_nv.group(0)!r} in mixed scene | {_snippet(pl_clean_no_quotes, 60)}",
+                                    "detail": f"Mixed scene with confirmed MALE character uses non-virile plural '{m_nv.group(0)}' in ASS#{ass_idx}.",
+                                }
+                            )
                 elif seq_fo is True:
                     spk_segs_curr = [seg for seg in tel_curr_up.split("|") if ("MÓWCA" in seg or "MOWCA" in seg)]
                     spk_is_fem = any(("KOBIETA" in seg or "FEMININE" in seg or "FEMALE" in seg) for seg in spk_segs_curr)
