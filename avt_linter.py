@@ -11398,10 +11398,17 @@ class EpisodeQualityGate:
                         split_pat = rf"\b{re.escape(p1)}\s*\\N\s*{re.escape(p2)}\b"
                         if re.search(split_pat, ev.text, re.IGNORECASE):
                             ev.text = re.sub(split_pat, rf"\\N{p1} {p2}", ev.text, flags=re.IGNORECASE)
+            # K17: Po przesunięciu \N przed wielowyrazową nazwę własną / termin kanoniczny wycofaj \N przed osierocony spójnik/przyimek
+            ev.text = re.sub(r"\s+\b(i|że|bo|czy|ale|a)\s*\\N\s*", r"\\N\1 ", ev.text)
+            ev.text = re.sub(
+                r"(?i)\s*\b(w|we|z|ze|do|na|o|u|od|po|za|pod|nad|przed|przy|dla|bez|i|a)\s*\\N\s*([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)\b",
+                r"\\N\1 \2",
+                ev.text,
+            )
         # OBS-46: Ochrona przed zjadaniem litery 'N' w polskich słowach (\Nie, \Nikt, \Na...) i wiszących '\'
         ev.text = re.sub(
-            r"(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[a-ząćęłńóśźż]+\b)",
-            r"\1",
+            r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+            r"\1\2",
             ev.text,
         )
         if "\\" in ev.text:

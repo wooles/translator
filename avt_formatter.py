@@ -387,10 +387,11 @@ def clamp_sub_second_cps(text: str, start_ms: int, end_ms: int) -> str:
     return text
 
 
-def snap_subtitles_to_shot_cuts(events: list, shot_cuts_ms: list, max_snap_gap_ms: int = 350) -> list:
+def snap_subtitles_to_shot_cuts(events: list, shot_cuts_ms: list, max_snap_gap_ms: int = 350, max_cps: float = 22.0) -> list:
     """
     Snaps subtitle event boundaries (start_ms, end_ms) to video shot cuts (Netflix & Belczyk AVT standard).
-    Eliminates subtitle flashes when dialogue finishes slightly before or right after a camera cut.
+    Eliminates subtitle flashes when dialogue finishes slightly before or right after a camera cut,
+    while enforcing a hard max_cps ceiling (K12: never shorten duration if CPS > 22.0).
     """
     if not shot_cuts_ms or not events:
         return events
@@ -401,6 +402,20 @@ def snap_subtitles_to_shot_cuts(events: list, shot_cuts_ms: list, max_snap_gap_m
     for ev in events:
         start = getattr(ev, 'start', 0)
         end = getattr(ev, 'end', 0)
+        raw_txt = str(getattr(ev, 'text', None) or getattr(ev, 'plaintext', None) or '')
+        pure_txt = re.sub(r"\{[^}]*\}", "", raw_txt).replace(r"\N", " ").replace("\n", " ").replace(r"\h", " ").strip()
+        text_len = len(pure_txt)
+
+        def _violates_cps(cand_s: int, cand_e: int, ref_s: int, ref_e: int) -> bool:
+            if not text_len:
+                return False
+            new_dur = cand_e - cand_s
+            old_dur = ref_e - ref_s
+            if new_dur >= old_dur:
+                return False
+            if new_dur <= 0:
+                return True
+            return (text_len / max(0.05, new_dur / 1000.0)) > max_cps
 
         # Snap start to cut if cut is within [start - max_snap_gap_ms, start]
         for cut in sorted_cuts:
@@ -408,17 +423,22 @@ def snap_subtitles_to_shot_cuts(events: list, shot_cuts_ms: list, max_snap_gap_m
                 ev.start = cut
                 break
             elif 0 < cut - start <= 150:
-                ev.start = cut
+                if not _violates_cps(cut, ev.end, start, end):
+                    ev.start = cut
                 break
 
         # Snap end to cut if cut is right after dialogue end within [end, end + max_snap_gap_ms]
         for cut in sorted_cuts:
             if 0 <= cut - end <= max_snap_gap_ms:
                 # Snap 40ms before the cut so subtitle clears before camera switches
-                ev.end = max(ev.start + 300, cut - 40)
+                cand_end = max(ev.start + 300, cut - 40)
+                if not _violates_cps(ev.start, cand_end, ev.start, end):
+                    ev.end = cand_end
                 break
             elif 0 < end - cut <= 150:
-                ev.end = max(ev.start + 300, cut - 40)
+                cand_end = max(ev.start + 300, cut - 40)
+                if not _violates_cps(ev.start, cand_end, ev.start, end):
+                    ev.end = cand_end
                 break
 
     return events

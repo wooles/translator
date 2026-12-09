@@ -3220,8 +3220,8 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
     # OBS-46: Unescape backslashed ASS formatting braces (e.g. \{\i1}) and protect leading \Nie/\Na/\No
     text = re.sub(r"\\+\{(\\[ib][01])\\*\}", r"{\1}", text)
     text = re.sub(
-        r"(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[a-ząćęłńóśźż]+\b)",
-        r"\1",
+        r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+        r"\1\2",
         text,
     )
 
@@ -9846,8 +9846,8 @@ class MultimodalTranslator:
                             # OBS-46: Strip escaped \{\i1}/\{\i0} with leading backslashes first, then protect \Nie & strip stray '\'
                             r.refined_pl = re.sub(r"\\*\{\s*\\i[01]\s*\\*\}", "", r.refined_pl)
                             r.refined_pl = re.sub(
-                                r"(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[a-ząćęłńóśźż]+\b)",
-                                r"\1",
+                                r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+                                r"\1\2",
                                 r.refined_pl,
                             )
                             if "\\" in r.refined_pl:

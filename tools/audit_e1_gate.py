@@ -774,8 +774,8 @@ def evaluate_episode_e1(
         if _is_sign_or_song_event(ev, le_entry):
             continue
 
-        # RED (OBS-46): STRAY_BACKSLASH outside ASS override blocks and not part of \N / \n / \h (or broken leading \Nie)
-        if re.search(r"\\(?![Nnh])", no_tags) or re.match(r"^(?:\s)*\\N[a-ząćęłńóśźż]+\b", no_tags):
+        # RED (OBS-46): STRAY_BACKSLASH outside ASS override blocks and not part of \N / \n / \h (or broken leading \Nie/\Na/\No)
+        if re.search(r"\\(?![Nnh])", no_tags) or re.match(r"^(?:\s)*(?:\\N[ao]\b|\\N[aeiouyóąę][a-ząćęłńóśźż]+\b)", no_tags):
             red_flags.append(
                 {
                     "code": "STRAY_BACKSLASH",
