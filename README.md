@@ -27,7 +27,7 @@ flowchart TD
     end
 
     subgraph CTX["3. Context, Memory & Discourse"]
-        H["metadata.py & manga_canon.py<br/>(AniList GraphQL + 109 Canon JSONs)"]
+        H["metadata.py & manga_canon.py<br/>(AniList GraphQL + 108 Canon JSONs)"]
         I["series_memory.py & memory.py<br/>(20 Series Bibles, 42 Lexicons, Overrides, TM)"]
         J["profiler.py & scene_discourse.py<br/>(Episode Dossiers, Tone & Turn/Gender Graph)"]
     end
@@ -74,7 +74,7 @@ flowchart TD
 
 1. **Media ingestion & subtitle event classification (`extract.py`, `style_matrix.py`):** Subtitle streams inside `.mkv` or `.mp4` containers are inspected via `ffprobe` and extracted with `ffmpeg` or loaded directly from `.ass`/`.srt` via `pysubs2`. Events are deduplicated, segmented where mixed dialogue/sign lines appear, and classified into bottom/top dialogue tracks, on-screen signs, song lyrics, or staff credits.
 2. **Local acoustic & visual telemetry extraction (`whisper_engine.py`, `prosody_engine.py`, `scene_snapper.py`, `sign_detector.py`):** Japanese audio is segmented per subtitle window and transcribed locally using `faster-whisper` (`ctranslate2` with `pykakasi` romaji output). Fundamental frequency ($F_0$), pause boundaries, and energy metrics are computed with `librosa.pyin` and `numpy`, while `ffmpeg` detects video shot boundaries/fades and `Pillow` prepares keyframe crops for signs and visual context.
-3. **Knowledge base, metadata & discourse graph construction (`metadata.py`, `manga_canon.py`, `series_memory.py`, `profiler.py`, `scene_discourse.py`):** Series metadata and cast genders are fetched from the AniList GraphQL API and merged with tracked `manga_canon/` registries (`109` JSON files, encoding canonical Polish publishing terminology such as `"Dantōdai no Aura"` -> `"Aura Gilotyna"` attributed to `Martyna Zdonek` and `"Simple Domain"` -> `"Prosta Domena"` attributed to `D. Bruszewska`), persistent `series_memory/` databases (`20` series JSONs, `42` fansub lexicons, optional local `series_memory_overrides/`), and local Translation Memory (`memory.py`). `profiler.py` extracts episode-level narrative sequences, character dossiers, relationships, and a working glossary, while `scene_discourse.py` resolves speaker turns, addressees, and plural grammatical virility across scenes.
+3. **Knowledge base, metadata & discourse graph construction (`metadata.py`, `manga_canon.py`, `series_memory.py`, `profiler.py`, `scene_discourse.py`):** Series metadata and cast genders are fetched from the AniList GraphQL API and merged with tracked `manga_canon/` registries (`108` JSON files, encoding canonical Polish publishing terminology such as `"Dantōdai no Aura"` -> `"Aura Gilotyna"` attributed to `Martyna Zdonek` and `"Simple Domain"` -> `"Prosta Domena"` attributed to `D. Bruszewska`), persistent `series_memory/` databases (`20` series JSONs, `42` fansub lexicons, optional local `series_memory_overrides/`), and local Translation Memory (`memory.py`). `profiler.py` extracts episode-level narrative sequences, character dossiers, relationships, and a working glossary, while `scene_discourse.py` resolves speaker turns, addressees, and plural grammatical virility across scenes.
 4. **Stage 1 — Batched multimodal translation (`translator.py`, `rules.py`, `client_factory.py`, `pricing_guard.py`):** Subtitles are grouped into adaptive batches and translated via `google-genai` using strict `pydantic` schemas, multi-key API rotation (`client_factory.py`), optional `flex` inference tier routing (`model_resolver.py`), and hard pre-request cost limits (`pricing_guard.py`). Any dropped or malformed items trigger a targeted gap-healing retry pass before moving forward.
 5. **Risk-weighted selection & Stage 2 — Editorial verification (`translator.py`, `verifier.py`):** A deterministic scoring selector filters translated batches and sends only high-risk lines (excessive reading speed CPS, line length CPL, locked glossary matches, speaker/channel changes, split sentences, or register ambiguity) to `verifier.py` for contextual Polish editorial refinement. Post-edit guards verify formatting consistency, glossary retention, and control-character integrity before applying changes.
 6. **Deterministic post-processing & shot-cut synchronization (`avt_linter.py`, `avt_formatter.py`, `scene_snapper.py`):** Unverified drafts or Stage 2 edits pass through deterministic sanitization (`avt_linter.py`) that cleans control bytes (`\N\t`, `\N\r`, `\N\b`, `\N\f`), unescapes broken italic tags, prevents stray backslashes, enforces morphological agreement against verified character gender, and keeps prepositions off line-break edges. `avt_formatter.py` wraps long lines syntactically while `scene_snapper.py` aligns start/end timestamps to shot cuts without exceeding the `22.0` CPS readability ceiling.
@@ -139,7 +139,7 @@ flowchart LR
     end
 
     subgraph DATA["Local Data Stores"]
-        MC["manga_canon/<br/>(109 JSON Canon Glossaries)"]
+        MC["manga_canon/<br/>(108 JSON Canon Glossaries)"]
         SM["series_memory/<br/>(20 Series Bibles, 42 Lexicons,<br/>series_memory_overrides/)"]
         LOGS["logs/<br/>(*_events.jsonl, *_full_trace.log,<br/>Translation Memory DB)"]
     end
@@ -198,16 +198,13 @@ translator/
 ├── pricing_guard.py             # Token accounting, Flex rate logic, and session budget ceiling guard
 ├── pipeline_logger.py           # Structured JSONL event and full-trace flight recorder
 ├── romaji_helper.py             # Japanese romaji transliteration utility
-├── extract_subtitles.py         # Standalone subtitle extractor utility
-├── index_baza.py                # Local subtitle library indexer
-├── sync_baza_napisow.py         # Reference subtitle database sync utility
 ├── tools/
 │   ├── audit_e1_gate.py         # Offline post-run subtitle & event log validator
 │   ├── consolidate_bibles.py    # Series bible maintenance helper
 │   ├── import_to_corpus.py      # Offline translation triple importer for local regression corpus
 │   ├── learn_from_edits.py      # Translation Memory ingestion from manual subtitle edits
 │   └── verify_historical_corpus.py # Batch runner across local regression triples
-├── manga_canon/                 # Tracked canonical Polish terminology JSON files (109 files)
+├── manga_canon/                 # Tracked canonical Polish terminology JSON files (108 files)
 ├── series_memory/               # Tracked series bibles (20 files) and fansub_lexicons/ (42 files)
 ├── tests/                       # Modular pytest suite (614 tests across 31 files)
 ├── translate_drag_and_drop.bat  # Windows drag-and-drop wrapper for main.py
