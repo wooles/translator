@@ -464,11 +464,14 @@ def enforce_locked_glossary_terms(
 
         stem_parts = [re.escape(p) for p in re.split(r"[-\s]+", stem_en_base) if p]
         stem_en_pattern = r"[-\s]*".join(stem_parts)
-        full_pattern = rf"\b(?:(?:{'|'.join(TITLE_PREFIXES)})\s+)?{stem_en_pattern}(?:s|es)?\b"
+        full_pattern = rf"(?<!\w)(?:(?:{'|'.join(TITLE_PREFIXES)})\s+)?{stem_en_pattern}(?:s|es)?(?!\w)"
 
         matched_en = bool(re.search(full_pattern, en_text, re.IGNORECASE))
         if not matched_en:
-            matched_en = term_en_str.lower() in en_text.lower() or stem_en_base.lower() in en_text.lower()
+            matched_en = bool(
+                re.search(rf"(?<!\w){re.escape(term_en_str)}(?:s|es)?(?!\w)", en_text, re.IGNORECASE)
+                or re.search(rf"(?<!\w){re.escape(stem_en_base)}(?:s|es)?(?!\w)", en_text, re.IGNORECASE)
+            )
         if not matched_en:
             continue
 
@@ -517,11 +520,19 @@ def enforce_locked_glossary_terms(
                         return f"{noun_w} {canon_mid} {canon_gen}"
                     updated_pl = re.sub(three_word_pat, repl_3w, updated_pl, flags=re.IGNORECASE)
 
-        cand_low_curr = updated_pl.lower()
+        def _pl_variant_in_text_k16(cand_txt: str, variant_pl: str) -> bool:
+            v_clean = (variant_pl or "").strip()
+            if not v_clean:
+                return False
+            if re.search(rf"(?<!\w){re.escape(v_clean)}(?!\w)", cand_txt, re.IGNORECASE):
+                return True
+            stem_v = v_clean[:max(4, len(v_clean) - 2)]
+            if len(stem_v) >= 3 and re.search(rf"(?<!\w){re.escape(stem_v)}[a-ząćęłńóśźż]*(?!\w)", cand_txt, re.IGNORECASE):
+                return True
+            return _term_preserved_in_candidate(cand_txt, variant_pl)
+
         has_cand_curr = any(
-            v.lower() in cand_low_curr
-            or v.lower()[:max(4, len(v.lower()) - 2)] in cand_low_curr
-            or _term_preserved_in_candidate(updated_pl, v)
+            _pl_variant_in_text_k16(updated_pl, v)
             for v in pl_variants
         )
         term_en_low = term_en_str.lower()
@@ -530,17 +541,14 @@ def enforce_locked_glossary_terms(
 
         is_subsumed_by_longer = any(
             (term_en_low != sup_en)
-            and bool(re.search(rf"\b{re.escape(term_en_str)}\b", sup_en, re.IGNORECASE))
+            and bool(re.search(rf"(?<!\w){re.escape(term_en_str)}(?!\w)", sup_en, re.IGNORECASE))
             for sup_en in satisfied_en_terms
         )
 
         # 3. Fallback: ochrona formy z Fazy 1 (Standard 11.2.23 DEF-01 + 11.2.27 DEF-05 + 12.2.9 OBS-41 Z3)
         if phase1_pl and not is_subsumed_by_longer:
-            p1_low = phase1_pl.lower()
             has_p1 = any(
-                v.lower() in p1_low
-                or v.lower()[:max(4, len(v.lower()) - 2)] in p1_low
-                or _term_preserved_in_candidate(phase1_pl, v)
+                _pl_variant_in_text_k16(phase1_pl, v)
                 for v in pl_variants
             )
             if has_p1 and not has_cand_curr:
@@ -6388,9 +6396,8 @@ class MultimodalTranslator:
                 # Active Line Glossary Pinning: Check if any canonical glossary terms appear in sign
                 active_gloss = getattr(self, "combined_glossary", {})
                 if active_gloss:
-                    clean_lower = clean_text.lower()
                     for term_en, term_pl in active_gloss.items():
-                        if term_en and len(term_en) >= 3 and term_en.lower() in clean_lower:
+                        if term_en and len(term_en) >= 3 and re.search(rf"(?<!\w){re.escape(term_en)}(?!\w)", clean_text, re.IGNORECASE):
                             lines.append(f"  📖 SŁOWNIK KANONICZNY: '{term_en}' => '{term_pl}'")
                 lines.append(f"  Kontekst wizualny: napis lub plansza na ekranie (samodzielny tytuł, szyld, tablica).")
                 lines.append(f"  Przekład jako samodzielny tytuł lub napis w kadrze.")
@@ -6768,9 +6775,8 @@ class MultimodalTranslator:
                 # Active Line Glossary Pinning: Check if any canonical glossary terms appear in this line
                 active_gloss = getattr(self, "combined_glossary", {})
                 if active_gloss:
-                    clean_lower = clean_text.lower()
                     for term_en, term_pl in active_gloss.items():
-                        if term_en and len(term_en) >= 3 and term_en.lower() in clean_lower:
+                        if term_en and len(term_en) >= 3 and re.search(rf"(?<!\w){re.escape(term_en)}(?!\w)", clean_text, re.IGNORECASE):
                             term_key = term_en.lower().strip()
                             if term_key not in seen_glossary_in_batch:
                                 lines.append(f"  📖 SŁOWNIK KANONICZNY: '{term_en}' => '{term_pl}' (forma bazowa – w dialogu ZAWSZE odmieniaj przez polskie przypadki!)")
@@ -8422,9 +8428,8 @@ class MultimodalTranslator:
             manga_canon_line_alerts = []
             active_canon_terms = getattr(self, "combined_glossary", {})
             if active_canon_terms:
-                en_low = clean_en.lower()
                 for t_src, t_trg in active_canon_terms.items():
-                    if t_src and len(t_src) >= 3 and t_src.lower() in en_low:
+                    if t_src and len(t_src) >= 3 and re.search(rf"(?<!\w){re.escape(t_src)}(?!\w)", clean_en, re.IGNORECASE):
                         manga_canon_line_alerts.append(f"'{t_src}' => '{t_trg}'")
             manga_canon_line_str = " | ".join(manga_canon_line_alerts[:3]) if manga_canon_line_alerts else ""
 

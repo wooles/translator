@@ -119,7 +119,64 @@ _MASC_NOUN_LEM_EXCEPTIONS = frozenset(
         "ciepłem",
         "bydłem",
         "mydełem",
+        "nabiałem",
+        "udziałem",
+        "współudziałem",
+        "oddziałem",
+        "podziałem",
+        "rozdziałem",
+        "przedziałem",
+        "materiałem",
+        "potencjałem",
+        "kapitałem",
+        "kanałem",
+        "kryształem",
+        "arsenałem",
+        "rytuałem",
+        "sygnałem",
+        "oryginałem",
+        "trybunałem",
+        "ideałem",
+        "finałem",
+        "półfinałem",
+        "ćwierćfinałem",
+        "generałem",
+        "admirałem",
+        "kardynałem",
+        "kaprałem",
+        "strzałem",
+        "wystrzałem",
+        "postrzałem",
+        "przestrzałem",
+        "zapałem",
+        "upałem",
+        "szałem",
+        "nawałem",
+        "kawałem",
+        "wałem",
+        "cwałem",
+        "banałem",
+        "opałem",
+        "aniołem",
+        "archaniołem",
+        "kościołem",
+        "stołem",
+        "wołem",
+        "mozołem",
+        "żywiołem",
+        "gruczołem",
+        "ogółem",
+        "szczegółem",
+        "dołem",
+        "mułem",
+        "tytułem",
+        "artykułem",
     }
+)
+
+_INST_PREP_BEFORE_LEM_NOUN_RE = re.compile(
+    r"(?:^|(?<!\w))(?:z|ze|za|nad|nade|pod|pode|przed|przede|między|pomiędzy|poza)\s+$",
+    re.IGNORECASE,
 )
 
 _FEM_1P_RE = re.compile(
@@ -621,17 +678,20 @@ def evaluate_episode_e1(
         elif verified_gen == "FEMALE":
             for m in _MASC_1P_RE.finditer(pl_clean):
                 word = m.group(1).lower()
-                if word not in _MASC_NOUN_LEM_EXCEPTIONS:
-                    red_flags.append(
-                        {
-                            "code": "GENDER_1P_MISMATCH",
-                            "line_id": lid,
-                            "ass_idx": ass_idx,
-                            "snippet": f"actor={actor}(FEMALE) word={m.group(1)!r} in {_snippet(pl_clean, 70)}",
-                            "detail": f"Verified P0 FEMALE speaker '{actor}' used masculine 1P form '{m.group(1)}'.",
-                        }
-                    )
-                    break
+                if word in _MASC_NOUN_LEM_EXCEPTIONS:
+                    continue
+                if _INST_PREP_BEFORE_LEM_NOUN_RE.search(pl_clean[: m.start()]):
+                    continue
+                red_flags.append(
+                    {
+                        "code": "GENDER_1P_MISMATCH",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"actor={actor}(FEMALE) word={m.group(1)!r} in {_snippet(pl_clean, 70)}",
+                        "detail": f"Verified P0 FEMALE speaker '{actor}' used masculine 1P form '{m.group(1)}'.",
+                    }
+                )
+                break
 
     max_cps = 0.0
     max_cpl = 0
