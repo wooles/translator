@@ -1,296 +1,328 @@
-# Multimodal Audiovisual Translation (AVT) Engine (EN/JP → PL)
+# Multimodal English-to-Polish Subtitle Translator
 
-[![Python 3.10+ | 3.13](https://img.shields.io/badge/Python-3.10%2B%20%7C%203.13-blue.svg)](https://www.python.org/)
-[![Gemini 4 Hydrogen](https://img.shields.io/badge/Flagship%20LLM-Gemini%204%20Hydrogen%20(Zero--Cache%20Lean%201%3A1)-orange.svg)](https://ai.google.dev/)
-![Billing Tier](https://img.shields.io/badge/Billing%20Tier-Opt--In%20Gemini%20Flex%20(--50%25)-teal.svg)
-[![Acoustic ASR](https://img.shields.io/badge/Acoustic%20ASR-Kotoba--Whisper%20v2.0%20CTranslate2-green.svg)](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster)
-![Architecture](https://img.shields.io/badge/Architecture-Standard%2012.2.4%20(Z16--Locked)-purple.svg)
-![Test Suite](https://img.shields.io/badge/Test%20Suite-619%20Fast%20CI%20Passing%20(549%20tests%2F%20%2B%2070%20system)-brightgreen.svg)
-![AST Purity](https://img.shields.io/badge/AST%20Purity-100%25%20Zero--Literal%20(12%2F12%20Gates)-blueviolet.svg)
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![Python](https://img.shields.io/badge/Python-3.10--3.13-blue.svg)
+![Google Gemini](https://img.shields.io/badge/LLM-Google%20Gemini%20API-4285F4.svg)
+![ASR](https://img.shields.io/badge/ASR-Faster--Whisper-teal.svg)
+![Media](https://img.shields.io/badge/Media-FFmpeg%20%2F%20FFprobe-green.svg)
+![License](https://img.shields.io/badge/License-MIT-lightgrey.svg)
 
-An industrial-grade, asynchronous, multimodal audiovisual translation and localization engine engineered in Python. It executes high-fidelity semantic translation from Japanese audio streams, 1080p video keyframes, and English/intermediate subtitle tracks into natural Polish dialogue scripts, strictly adhering to professional Polish subtitling standards (Belczyk AVT Matrix, Skopos Theory, Polysystem Theory, and Netflix AVT Timed Text Guidelines).
-
-Built on **Architecture Standard 12.2.4 (`S2` Opt-In Gemini Flex Inference across F1 & F2 via `Z16-amendment #17` + exact `0.5x` Flex rate accounting)**, the pipeline runs `gemini-4-hydrogen` in Zero-Cache Lean 1:1 production mode with optional `-50%` Gemini Flex batching (`AVT_SERVICE_TIER=flex`, defaulting safely to `"standard"`), deterministic `2x 503/timeout -> standard` fallback on the same Hydrogen model before any model downgrade, full black-box telemetry (`EpisodeFlightRecorder` U1–U8), and strict `Z16` diff-lock governance (`0.00 PLN` deterministic post-processing).
-
-The system combines **multimodal LLM inference** with **Kotoba-Whisper v2.0 CTranslate2 Japanese ASR**, **Epistemic Gender Triangulation** (voiced-frame $F_0$ pitch pooling, Japanese *yakuwarigo*, and `spaCy` dependency coreference), **FFmpeg temporal telemetry** (I-frame snapping, Fade-to-Black cut isolation, silence detection), **spatial visual OCR & Pixel-Perfect ASS Typesetting**, a **171-Pillar AVT Constraint Solver**, **Profiler 4.0**, **Cross-Episode Series Memory** (`ANTHROPONYM` / `TOPONYM` / `CHREMATONYM` ontology + `SubTurn` discourse graph), and an offline **Deterministic Quality Gate**.
-
-### Key Capabilities at a Glance
-
-* **Production Literary Quality:** **`~9.0/10`** natural Polish dialogue fluency with **`<0.3%`** residual error rate verified across **`1,201+`** audited production lines.
-* **Lean Unit Economics:** **`~0.64 – 1.19 gr/line`** depending on billing tier (**`~2.22 – 2.75 PLN net`** per 24-min episode in opt-in Flex mode vs **`~3.85 – 5.35 PLN net`** in Standard mode), protected by a hard **`6.00 PLN`** Fail-Closed session ceiling.
-* **Canonical Knowledge Coverage:** **`108`** tracked [Manga Canon publisher registries](manga_canon), **`20`** tracked [SeriesBible databases](series_memory), and **`42`** tracked [fansub style lexicons](series_memory/fansub_lexicons).
-* **Zero-Cost Local Verification (`0.00 PLN`):** Acoustic ASR, $F_0$ pitch DSP, FFmpeg scene snapping, morfosyntactic `AVTLinter`, and `EpisodeQualityGate` execute 100% locally offline.
-* **Resilient Multi-Key & Atomic Recovery:** Built-in multi-key rotation pool (`MultiKeyClientPool`), automatic Healing Pass for Zero-Gap line delivery, and crash-safe atomic `.checkpoint.json` writes.
+Automated multimodal CLI pipeline for translating English anime subtitles (`.ass`, `.srt`, or embedded tracks inside `.mkv` / `.mp4`) into Polish `.ass` subtitles while preserving original styling, typesetting tags, and timing. The pipeline pairs local offline media processing (subtitle extraction, Japanese speech recognition, acoustic $F_0$ pitch analysis, shot-cut detection, and video frame sampling) with structured two-stage Google Gemini API inference and deterministic offline post-processing. Outputs are written alongside optional execution traces (`*_events.jsonl`, `*_full_trace.log`) and resumable batch checkpoints (`.checkpoint.json`).
 
 ---
 
-## 🏗️ System Architecture & Data Flow (Standard 12.2.4)
+## 1. End-to-End Processing Pipeline
 
 ```mermaid
 flowchart TD
-    Media["Multiplexed Media Stream (MKV / MP4 / ASS / SRT)"] --> FFmpeg["FFmpeg Telemetry: I-Frames, Scene Cuts, Fades & Frames"]
-    Media --> Whisper["Acoustic ASR (Kotoba-Whisper v2.0 CTranslate2)"]
-    Media --> F0["DSP Pitch Analysis (librosa.pyin Voiced-Frame Pooling)"]
-    Media --> StyleMatrix["StyleMatrixEngine & Event Normalization"]
+    subgraph IN["1. Input & Extraction"]
+        A["Input Media / Subtitles<br/>(.mkv, .mp4, .ass, .srt, Season Dir)"] --> B["extract.py<br/>(FFmpeg / FFprobe + pysubs2)"]
+        B --> C["style_matrix.py<br/>(Dialogue Top/Bottom, Signs, Songs, Credits)"]
+    end
 
-    Whisper --> Layer1["Layer 1: Profiler 4.0 & Epistemic Gender Triangulation"]
-    F0 --> Layer1
-    StyleMatrix --> Layer1
+    subgraph LOCAL["2. Local Signal Extraction (Offline)"]
+        D["whisper_engine.py<br/>(faster-whisper / CTranslate2 + pykakasi)"]
+        E["prosody_engine.py / speaker_diarizer.py<br/>(librosa.pyin, numpy: F0 Pitch, Pauses, Energy)"]
+        F["scene_snapper.py<br/>(FFmpeg Shot Cuts & Fade-to-Black)"]
+        G["sign_detector.py / typesetting_matcher.py<br/>(Pillow Frame Sampling & Sign Layout)"]
+    end
 
-    Layer1 --> Canon["108 Manga Canon Registries (Waneko / Studio JG / JPF / Kotori)"]
-    Layer1 --> Layer2["Layer 2: SeriesBible Ontology & SceneDiscourseGraph (DEF-02, A-3 T-V)"]
-    Canon --> Layer2
+    subgraph CTX["3. Context, Memory & Discourse"]
+        H["metadata.py & manga_canon.py<br/>(AniList GraphQL + 109 Canon JSONs)"]
+        I["series_memory.py & memory.py<br/>(20 Series Bibles, 42 Lexicons, Overrides, TM)"]
+        J["profiler.py & scene_discourse.py<br/>(Episode Dossiers, Tone & Turn/Gender Graph)"]
+    end
 
-    Layer2 --> Phase1["Layer 3: Phase 1 Gemini 4 Hydrogen (Zero-Cache Lean 1:1)"]
-    FFmpeg --> Phase1
-    FlexF1["Opt-In Flex Tier (-50%) with 2x 503/timeout -> standard Fallback"] -.-> Phase1
+    subgraph LLM["4. Two-Stage LLM Inference (Google Gemini API)"]
+        K["Stage 1: Initial Translation — translator.py<br/>(Batched Multimodal + Pydantic + client_factory.py<br/>+ pricing_guard.py + model_resolver.py)"]
+        L["Atomic Checkpoint & Gap-Healing<br/>(.checkpoint.json + Retry Pass)"]
+        M["Risk-Weighted Selector<br/>(CPS, CPL, Glossary, Continuity, Register)"]
+        N["Stage 2: Selective Editorial Verification — verifier.py<br/>(Contextual Refinement & Trace Guard)"]
+    end
 
-    Phase1 --> Selector["Selective Risk-Weighted F2 Gate (Adaptive Cap 115..170 @ 32%)"]
-    Selector --> SelSignals["A-1 Split-Pair, C-1 Neighbor Context, Q3 CPS>25, Q4 Scene-Cut Guard"]
-    SelSignals --> Phase2["Layer 4: Phase 2 DialogueVerifier (Hydrogen CoT LOW 2048 + C-2 Genre Tone)"]
-    FlexF2["Opt-In Flex Tier via Z16-amendment #17 (Same Hydrogen Fallback)"] -.-> Phase2
+    subgraph OUT["5. Deterministic Post-Processing & Output (Offline)"]
+        O["avt_linter.py<br/>(Typography, ASS Tags, Control Chars, Prepositions)"]
+        P["avt_formatter.py & scene_snapper.py<br/>(Line Wrapping & Shot-Cut Snapping <= 22 CPS)"]
+        Q["Final Polish Subtitles (.ass)<br/>+ pipeline_logger.py (*_events.jsonl, *_full_trace.log)<br/>+ tools/audit_e1_gate.py (Offline Validator)"]
+    end
 
-    Phase2 --> QualityGate["AVTLinter & EpisodeQualityGate (strict_positive_domain=True, 0.00 PLN)"]
-    QualityGate --> VisualOCR["VisualSignDetector OCR (OBS-22 Proximity & Glossary Lock)"]
-    VisualOCR --> Snapper["SceneShotSnapper & Broadcast ASS Output"]
-
-    Phase1 --> Recorder["Observability: EpisodeFlightRecorder (U1-U8 events.jsonl & full_trace.log)"]
-    Phase2 --> Recorder
-    QualityGate --> Recorder
-    Recorder --> Pricing["PricingGuard (0.5x Flex / 1.0x Std Accounting, 6.00 PLN Ceiling, Atomic Checkpoint)"]
-
-    Snapper --> Layer5["Layer 5 CI/CD: 549 Unit + 70 System Tests, 4/4 Gates, Z16 Lock & audit_diff"]
+    B --> D
+    B --> E
+    B --> F
+    B --> G
+    C --> J
+    C --> H
+    H --> I
+    I --> J
+    D --> K
+    E --> K
+    F --> K
+    G --> K
+    J --> K
+    K --> L
+    L --> M
+    M --> N
+    M --> O
+    N --> O
+    F --> P
+    O --> P
+    P --> Q
 ```
 
 ---
 
-## 🏛️ Core Architecture & 12.x Engineering Highlights
+## 2. How It Works (Step-by-Step)
 
-1. **Zero-Literal Pure Positive Domain Invariant ($\mathcal{D}_{\text{pos}}$):**
-   Every deterministic post-processing operator $T$ is defined strictly over complete, verified P0 ontological state (`confidence >= 0.95`, `unknown_count == 0`):
-   $$\forall x \notin \mathcal{D}_{\text{pos}}, \quad T(x) = x \quad (\text{Identity Pass-Through})$$
-   Default routing across [avt_linter.py](avt_linter.py) (`AVTLinter` and `EpisodeQualityGate`) is `strict_positive_domain: bool = True`.
-
-2. **Primary LLM Translation Authority:**
-   [translator.py](translator.py) acts as the authoritative source of literary style, dramatic rhythm, ellipsis, and Polish syntax, while post-pass linters and Phase 2 regression guards strictly enforce canonical invariants without overriding natural LLM phrasing.
-
-3. **Zero-Cache Lean 1:1 & Opt-In Gemini Flex Inference (`12.0.0`, `12.2.3`, `12.2.4`):**
-   - **Flagship Quality-First Architecture:** `gemini-4-hydrogen` runs in Lean 1:1 mode (`AVT_CONSOLIDATE_F2=0`), preserving local batch focus and CoT efficiency (`LOW 2048` in Phase 2) without Flash quality regressions.
-   - **Opt-In `-50%` Gemini Flex Tier (`Q2` + `S2`):** Configured via `AVT_SERVICE_TIER=flex` (default `"standard"`) through shared helpers in [model_resolver.py](model_resolver.py) across Phase 1 ([translator.py](translator.py), [profiler.py](profiler.py), [sign_detector.py](sign_detector.py)) and Phase 2 ([verifier.py](verifier.py) via authorized `Z16-amendment #17`). Upon `2` consecutive `503` or `TimeoutError` failures in `flex` mode, execution falls back deterministically to `"standard"` on the **exact same Hydrogen model** before any fallback to Flash.
-   - **Exact Mixed-Tier Accounting (`Z16-amendment #17`):** [pricing_guard.py](pricing_guard.py) (`calculate_actual_cost_breakdown`) and session token counters (`flex_prompt`, `flex_cached`, `flex_output` + atomic checkpoints in [translator.py](translator.py)) compute `0.5x` Flex and `1.0x` Standard rates accurately across mixed fallback runs.
-
-4. **Adaptive Selective Phase 2 & Discourse Coherence (`12.1.0`, `12.2.0`, `12.2.1`, `12.2.3`):**
-   - **Adaptive Episode Scaling (`Q1`):** `_compute_adaptive_f2_episode_cap` scales Phase 2 coverage dynamically as `max(115, min(170, int(0.32 * total_lines)))` for longer episodes while preserving the `115`-line baseline on shorter episodes.
-   - **Extreme CPS Priority & Dense Sign Protection (`Q3` + `12.2.3a`):** Dialogues exceeding `25.0 CPS` receive `cps_extreme:+60` priority and bypass `trivial_short` suppression, while multi-word complex visual inscriptions (`>= 10` words and `>= 75` chars) retain F2 priority (`long_sign_banner:+60`) without promoting trivial banners (`score == 0`).
-   - **Discourse, Typography & OCR Safeguards:** `Q4` actorless scene-cut lowercase guard (`>= 3.5 s`), `A-1` split-sentence & echo pairing, `A-3` directed T-V register control, `C-1` read-only neighbor context, `C-2` genre-adaptive F2 tone, `OBS-13` Z2 addressee confidence threshold (`>= 0.90`), `OBS-19/20` ASS trailing-period and multiline italic hygiene, `OBS-22` Sign OCR `3000 ms` proximity filter with locked glossary enforcement, and `OBS-23` Profiler catchphrase resolution priority.
-
-5. **Full Black-Box Observability (`EpisodeFlightRecorder` — `12.2.2 + 12.2.2a`):**
-   - Emits structured machine-readable telemetry to `events.jsonl` alongside human-readable diagnostics in `full_trace.log` (`U1–U8`) via [pipeline_logger.py](pipeline_logger.py).
-   - Captures per-line Phase 2 risk scores and reasons (`f2_score`, `f2_score_reasons`, `f2_not_selected_reason`), FBF-safe `line_ids` mappings, `notes_meta` (`A-1`/`A-3`/`C-1`/`OBS-13c`), raw Phase 2 drafts (`f2_raw_pl`), post-F2 fixes (`post_f2_fixes`), `EpisodeQualityGate` diffs (`eqg_diffs`), F1 `thoughts` tokens, `budget_audit` lifecycle events, API retry telemetry, and crash-safe atomic `.checkpoint.json` updates (`.tmp` + `fsync` + `os.replace`).
+1. **Media ingestion & subtitle event classification (`extract.py`, `style_matrix.py`):** Subtitle streams inside `.mkv` or `.mp4` containers are inspected via `ffprobe` and extracted with `ffmpeg` or loaded directly from `.ass`/`.srt` via `pysubs2`. Events are deduplicated, segmented where mixed dialogue/sign lines appear, and classified into bottom/top dialogue tracks, on-screen signs, song lyrics, or staff credits.
+2. **Local acoustic & visual telemetry extraction (`whisper_engine.py`, `prosody_engine.py`, `scene_snapper.py`, `sign_detector.py`):** Japanese audio is segmented per subtitle window and transcribed locally using `faster-whisper` (`ctranslate2` with `pykakasi` romaji output). Fundamental frequency ($F_0$), pause boundaries, and energy metrics are computed with `librosa.pyin` and `numpy`, while `ffmpeg` detects video shot boundaries/fades and `Pillow` prepares keyframe crops for signs and visual context.
+3. **Knowledge base, metadata & discourse graph construction (`metadata.py`, `manga_canon.py`, `series_memory.py`, `profiler.py`, `scene_discourse.py`):** Series metadata and cast genders are fetched from the AniList GraphQL API and merged with tracked `manga_canon/` registries (`109` JSON files, encoding canonical Polish publishing terminology such as `"Dantōdai no Aura"` -> `"Aura Gilotyna"` attributed to `Martyna Zdonek` and `"Simple Domain"` -> `"Prosta Domena"` attributed to `D. Bruszewska`), persistent `series_memory/` databases (`20` series JSONs, `42` fansub lexicons, optional local `series_memory_overrides/`), and local Translation Memory (`memory.py`). `profiler.py` extracts episode-level narrative sequences, character dossiers, relationships, and a working glossary, while `scene_discourse.py` resolves speaker turns, addressees, and plural grammatical virility across scenes.
+4. **Stage 1 — Batched multimodal translation (`translator.py`, `rules.py`, `client_factory.py`, `pricing_guard.py`):** Subtitles are grouped into adaptive batches and translated via `google-genai` using strict `pydantic` schemas, multi-key API rotation (`client_factory.py`), optional `flex` inference tier routing (`model_resolver.py`), and hard pre-request cost limits (`pricing_guard.py`). Any dropped or malformed items trigger a targeted gap-healing retry pass before moving forward.
+5. **Risk-weighted selection & Stage 2 — Editorial verification (`translator.py`, `verifier.py`):** A deterministic scoring selector filters translated batches and sends only high-risk lines (excessive reading speed CPS, line length CPL, locked glossary matches, speaker/channel changes, split sentences, or register ambiguity) to `verifier.py` for contextual Polish editorial refinement. Post-edit guards verify formatting consistency, glossary retention, and control-character integrity before applying changes.
+6. **Deterministic post-processing & shot-cut synchronization (`avt_linter.py`, `avt_formatter.py`, `scene_snapper.py`):** Unverified drafts or Stage 2 edits pass through deterministic sanitization (`avt_linter.py`) that cleans control bytes (`\N\t`, `\N\r`, `\N\b`, `\N\f`), unescapes broken italic tags, prevents stray backslashes, enforces morphological agreement against verified character gender, and keeps prepositions off line-break edges. `avt_formatter.py` wraps long lines syntactically while `scene_snapper.py` aligns start/end timestamps to shot cuts without exceeding the `22.0` CPS readability ceiling.
+7. **Output export, crash recovery & telemetry (`pipeline_logger.py`, `.checkpoint.json`, `tools/audit_e1_gate.py`):** Completed translations are saved as `.ass` files retaining original styles and positioning. Batch progress is persisted atomically via `.checkpoint.json` for crash-safe resumption, `pipeline_logger.py` emits structured JSONL (`*_events.jsonl`) and readable execution logs (`*_full_trace.log`), and `tools/audit_e1_gate.py` runs offline deterministic validation checks across the final subtitles and event logs.
 
 ---
 
-## ⚙️ Core Engineering Subsystems
+## 3. Single Batch Execution Sequence
 
-* **Layer 1 — Epistemic Gender Triangulation & Acoustic Grounding ([profiler.py](profiler.py), [metadata.py](metadata.py), [whisper_engine.py](whisper_engine.py)):** Pools up to `8` clean utterances (`<= 10.0 s`, `>= 25` voiced frames) via `librosa.pyin`, rejects unstable intonation ($\text{IQR}/\text{median} > 0.35$ and $\text{std} > 50\text{ Hz}$), enforces deterministic masculine weighting only for $F_0 \le 135\text{ Hz}$ (`0.0` acoustic weight above `135 Hz` to shield female seiyū voicing boys), pairs *Kotoba-Whisper v2.0* CTranslate2 ASR (`compression_ratio <= 2.4` loop shield, `no_speech_prob >= 0.85` VAD filter, `>= 250 ms` breath splitting) with *yakuwarigo* morfosyntax (`watakushi = 0.0` neutrality), NFKD diacritic folding, `spaCy` subject isolation, and diegetic `PersonaInterval` tracking.
-* **Layer 2 — Series Memory & Ontological Graph ([series_memory.py](series_memory.py), [scene_discourse.py](scene_discourse.py)):** Enforces positive `EntityCategory.ANTHROPONYM` schemas (separate directed `relations` graph), $\mathcal{O}(1)$ RAM alias lookups, cross-scene montage isolation ($\Delta t \ge 3.5\text{ s}$), `SubTurn` vocative pivot splitting, and symmetric $We\_Group = \text{scene\_participants} - \text{excluded\_addressee}$ tri-state virility (`VIRILE`, `NON_VIRILE`, `AMBIGUOUS`).
-* **Layer 3 — Official Manga Canon & Telemetry Contract ([manga_canon.py](manga_canon.py), [rules.py](rules.py)):** Enforces licensed Polish print editions (*Waneko, Studio JG, J.P.Fantastica, Kotori, Hanami, Dango, Egmont*) as Tier-1 glossary precedence and supplies high-confidence declarative telemetry tags (`[Mówca: ... | Adresat: ... | Grupa_1os_lm: ...]`).
-* **Layer 4 — Deterministic Quality Gate & Visual Grounding ([avt_linter.py](avt_linter.py), [verifier.py](verifier.py), [sign_detector.py](sign_detector.py), [scene_snapper.py](scene_snapper.py)):** Combines Phase 2 LLM verification with `QuoteShield` + ASS tag masking, 1st/2nd person verb/participle concord, `165+` social role pairs, defective `powinien` modal inflection, `Filar CLXXI` numerical sanity, `VisualSignDetector` gap OCR, and shot-boundary subtitle snapping (`0.00 PLN` local runtime).
+```mermaid
+sequenceDiagram
+    participant CLI as "CLI (main.py)"
+    participant AV as "Audio/Video (FFmpeg + Whisper + DSP)"
+    participant CTX as "Context (SeriesBible + Profiler + Discourse)"
+    participant STG1 as "Stage 1 (Gemini API)"
+    participant SEL as "Risk Selector"
+    participant STG2 as "Stage 2 (Gemini Verifier)"
+    participant POST as "Post-Processing (Linter + Formatter + Snapper)"
+    participant OUT as "Output (.ass + JSONL)"
 
----
-
-## 📊 Quality Profiles, Tokenomics & Production Benchmarks
-
-Configured via CLI (`--profile`) or interactive live cluster health probe in [main.py](main.py) and governed by [pricing_guard.py](pricing_guard.py) (per ~24-minute episode):
-
-| Quality Profile | Phase 1 Inference | Phase 2 Refinement | Estimated / Verified Cost (24 min) | Notes & Target Use |
-| :--- | :--- | :--- | :---: | :--- |
-| **`[1] STANDARD`** | `gemini-3.5-flash-lite` | *Disabled* | **0.00 PLN** | Free-Tier / rapid draft screening |
-| **`[2] STUDIO`** | `gemini-3.8-flash` | *Disabled / Deterministic Lint* | **~0.80 – 1.20 PLN** | High-throughput single-phase Flash |
-| **`[3] MASTER ⭐` (Standard Tier)** | `gemini-4-hydrogen` *(LOW)* | `gemini-4-hydrogen` *(Selective Elastic CoT 2048)* | **~3.85 – 5.35 PLN net** | **Flagship Production:** Zero-Cache Lean 1:1, `~1.09–1.19 gr/line`, `~9.0/10` quality |
-| **`[3] MASTER ⭐` (`AVT_SERVICE_TIER=flex`)** | `gemini-4-hydrogen` *(Flex)* | `gemini-4-hydrogen` *(Flex + Std Fallback)* | **~2.22 – 2.75 PLN net** | **Opt-In S2 Economics:** `-45% to -50%` on identical Hydrogen model (`~0.64 gr/line`) |
-| **`[4] CINEMA 👑`** | `gemini-3.8-flash` | `gemini-3.1-pro-preview` / `gemini-4-argon` *(CoT)* | **~4.50 – 6.00 PLN** | Deep Pro-class editorial pass |
-
-*Governance note: Zero-Cache Lean runs enforce a hard **`6.00 PLN`** Fail-Closed session ceiling (`4.00 PLN` for cached modes). All Whisper ASR, $F_0$ DSP, FFmpeg snapping, and `AVTLinter` / `EpisodeQualityGate` stages run offline at **`0.00 PLN`**.*
-
----
-
-## 🔬 Translational Engineering Case Studies
-
-### 1. Epistemic Gender Triangulation & Asymmetric $F_0$ Pitch
-* **Challenge:** High-pitched voices from young male protagonists or female seiyū voicing boys (*yakuwarigo*) cause naive pitch detectors to mistakenly feminize dialogue.
-* **Engine Solution:** Median $F_0 \le 135\text{ Hz}$ strictly locks male gender. Pitch $> 135\text{ Hz}$ assigns `0.0` acoustic weight, deferring to morfosyntax (*ore/boku* $\to$ male) and dependency coreference.
-
-| Context & Raw Inputs | Naive MT / Generic LLM | Multimodal AVT Engine Output | Codified Heuristic |
-| :--- | :--- | :--- | :--- |
-| **Speaker:** Young boy hero (female seiyū)<br>**Audio:** $F_0 = 195\text{ Hz}$, *„Boku ga yaru yo!”*<br>**EN Script:** *„I'll do it myself!”* | ❌ *„Sama to zrobię!”*<br>*(Erroneous feminization from high pitch)* | ✅ **„Sam to zrobię!”**<br>*(Morfosyntax *boku* overrides high pitch)* | **Layer 1 Triangulation**<br>(*Asymmetric $F_0$ Invariance*) |
-
-### 2. SubTurn Pivot Partitioning in Single-Line Turns
-* **Challenge:** A speaker addresses two different entities in one line (e.g., shouting to a male ally and turning to a female foe), causing single-target linters to cross-contaminate genders.
-* **Engine Solution:** SubTurn Pivot splits the turn at vocatives and discourse conjunctions, evaluating gender agreement independently per sub-segment.
-
-| Context & Raw Inputs | Naive MT / Generic LLM | Multimodal AVT Engine Output | Codified Heuristic |
-| :--- | :--- | :--- | :--- |
-| **Speaker:** Hero to Artur (male) then to Helena (female)<br>**EN Script:** *„Artur, you were brave! But you, witch, you were deceitful!”* | ❌ *„Arturze, byłeś dzielny! Ale ty, wiedźmo, byłeś podstępny!”*<br>*(Masculine bleed into second clause)* | ✅ **„Arturze, byłeś dzielny! Ale ty, wiedźmo, byłaś podstępna!”**<br>*(SubTurn independent gender agreement)* | **Layer 2 Ontology**<br>(*SubTurn Pivot Partitioning*) |
-
-### 3. Symmetric $We\_Group$ Virility Calculus
-* **Challenge:** English *"we"* leaves grammatical virility ambiguous in Polish (*byliśmy* virile vs *byłyśmy* non-virile).
-* **Engine Solution:** Computes $We\_Group = \text{scene\_participants} - \text{excluded\_addressee}$. When all active group members are verified female, non-virile morphology is preserved without masculine bias.
-
-| Context & Raw Inputs | Naive MT / Generic LLM | Multimodal AVT Engine Output | Codified Heuristic |
-| :--- | :--- | :--- | :--- |
-| **Scene:** Two female knights in private tent<br>**EN Script:** *„We were ready and we arrived on time.”* | ❌ *„Byliśmy gotowi i przybyliśmy na czas.”*<br>*(Default virile masculine bias)* | ✅ **„Byłyśmy gotowe i przybyłyśmy na czas.”**<br>*(Strict non-virile group concordance)* | **Layer 2 & 4 Calculus**<br>(*$We\_Group$ Tri-State Virility*) |
-
-### 4. Official Manga Publishing Canon Invariance
-* **Challenge:** Fan translations and generic MT invent ad-hoc variants for signature techniques, titles, and factions across seasons.
-* **Engine Solution:** Pre-compiled publisher registries enforce licensed Polish print manga terminology (*Waneko, Studio JG, JPF, Kotori*) with full Polish case declension.
-
-| Source Named Entity | Naive Fan Translation / LLM | Official Print Canon (Engine) | Official Publisher Source |
-| :--- | :--- | :--- | :--- |
-| **Jujutsu Kaisen:** *Kan'i Ryōiki (簡易領域)* | *„Prosta sfera” / „Słaba domena”* | ✅ **„Prosta Domena”** | Waneko (tłum. D. Bruszewska) |
-| **Frieren:** *Dantōdai no Aura (断頭台のアウラ)* | *„Aura Gilotyny” / „Aura Ścięcia”* | ✅ **„Aura Gilotyna”** | Studio JG (tłum. Martyna Zdonek) |
-
----
-
-## 📊 Verification, Purity & Z16 Diff-Lock Harness (Standard 12.2.4 @ `84a431b`)
-
-```powershell
-# 1. Modular unit & integration test suite (549 tests in tests/):
-.\.venv\Scripts\python.exe -m pytest tests/ -q
-
-# 2. Fast system integration tests (70 selected; excludes 154 slow/network tests):
-.\.venv\Scripts\python.exe -m pytest test_system.py -m "not slow and not network" -k "not test_batch_coalescence_ssot_prompt_and_cot_streamlining_guard" -q
-
-# 3. Complete slow / network resource suites:
-.\.venv\Scripts\python.exe -m pytest -m slow
-.\.venv\Scripts\python.exe -m pytest -m network
-
-# 4. 4/4 CI/CD quality & zero-literal purity gates:
-.\.venv\Scripts\python.exe verify_purity.py
-.\.venv\Scripts\python.exe verify_8_fixes.py
-.\.venv\Scripts\python.exe verify_12_fixes.py
-.\.venv\Scripts\python.exe verify_ultimate_pipeline.py
-
-# 5. Deterministic Z16 & DEF-02 diff-lock gate + Forensic AST Diff Auditor:
-powershell -ExecutionPolicy Bypass -File .\tools\check_z16_lock.ps1 -BaseRef "HEAD~1..HEAD"
-powershell -ExecutionPolicy Bypass -File .\audit_diff.ps1 -BaseRef "HEAD~1"
+    CLI->>AV: Extract subtitle track, audio chunks, shot cuts, frames
+    AV-->>CLI: Events, JP transcripts, F0/prosody vectors, cut timestamps
+    CLI->>CTX: Load canon, bible, metadata, episode profile, discourse graph
+    CTX-->>CLI: Locked glossary, character genders, speaker/addressee telemetry
+    CLI->>STG1: Send batch prompt + keyframes + telemetry (Pydantic schema)
+    STG1-->>CLI: Structured initial Polish translations + checkpoint write
+    CLI->>SEL: Score lines by CPS, CPL, continuity, glossary & register risk
+    alt High-risk lines present and Stage 2 enabled
+        SEL->>STG2: Dispatch flagged subset + read-only neighbor context
+        STG2-->>POST: Refined Polish lines + control-char & glossary guards
+    else Low-risk lines or --no-verify
+        SEL-->>POST: Pass Stage 1 drafts directly
+    end
+    POST->>POST: Run typography linter, line wrapper & shot-cut snapper
+    POST->>OUT: Write final .ass + *_events.jsonl + *_full_trace.log
 ```
 
-### Test & Qualification Matrix (`619` Fast CI Passing)
+---
 
-| Verification Gate / Suite | Count / Verdict | Execution Time | Scope & Target |
-| :--- | :---: | :---: | :--- |
-| **`tests/` (Full Modular Suite)** | **549 passed** | **~4 min 20 s** | `test_standard_11_2_*`, `test_standard_12_0_0..12_2_4.py`, linter, verifier, profiler, series memory, metadata, cache guard, translator |
-| **`test_system.py` (Fast Non-Network Slice)** | **70 passed** *(154 deselected)* | **~22.1 s** | Core E2E contracts, telemetry & Standard 7.0–9.10 invariants |
-| **`verify_purity.py`** | **12/12 PASS** | **< 2 s** | AST zero-literal compliance (`Z1`), strict positive domain defaults (`strict_positive_domain=True`) |
-| **`verify_8_fixes.py` / `verify_12_fixes.py` / `verify_ultimate_pipeline.py`** | **8/8 \| 12/12 \| 15/15 PASS** | **< 5 s** | Architectural hardening checks, epistemic barriers, and runtime invariants |
-| **`check_z16_lock.ps1` & `audit_diff.ps1`** | **PASS \| VICTORY CONFIRMED** | **< 2 s** | Protection of frozen Z16 modules & `DEF-02` (`scene_discourse.py` / `_resolve_line_addressee`) |
+## 4. Tech Stack, Tools & External APIs
+
+| Category | Tool / Library | Role in Pipeline | Execution Mode |
+|---|---|---|---|
+| **Runtime** | `Python 3.10–3.13` | Core CLI application, batch orchestration, async/threaded workers | Local |
+| **Audio / Video** | `FFmpeg`, `FFprobe` | Subtitle extraction from `.mkv`/`.mp4`, audio extraction, frame sampling, shot-cut & fade detection | Local |
+| **LLM Inference** | `google-genai` | Multimodal batched translation (Stage 1), episode profiling, editorial verification (Stage 2), optional `flex` tier & Context Cache | API (Google Gemini) |
+| **Speech Recognition (ASR)** | `faster-whisper`, `ctranslate2`, `torch` | Local Japanese speech-to-text (`kotoba-tech/kotoba-whisper-v2.0-faster` default) | Local |
+| **Phonetic Conversion** | `pykakasi` | Japanese kanji/kana transcription to romaji | Local |
+| **Signal Processing & NLP** | `numpy`, `librosa` *(optional)*, `spacy` *(optional)* | $F_0$ pitch estimation (`librosa.pyin`), RMS energy, pause analysis, coreference & syntactic checks | Local |
+| **Subtitles & Imaging** | `pysubs2`, `Pillow` | `.ass`/`.srt` parsing, ASS style/tag manipulation, video frame resizing/encoding | Local |
+| **Schemas & HTTP** | `pydantic`, `requests` | Strict structured LLM JSON schemas, AniList GraphQL metadata queries | Local / API (AniList) |
+| **Configuration & CLI** | `python-dotenv`, `tqdm` | `.env` configuration loading, terminal progress bars | Local |
+| **Testing** | `pytest`, `pytest-mock` | Automated unit & offline integration test suite | Local |
+
+### Local Offline Components vs External APIs
+
+```mermaid
+flowchart LR
+    subgraph EXT["External APIs (Network)"]
+        GAPI["Google Gemini API<br/>(Stage 1 Translation, Stage 2 Verification, Profiling)"]
+        AL["AniList GraphQL API<br/>(Cast, Metadata & Gender Lookup)"]
+    end
+
+    subgraph DATA["Local Data Stores"]
+        MC["manga_canon/<br/>(109 JSON Canon Glossaries)"]
+        SM["series_memory/<br/>(20 Series Bibles, 42 Lexicons,<br/>series_memory_overrides/)"]
+        LOGS["logs/<br/>(*_events.jsonl, *_full_trace.log,<br/>Translation Memory DB)"]
+    end
+
+    subgraph OFF["Local Offline Processing (Zero API Cost)"]
+        FF["FFmpeg / FFprobe<br/>& Scene Shot Snapper"]
+        ASR["Faster-Whisper ASR<br/>+ pykakasi Romaji"]
+        DSP["numpy / librosa.pyin<br/>Prosody & F0 Diarization"]
+        PIPE["Episode Profiler,<br/>Scene Discourse Graph &<br/>Risk-Weighted Selector"]
+        LINT["AVT Linter, Formatter<br/>& tools/audit_e1_gate.py"]
+    end
+
+    MC --> PIPE
+    SM --> PIPE
+    FF --> PIPE
+    ASR --> PIPE
+    DSP --> PIPE
+    AL --> PIPE
+    PIPE --> GAPI
+    GAPI --> PIPE
+    PIPE --> LINT
+    LINT --> LOGS
+```
 
 ---
 
-## 📁 Repository Structure
+## 5. Repository Structure
 
 ```text
 translator/
-├── main.py                           # CLI / season queue orchestrator & live cluster health probe
-├── translator.py                     # Primary Phase 1 Multimodal LLM engine, Zero-Gap & Flex counters
-├── verifier.py                       # Phase 2 DialogueVerifier (16+ regression guards & S2 Flex)
-├── profiler.py                       # Holistic Pre-Computation Profiler 4.0 & F0 triangulation
-├── series_memory.py                  # Positive Character Schema, SeriesBible & O(1) alias index
-├── scene_discourse.py                # SubTurn Pivot, We/You set calculus & DEF-02 topology
-├── avt_linter.py                     # Deterministic Zero-Literal Positive Domain quality gate (0.00 PLN)
-├── avt_formatter.py                  # Broadcast CPS <= 17 & CPL <= 38 subtitle formatter
-├── rules.py                          # 171-Pillar AVT Constraint Solver & focused rule dispatcher
-├── manga_canon.py                    # Official Polish manga publishing canon loader
-├── metadata.py                       # Season/entity normalization & AniList resilience helpers
-├── model_resolver.py                 # Gemini model ranking & Opt-In Flex service_tier helpers
-├── client_factory.py                 # Multi-key client rotation pool & schema sanitizer
-├── context_cache.py                  # Implicit & explicit Context Cache management & floor padding
-├── pricing_guard.py                  # 0.5x Flex / Standard cost breakdown & 6.00 PLN Fail-Closed guard
-├── pipeline_logger.py                # U1-U8 events.jsonl & full_trace.log black-box telemetry
-├── sign_detector.py / scene_snapper.py / typesetting_matcher.py / style_matrix.py  # Visual & ASS modules
-├── whisper_engine.py / whisper_disambiguator.py  # Kotoba-Whisper v2.0 CTranslate2 ASR grounding
-├── extract.py                        # Subtitle track inspection & FFmpeg media extraction
-├── translate_drag_and_drop.bat / extract_subs_drag_and_drop.bat  # Windows drag-and-drop entrypoints
-├── verify_purity.py / verify_8_fixes.py / verify_12_fixes.py / verify_ultimate_pipeline.py / audit_diff.ps1
-├── manga_canon/                      # 108 official manga publisher canon JSON files
-├── series_memory/                    # 20 tracked SeriesBible JSONs & 42 fansub lexicons
-├── tests/                            # 24 modular & 11.x/12.x regression test suites (549 tests)
-└── tools/                            # Z16/DEF-02 lock checker, A/B F2 harness, bible consolidation tools
+├── main.py                      # CLI entrypoint, profile resolution, single/batch orchestration
+├── extract.py                   # MKV/MP4 track extraction and SRT/ASS ingestion & deduplication
+├── translator.py                # Stage 1 multimodal batch translator, risk selector, gap healing, export
+├── verifier.py                  # Stage 2 editorial verifier and post-edit regression guards
+├── profiler.py                  # Episode-level narrative profiler and acoustic gender triangulation
+├── scene_discourse.py           # Turn-taking, addressee resolution, and plural virility graph
+├── series_memory.py             # Persistent SeriesBible storage, declension paradigms, RAM overrides
+├── memory.py                    # SQLite-backed Translation Memory
+├── metadata.py                  # AniList GraphQL client and external character gender resolver
+├── manga_canon.py               # Registry loader for tracked manga/light-novel terminology files
+├── glossary_manager.py          # Multi-source locked glossary builder and deterministic override guard
+├── rules.py                     # Focused AVT linguistic instruction builder for LLM prompts
+├── style_matrix.py              # Subtitle event classification (dialogue tracks, signs, songs)
+├── sign_detector.py             # Visual frame sign detection and caption matching
+├── typesetting_matcher.py       # Screen region alignment tag mapping ({\an1}..{\an9})
+├── whisper_engine.py            # Local faster-whisper execution and audio chunking
+├── whisper_disambiguator.py     # Japanese pronoun, register, and ASR hallucination heuristics
+├── prosody_engine.py            # Acoustic pause, loudness, and speech rate analyzer
+├── speaker_diarizer.py          # Local pitch-based speaker register classifier (librosa.pyin)
+├── scene_snapper.py             # Shot-cut and fade-to-black extraction and timing synchronization
+├── avt_linter.py                # Deterministic post-processing linter and EpisodeQualityGate
+├── avt_formatter.py             # Syntactic line wrapping and CPS-bounded shot-cut snapping
+├── model_resolver.py            # Gemini model discovery, health probing, and service-tier helpers
+├── client_factory.py            # Multi-key Gemini client pool, HTTP timeouts, and rate limiting
+├── context_cache.py             # Server-side/implicit context cache helper
+├── pricing_guard.py             # Token accounting, Flex rate logic, and session budget ceiling guard
+├── pipeline_logger.py           # Structured JSONL event and full-trace flight recorder
+├── romaji_helper.py             # Japanese romaji transliteration utility
+├── extract_subtitles.py         # Standalone subtitle extractor utility
+├── index_baza.py                # Local subtitle library indexer
+├── sync_baza_napisow.py         # Reference subtitle database sync utility
+├── tools/
+│   ├── audit_e1_gate.py         # Offline post-run subtitle & event log validator
+│   ├── consolidate_bibles.py    # Series bible maintenance helper
+│   ├── import_to_corpus.py      # Offline translation triple importer for local regression corpus
+│   ├── learn_from_edits.py      # Translation Memory ingestion from manual subtitle edits
+│   └── verify_historical_corpus.py # Batch runner across local regression triples
+├── manga_canon/                 # Tracked canonical Polish terminology JSON files (109 files)
+├── series_memory/               # Tracked series bibles (20 files) and fansub_lexicons/ (42 files)
+├── tests/                       # Modular pytest suite (614 tests across 31 files)
+├── translate_drag_and_drop.bat  # Windows drag-and-drop wrapper for main.py
+├── extract_subs_drag_and_drop.bat # Windows drag-and-drop wrapper for extract.py
+├── .env.example                 # Template environment configuration
+└── requirements.txt             # Python dependencies
 ```
 
 ---
 
-## 📦 Installation & Quick Start
+## 6. Quality Profiles & Configuration (`.env`)
 
-### Requirements
-* **Runtime:** Python 3.10+ (certified on Python 3.10 through 3.13)
-* **Multimedia:** `ffmpeg` binary available in system `PATH`
-* **API Credentials:** Google AI Studio key (`GEMINI_API_KEY` in `.env`, supports comma-separated multi-key pools)
+### CLI Profiles (`--profile`)
 
-### Environment Setup (Windows / Linux)
+When `--profile` is omitted and no explicit model flags are provided, `main.py` probes live API cluster latency and prompts interactively (`[1]`–`[4]`, defaulting to `[3]`).
+
+| Profile | Aliases | Stage 1 Model | Stage 2 Model | Stage 2 Enabled | Default Thinking Budget |
+|---|---|---|---|---|---|
+| `standard` | `1` | `flash_lite` (`gemini-3.5-flash-lite`) | None | No | `0` |
+| `studio` | `2` | `flash` (`gemini-3.8-flash`) | None | No | `0` |
+| `master` | `3`, `pro`, `hydrogen`, `hydrogen_master`, `flash_reasoning` | `hydrogen` (`gemini-4-hydrogen`) | `hydrogen` (`gemini-4-hydrogen`) | Yes | `2048` (Stage 2); `--thinking-f1` (`low` default) |
+| `cinema` | `4`, `ultra`, `ultra_pro` | `flash` (`gemini-3.8-flash`) | `pro` (`gemini-3.1-pro-preview`) | Yes | `1600` (CLI `--profile cinema`) |
+
+*(Model resolution prefers the highest available version per family reported by Google AI Studio via `model_resolver.py`, falling back to the defaults listed above.)*
+
+### Environment Variables (`.env`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `GEMINI_API_KEY` | — | Required Google AI Studio API key (supports comma-separated keys for multi-key rotation) |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Stage 1 model fallback/override (`.env.example` configures `gemini-4-hydrogen`) |
+| `GEMINI_MODEL_PHASE2` | `None` | Optional Stage 2 verification model override |
+| `BATCH_SIZE` | `30` | Dialogue lines per translation batch |
+| `ENABLE_VERIFIER` | `true` | Enable Stage 2 verification (`true` / `false`) |
+| `KEEP_HONORIFICS` | `true` | Keep Japanese honorifics (`-kun`, `-chan`, `-san`, `-sama`) vs pure Polish adaptation |
+| `AVT_SERVICE_TIER` | `standard` | Service tier (`standard` default; set to `flex` to opt into Flex inference with automatic fallback) |
+| `AVT_CONSOLIDATE_F2` | `0` | Stage 2 batch mode (`0` = per-batch verification, `1` = consolidated episode verification) |
+| `GEMINI_HTTP_TIMEOUT_SEC` | `90.0` | HTTP request timeout in seconds for Gemini API calls (`>= 150.0` in Stage 2) |
+| `CONCURRENT_BATCHES` | model-dependent | Maximum concurrent Stage 1 batch translation threads |
+
+---
+
+## 7. Installation, Usage & Testing
+
+### Prerequisites
+
+- `Python 3.10+` (`3.10–3.13` supported)
+- `FFmpeg` and `FFprobe` installed and available on system `PATH`
+- Google AI Studio API key (`GEMINI_API_KEY`)
+
+### Setup (Windows PowerShell)
+
 ```powershell
-# 1. Clone repository
-git clone https://github.com/wooles/translator.git
-cd translator
-
-# 2. Virtual environment setup
 python -m venv .venv
-.\.venv\Scripts\activate   # Linux/macOS: source .venv/bin/activate
-
-# 3. Install dependencies
-pip install --upgrade pip
-pip install -r requirements.txt
-
-# 4. Configure .env credentials & production flags
-cp .env.example .env
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Edit .env and set GEMINI_API_KEY=...
 ```
 
-Recommended production `.env` settings:
-```dotenv
-GEMINI_API_KEY=key_1,key_2
-GEMINI_MODEL=gemini-4-hydrogen
-KEEP_HONORIFICS=false
-ENABLE_VERIFIER=true
-BATCH_SIZE=30
-AVT_CONSOLIDATE_F2=0
-# Optional: enable -50% Gemini Flex tier across F1 & F2 (defaults to "standard" if omitted)
-AVT_SERVICE_TIER=flex
-```
+Optional acoustic/NLP extras (`librosa`, `spacy`) can be installed in the same virtual environment if pitch-based $F_0$ analysis or spaCy coreference is required.
+
+### CLI Usage (`main.py`)
 
 ```powershell
-# 5. Verify installation offline (tests/)
+# Translate a video file interactively (selects track 0 or prompts on multi-track containers)
+.\.venv\Scripts\python.exe main.py "episode_01.mkv"
+
+# Run non-interactively with the master profile, pure Polish honorifics, and explicit batch size
+.\.venv\Scripts\python.exe main.py "episode_01.mkv" --profile master --no-honorifics --batch-size 30
+
+# Translate an external subtitle file paired with its source video on subtitle track 1
+.\.venv\Scripts\python.exe main.py "episode_01.ass" --video "episode_01.mkv" --track 1 --output "episode_01_pl.ass"
+
+# Translate a single stage quickly without Whisper ASR or Stage 2 verification
+.\.venv\Scripts\python.exe main.py "episode_01.srt" --profile studio --no-whisper --no-verify
+
+# Batch-translate an entire directory of episodes with Stage 1 medium CoT thinking
+.\.venv\Scripts\python.exe main.py "D:\Anime\Season_01" --profile master --thinking-f1 medium --honorifics
+
+# Disable telemetry logs or redirect trace artifacts and open player on completion
+.\.venv\Scripts\python.exe main.py "episode_01.mkv" --profile master --trace-dir "logs" --play
+.\.venv\Scripts\python.exe main.py "episode_01.mkv" --profile standard --no-trace-log
+```
+
+**CLI Flags Summary:**
+- `input`: path to one or more video files (`.mkv`, `.mp4`), subtitle files (`.srt`, `.ass`), or season directories
+- `-v`, `--video`: companion video path when primary input is `.srt`/`.ass`
+- `-s`, `--subs`: explicit subtitle path when primary input is video
+- `-t`, `--track`: embedded subtitle track index (default: `0`)
+- `-m`, `--model`, `--model-phase2`, `--profile`: model and quality profile selection (`standard`, `studio`, `master`, `cinema`)
+- `--thinking-f1`: Stage 1 Hydrogen thinking level (`auto`, `low`, `medium`; default: `low`)
+- `--no-whisper`, `--whisper-model`: disable local ASR or choose Whisper checkpoint (default: `kotoba-tech/kotoba-whisper-v2.0-faster`)
+- `-b`, `--batch-size`: dialogue lines per batch (default: `30`)
+- `--no-verify`: skip Stage 2 verification
+- `--honorifics` / `--no-honorifics`: force keeping or stripping Japanese honorific suffixes
+- `-o`, `--output`: target Polish subtitle path (single-file mode)
+- `-p`, `--play`: launch media player after translation completes
+- `--trace-log` / `--no-trace-log`, `--trace-dir`: toggle telemetry recording (default directory: `logs`)
+
+**Windows Drag-and-Drop Helpers:**
+- `translate_drag_and_drop.bat`: drag a video file, subtitle file, or episode folder onto the script to launch `main.py`.
+- `extract_subs_drag_and_drop.bat`: drag a video container onto the script to extract embedded subtitles via `extract.py`.
+
+### Testing & Offline Subtitle Validation
+
+```powershell
+# Run the full modular unit test suite (614 tests across 31 files)
 .\.venv\Scripts\python.exe -m pytest tests/ -q
+
+# Validate finished Polish subtitles against source subtitles and JSONL trace logs (offline)
+.\.venv\Scripts\python.exe tools/audit_e1_gate.py --events "logs\episode_events.jsonl" --pl "episode_pl.ass" --en "episode.en.ass"
 ```
-
-### CLI & Windows Drag-and-Drop Usage
-```powershell
-# Interactive quality profile selection or explicit Hydrogen Master run:
-.\.venv\Scripts\python.exe main.py "path/to/media.mkv" --profile master --thinking-f1 low
-
-# Alternative quality profiles:
-.\.venv\Scripts\python.exe main.py "media.mkv" --profile studio    # Single-phase Flash
-.\.venv\Scripts\python.exe main.py "media.mkv" --profile cinema    # Flash + Pro CoT
-.\.venv\Scripts\python.exe main.py "media.mkv" --profile standard  # Flash-Lite screening
-
-# Register, batching, ASR & telemetry controls:
-.\.venv\Scripts\python.exe main.py "media.mkv" --honorifics        # Preserve -kun, -chan, -san, -sama
-.\.venv\Scripts\python.exe main.py "media.mkv" --no-honorifics     # Natural domestic Polish (Netflix style)
-.\.venv\Scripts\python.exe main.py "media.mkv" --batch-size 30 --no-whisper --no-verify
-.\.venv\Scripts\python.exe main.py "media.mkv" -o "custom_out.ass" --play
-.\.venv\Scripts\python.exe main.py "media.mkv" --trace-log         # Enable events.jsonl (use --no-trace-log to disable)
-
-# Sequential batch processing across an entire season folder:
-.\.venv\Scripts\python.exe main.py "path/to/season_directory/"
-```
-
-**Windows Drag-and-Drop Workflow:**
-* Drag and drop an `.mkv` / `.mp4` / `.ass` / `.srt` file or an entire season directory directly onto [`translate_drag_and_drop.bat`](translate_drag_and_drop.bat) to run automated translation inside `.venv`.
-* Drag and drop a video container onto [`extract_subs_drag_and_drop.bat`](extract_subs_drag_and_drop.bat) to inspect and extract embedded subtitle tracks.
 
 ---
 
-## 📄 License
+## License
 
-This project is licensed under the **MIT License**.
+MIT
