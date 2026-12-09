@@ -211,7 +211,116 @@ _POLISH_SENTENCE_END_ABBREV_RE = re.compile(
     r"\b(?:np|prof|dr|mgr|inż|itd|itp|tj|tzn|ok|tys|mln|mld|godz|min|sek|ul|al|pl|św|cdn|ws|ds|nr)\.$",
     re.IGNORECASE,
 )
-_GENERIC_CONTINUITY_ACTORS = frozenset({"", "unknown", "/", "postać", "postac", "narrator", "none", "text"})
+_GENERIC_CONTINUITY_ACTORS = frozenset({"", "unknown", "/", "postać", "postac", "narrator", "none", "text", "trio", "sign"})
+_GENERIC_TELEMETRY_SPEAKERS = frozenset({"", "unknown", "sign", "narrator", "none", "text", "trio", "grupa", "postac", "postać"})
+
+_ADDRESSEE_GENDER_RE = re.compile(r"Adresat:\s*([^|\]]+?)\((FEMININE|MASCULINE)\)")
+_COLLECTIVE_ADDRESSEE_WORD_RE = re.compile(r"\b(?:grupa|dwie|dwaj|para|wszyscy)\b", re.IGNORECASE)
+_MASC_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łeś|łbyś)\b", re.IGNORECASE)
+_FEM_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łaś|łabyś)\b", re.IGNORECASE)
+_PLURAL_2P_DYAD_VERB_RE = re.compile(r"\b(?:jesteście|[a-ząćęłńóśźż]+(?:liście|łyście|libyście|łybyście))\b", re.IGNORECASE)
+
+_SEQ_TIME_RANGE_RE = re.compile(r"^\s*(\d{1,2}):(\d{2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2}):(\d{2})\s*$")
+_NON_VIRILE_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyśmy|łybyśmy|łyście|łybyście)\b", re.IGNORECASE)
+_VIRILE_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:liśmy|libyśmy|liście|libyście)\b", re.IGNORECASE)
+
+_HONORIFIC_LEAK_RE = re.compile(
+    r"(?:^|[\s„\"'(])([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}-(?:kun|chan|san|sama))\b",
+    re.IGNORECASE,
+)
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
+_POLISH_DIACRITIC_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
+_EN_WE_PRON_RE = re.compile(r"\b(?:we|we'd|we'll|we're|we've|our|us)\b", re.IGNORECASE)
+
+
+def _is_credits_or_staff_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
+    style_low = (getattr(ev, "style", "") or "").lower()
+    if any(k in style_low for k in ("credit", "staff")):
+        return True
+    ev_name_up = (getattr(ev, "name", "") or "").strip().upper()
+    if ev_name_up in ("CREDITS", "STAFF", "STAFF_METADATA"):
+        return True
+    if le_entry is not None:
+        le_actor_up = str(le_entry.get("actor") or "").strip().upper()
+        le_src_low = str(le_entry.get("speaker_gender_source") or "").strip().lower()
+        if le_actor_up in ("CREDITS", "STAFF", "STAFF_METADATA") or le_src_low == "staff_metadata":
+            return True
+    return False
+
+
+def _parse_sequence_time_range(time_range: Any) -> Optional[Tuple[int, int]]:
+    m = _SEQ_TIME_RANGE_RE.match(str(time_range or ""))
+    if not m:
+        return None
+    h1, m1, s1, h2, m2, s2 = (int(x) for x in m.groups())
+    return (h1 * 3600 + m1 * 60 + s1) * 1000, (h2 * 3600 + m2 * 60 + s2) * 1000
+
+
+def _match_dramatic_sequence(ms: int, sequences: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    for seq in sequences:
+        rng = seq.get("_range_ms")
+        if rng and rng[0] <= ms <= rng[1]:
+            return seq
+    return None
+
+
+def _align_line_evolutions(
+    pl_dialogues: List[pysubs2.SSAEvent],
+    line_evolutions: Dict[int, Dict[str, Any]],
+) -> Dict[int, Dict[str, Any]]:
+    """Matches PL dialogue events to line_evolution records safely across clutter drops / sorting."""
+    if not line_evolutions:
+        return {}
+    aligned: Dict[int, Dict[str, Any]] = {}
+    used_le_ids: set = set()
+    le_items = list(line_evolutions.items())
+
+    # Pass 1: exact line_id match when timestamp or text matches closely
+    for lid, ev in enumerate(pl_dialogues):
+        le = line_evolutions.get(lid)
+        if not le:
+            continue
+        ev_pure = _pure_onscreen_text(ev.text or "")
+        le_pl_raw = str(le.get("linter_pl") or le.get("phase2_pl") or le.get("phase1_pl") or "")
+        le_pure = _pure_onscreen_text(le_pl_raw)
+        le_start = le.get("start_ms")
+        time_ok = (le_start is None) or (abs(int(le_start) - int(ev.start)) <= 1000)
+        text_ok = bool(ev_pure and le_pure and ev_pure == le_pure)
+        if time_ok or text_ok:
+            aligned[lid] = le
+            used_le_ids.add(lid)
+
+    # Pass 2: fallback for shifted/dropped lines via text similarity + proximity
+    if len(aligned) < len(pl_dialogues):
+        unused = [(k, v) for k, v in le_items if k not in used_le_ids]
+        for lid, ev in enumerate(pl_dialogues):
+            if lid in aligned:
+                continue
+            ev_pure = _pure_onscreen_text(ev.text or "")
+            best_idx: Optional[int] = None
+            best_score: Tuple[int, int] = (2, 10**9)
+            for k, le in unused:
+                if k in used_le_ids:
+                    continue
+                le_start = le.get("start_ms")
+                diff_ms = abs(int(le_start) - int(ev.start)) if le_start is not None else 10**8
+                le_pl_raw = str(le.get("linter_pl") or le.get("phase2_pl") or le.get("phase1_pl") or "")
+                le_pure = _pure_onscreen_text(le_pl_raw)
+                same_txt = bool(ev_pure and le_pure and ev_pure == le_pure)
+                if same_txt and diff_ms <= 5000:
+                    cand = (0, diff_ms)
+                elif diff_ms <= 800:
+                    cand = (1, diff_ms)
+                else:
+                    continue
+                if cand < best_score:
+                    best_score = cand
+                    best_idx = k
+            if best_idx is not None:
+                aligned[lid] = line_evolutions[best_idx]
+                used_le_ids.add(best_idx)
+
+    return aligned
 
 
 def _is_full_sentence_end(text: str) -> bool:
@@ -324,11 +433,21 @@ def evaluate_episode_e1(
     bible_genders: Dict[str, Tuple[str, str]] = {}
     bible_records: Dict[str, Dict[str, Any]] = {}
     bible_alias_p0_gender: Dict[str, str] = {}
+    bible_alias_gender_set: Dict[str, set] = {}
+    dramatic_sequences: List[Dict[str, Any]] = []
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
+    cli_keep_honorifics: Optional[bool] = None
     g2_srt_dups_merged: int = 0
     f0_by_batch_local: Dict[Tuple[Any, str], float] = {}
     line_evolutions: Dict[int, Dict[str, Any]] = {}
+    f1_total_batches = 0
+    f1_flex_batches = 0
+    f2_total_batches = 0
+    f2_flex_batches = 0
+    retry_count = 0
+    pricing_net_pln: Optional[float] = None
+    pricing_savings_ratio: Optional[float] = None
 
     for rec in events:
         stage = rec.get("stage", "")
@@ -337,6 +456,8 @@ def evaluate_episode_e1(
             paths_p = payload.get("paths") or {}
             cli_args_p = payload.get("cli_args") or {}
             cli_init_subs_file = str(paths_p.get("subs_file") or cli_args_p.get("subs_path") or "")
+            if "keep_honorifics" in cli_args_p and isinstance(cli_args_p.get("keep_honorifics"), bool):
+                cli_keep_honorifics = bool(cli_args_p.get("keep_honorifics"))
             models_dict = payload.get("models") or {}
             model_vals = " ".join(str(v).lower() for v in models_dict.values()) if isinstance(models_dict, dict) else str(models_dict).lower()
             if "hydrogen" in model_vals or "gemini-4-hydrogen" in model_vals:
@@ -349,14 +470,39 @@ def evaluate_episode_e1(
                     pass
         elif stage in ("phase1_batch", "phase2_verifier"):
             tu = payload.get("token_usage") or {}
+            tier_val = str(tu.get("response_service_tier_header") or tu.get("service_tier") or "").strip().lower()
+            if stage == "phase1_batch":
+                f1_total_batches += 1
+                if tier_val == "flex":
+                    f1_flex_batches += 1
+            else:
+                f2_total_batches += 1
+                if tier_val == "flex":
+                    f2_flex_batches += 1
             model_name = str(tu.get("model") or payload.get("model") or "").strip()
             if model_name:
                 if "hydrogen" in model_name.lower():
                     initialized_hydrogen = True
                 if "flash" in model_name.lower():
                     flash_batches.append((stage, payload.get("batch_id", rec.get("batch_id")), model_name))
+        elif stage == "retry":
+            retry_count += 1
+        elif stage == "quality_gate_pricing":
+            ps = payload.get("pricing_summary") or {}
+            if isinstance(ps, dict):
+                if ps.get("net_pln") is not None:
+                    try:
+                        pricing_net_pln = float(ps.get("net_pln"))
+                    except (TypeError, ValueError):
+                        pass
+                if ps.get("savings_ratio") is not None:
+                    try:
+                        pricing_savings_ratio = float(ps.get("savings_ratio"))
+                    except (TypeError, ValueError):
+                        pass
         elif stage == "profile_prepass":
-            dossiers = (payload.get("profile") or {}).get("character_dossiers") or []
+            prof_p = payload.get("profile") or {}
+            dossiers = prof_p.get("character_dossiers") or []
             for item in dossiers:
                 if not isinstance(item, dict):
                     continue
@@ -364,6 +510,14 @@ def evaluate_episode_e1(
                 gen = str(item.get("gender") or "").strip().upper()
                 if name and gen in ("MALE", "FEMALE"):
                     profiler_genders[name.lower()] = (name, gen)
+            for seq in prof_p.get("dramatic_sequences") or []:
+                if not isinstance(seq, dict):
+                    continue
+                rng = _parse_sequence_time_range(seq.get("time_range"))
+                if rng is not None:
+                    seq_copy = dict(seq)
+                    seq_copy["_range_ms"] = rng
+                    dramatic_sequences.append(seq_copy)
         elif stage == "series_bible":
             reg = payload.get("character_registry") or {}
             if isinstance(reg, dict):
@@ -376,6 +530,11 @@ def evaluate_episode_e1(
                     is_p0_rec = (char_data.get("priority") == "P0") or bool(char_data.get("has_verified_gender"))
                     if cname and gen in ("MALE", "FEMALE"):
                         bible_genders[cname.lower()] = (cname, gen)
+                        bible_alias_gender_set.setdefault(cname.lower(), set()).add(gen)
+                        for al in char_data.get("aliases") or []:
+                            al_str = str(al).strip().lower()
+                            if al_str:
+                                bible_alias_gender_set.setdefault(al_str, set()).add(gen)
                         if is_p0_rec:
                             bible_alias_p0_gender[cname.lower()] = gen
                             for al in char_data.get("aliases") or []:
@@ -553,9 +712,11 @@ def evaluate_episode_e1(
                             _ov_low = str(_ov_name).strip().lower()
                             bible_genders[_ov_low] = (_ov_name, _ov_gen)
                             bible_alias_p0_gender[_ov_low] = _ov_gen
+                            bible_alias_gender_set[_ov_low] = {_ov_gen}
                             for _al in _ov_val.get("aliases") or []:
                                 if str(_al).strip():
                                     bible_alias_p0_gender[str(_al).strip().lower()] = _ov_gen
+                                    bible_alias_gender_set[str(_al).strip().lower()] = {_ov_gen}
                             _ex_rec = bible_records.get(_ov_low)
                             if isinstance(_ex_rec, dict):
                                 for _al in _ex_rec.get("aliases") or []:
@@ -700,11 +861,41 @@ def evaluate_episode_e1(
     last_state_by_track: Dict[str, Dict[str, Any]] = {}
     last_mono_by_speaker: Dict[str, bool] = {}
 
+    aligned_le_map = _align_line_evolutions(pl_dialogues, line_evolutions)
+
+    # K15 passive observation counter for HEALTH_SUMMARY [INFO]
+    k15_guarded_count = 0
+    for le_k15 in line_evolutions.values():
+        st_k15 = le_k15.get("start_ms")
+        if st_k15 is None:
+            continue
+        ds_k15 = _match_dramatic_sequence(int(st_k15), dramatic_sequences)
+        if not ds_k15:
+            continue
+        tel_k15_up = str(le_k15.get("telemetry_tag") or "").upper()
+        if str(ds_k15.get("topology_type") or "").upper() == "DYAD" and "SCENA: DYAD" in tel_k15_up:
+            k15_guarded_count += 1
+            continue
+        if ds_k15.get("female_only_scene") is False:
+            act_k15_low = str(le_k15.get("actor") or "").strip().lower()
+            k15_segs = [seg for seg in tel_k15_up.split("|") if ("MÓWCA" in seg or "MOWCA" in seg)]
+            k15_fem = any(("KOBIETA" in seg or "FEMININE" in seg or "FEMALE" in seg) for seg in k15_segs)
+            if not k15_fem and act_k15_low:
+                k15_fem = (
+                    bible_genders.get(act_k15_low, (None, None))[1] == "FEMALE"
+                    or profiler_genders.get(act_k15_low, (None, None))[1] == "FEMALE"
+                )
+            en_k15 = str(le_k15.get("en_text") or "")
+            if k15_fem and (
+                "GRUPA_1OS_LM: VIRILE" in tel_k15_up or "GRUPA_2OS_LM: VIRILE" in tel_k15_up
+            ) and _EN_WE_PRON_RE.search(en_k15):
+                k15_guarded_count += 1
+
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):
         ass_idx = lid + 1
         raw_text = ev.text or ""
-        le_entry = line_evolutions.get(lid)
+        le_entry = aligned_le_map.get(lid) or line_evolutions.get(lid)
 
         # RED 2: HTML_TAG_LEAK
         if _HTML_ITALIC_RE.search(raw_text):
@@ -774,6 +965,8 @@ def evaluate_episode_e1(
         if _is_sign_or_song_event(ev, le_entry):
             continue
 
+        is_credits_staff = _is_credits_or_staff_event(ev, le_entry)
+
         # RED (OBS-46): STRAY_BACKSLASH outside ASS override blocks and not part of \N / \n / \h (or broken leading \Nie/\Na/\No)
         if re.search(r"\\(?![Nnh])", no_tags) or re.match(r"^(?:\s)*(?:\\N[ao]\b|\\N[aeiouyóąę][a-ząćęłńóśźż]+\b)", no_tags):
             red_flags.append(
@@ -786,17 +979,7 @@ def evaluate_episode_e1(
                 }
             )
 
-        # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity, + B2 ellipsis gap + K10 Italics->Default)
-        actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()
-        actor_low = actor.lower()
-        is_known_actor = bool(actor_low and actor_low not in _GENERIC_CONTINUITY_ACTORS)
-        track = _classify_dialogue_track(getattr(ev, "style", "") or "", raw_text)
-        st_low_curr = (getattr(ev, "style", "") or "").lower()
-        is_curr_mono = bool(
-            (le_entry.get("is_internal_monologue") if le_entry else False)
-            or any(k in st_low_curr for k in ("italic", "thought", "internal"))
-            or getattr(ev, "italic", 0) in (1, -1)
-        )
+        # Resolve English reference line once for continuity + RED checks
         en_raw_curr = str((le_entry.get("en_text") if le_entry else None) or "")
         if not en_raw_curr and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
             en_raw_curr = en_dialogues[lid].text or ""
@@ -809,6 +992,70 @@ def evaluate_episode_e1(
                     best_ov_ms = ov_ms
                     best_ov_en = en_ev.text or ""
             en_raw_curr = best_ov_en
+
+        if not is_credits_staff:
+            # Rule 4a (12.3.1a): CONTROL_CHAR_LEAK (RED)
+            m_ctrl = _CONTROL_CHAR_RE.search(raw_text)
+            if m_ctrl:
+                red_flags.append(
+                    {
+                        "code": "CONTROL_CHAR_LEAK",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"char={m_ctrl.group(0)!r} in {_snippet(raw_text, 80)}",
+                        "detail": f"Literal control character {m_ctrl.group(0)!r} leaked in dialogue ASS#{ass_idx}.",
+                    }
+                )
+
+            pl_pure_for_red = _pure_onscreen_text(raw_text)
+            en_pure_for_red = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
+
+            # Rule 4b (12.3.1a): EMPTY_DIALOGUE_LINE (RED)
+            if not pl_pure_for_red.strip() and len(en_pure_for_red) >= 2:
+                red_flags.append(
+                    {
+                        "code": "EMPTY_DIALOGUE_LINE",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"EN={_snippet(en_pure_for_red, 80)}",
+                        "detail": f"Dialogue line ASS#{ass_idx} is empty while EN source is non-empty.",
+                    }
+                )
+
+            # Rule 4c (12.3.1a): EN_LEAK (RED) — strict untranslated English sentence guard
+            if (
+                len(pl_pure_for_red) >= 15
+                and pl_pure_for_red.strip().lower() == en_pure_for_red.strip().lower()
+                and not _POLISH_DIACRITIC_RE.search(pl_pure_for_red)
+            ):
+                en_leak_alpha = re.findall(r"[A-Za-z]+", pl_pure_for_red)
+                # Exclude sequences consisting solely of Title-Case proper nouns (e.g. "Marcus, Elena, Aurelia!")
+                is_pure_proper_names = bool(en_leak_alpha) and all(
+                    w[0].isupper() and any(c.islower() for c in w[1:])
+                    for w in en_leak_alpha
+                )
+                if len(en_leak_alpha) >= 3 and not is_pure_proper_names:
+                    red_flags.append(
+                        {
+                            "code": "EN_LEAK",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": _snippet(pl_pure_for_red, 90),
+                            "detail": f"Untranslated English sentence leaked to dialogue ASS#{ass_idx}.",
+                        }
+                    )
+
+        # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity, + B2 ellipsis gap + K10 Italics->Default)
+        actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()
+        actor_low = actor.lower()
+        is_known_actor = bool(actor_low and actor_low not in _GENERIC_CONTINUITY_ACTORS)
+        track = _classify_dialogue_track(getattr(ev, "style", "") or "", raw_text)
+        st_low_curr = (getattr(ev, "style", "") or "").lower()
+        is_curr_mono = bool(
+            (le_entry.get("is_internal_monologue") if le_entry else False)
+            or any(k in st_low_curr for k in ("italic", "thought", "internal"))
+            or getattr(ev, "italic", 0) in (1, -1)
+        )
         en_vis_curr = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
         en_vis_curr = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis_curr).strip()
         en_vis_tail = en_vis_curr.rstrip(" \"'»”)]")
@@ -925,6 +1172,130 @@ def evaluate_episode_e1(
                 }
             )
 
+        if not is_credits_staff:
+            pl_clean_no_quotes = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", no_tags))
+            tel_curr = str((le_entry.get("telemetry_tag") if le_entry else "") or "")
+            tel_curr_up = tel_curr.upper()
+            active_seq = _match_dramatic_sequence(int(ev.start), dramatic_sequences)
+
+            # Rule 1 (12.3.1a): GENDER_2P_MISMATCH (AMBER-SPOT)
+            flagged_gender_2p = False
+            if not is_curr_mono and pl_clean_no_quotes:
+                m_adr = _ADDRESSEE_GENDER_RE.search(tel_curr)
+                if m_adr:
+                    adr_name = m_adr.group(1).strip()
+                    adr_gen = m_adr.group(2).strip().upper()
+                    adr_low = adr_name.lower()
+                    is_ambiguous_alias = len(bible_alias_gender_set.get(adr_low, set())) > 1
+                    if not is_ambiguous_alias and not _COLLECTIVE_ADDRESSEE_WORD_RE.search(adr_name):
+                        if adr_gen == "FEMININE" and _MASC_2P_VERB_RE.search(pl_clean_no_quotes):
+                            m_v = _MASC_2P_VERB_RE.search(pl_clean_no_quotes)
+                            amber_flags.append(
+                                {
+                                    "code": "GENDER_2P_MISMATCH",
+                                    "line_id": lid,
+                                    "ass_idx": ass_idx,
+                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:FEMININE): {m_v.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": f"Feminine addressee '{adr_name}' addressed with masculine 2P form '{m_v.group(0)}' in ASS#{ass_idx}.",
+                                }
+                            )
+                            flagged_gender_2p = True
+                        elif adr_gen == "MASCULINE" and _FEM_2P_VERB_RE.search(pl_clean_no_quotes):
+                            m_v = _FEM_2P_VERB_RE.search(pl_clean_no_quotes)
+                            amber_flags.append(
+                                {
+                                    "code": "GENDER_2P_MISMATCH",
+                                    "line_id": lid,
+                                    "ass_idx": ass_idx,
+                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:MASCULINE): {m_v.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": f"Masculine addressee '{adr_name}' addressed with feminine 2P form '{m_v.group(0)}' in ASS#{ass_idx}.",
+                                }
+                            )
+                            flagged_gender_2p = True
+                if (
+                    not flagged_gender_2p
+                    and active_seq is not None
+                    and str(active_seq.get("topology_type") or "").upper() == "DYAD"
+                ):
+                    m_dyad_2pl = _PLURAL_2P_DYAD_VERB_RE.search(pl_clean_no_quotes)
+                    if m_dyad_2pl:
+                        amber_flags.append(
+                            {
+                                "code": "GENDER_2P_MISMATCH",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": f"ASS#{ass_idx} (DYAD vs 2. os. lm.): {m_dyad_2pl.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                "detail": f"DYAD vs 2. os. lm. conflict ('{m_dyad_2pl.group(0)}') in ASS#{ass_idx}.",
+                            }
+                        )
+
+            # Rule 2 (12.3.1a): PLURAL_VIRILITY_CONFLICT (AMBER-SPOT)
+            if active_seq is not None and pl_clean_no_quotes:
+                seq_fo = active_seq.get("female_only_scene")
+                chars_pres = [str(c).strip().lower() for c in (active_seq.get("characters_present") or []) if str(c).strip()]
+                seq_has_male = any(
+                    (
+                        bible_genders.get(c, (None, None))[1]
+                        or bible_alias_p0_gender.get(c)
+                        or profiler_genders.get(c, (None, None))[1]
+                    ) == "MALE"
+                    for c in chars_pres
+                )
+                m_tel_spk = re.search(r"M[ÓO]WCA\s*:\s*([^(\]|]+)", tel_curr, re.IGNORECASE)
+                tel_spk_low = m_tel_spk.group(1).strip().lower() if m_tel_spk else ""
+                has_named_speaker = bool(tel_spk_low and tel_spk_low not in _GENERIC_TELEMETRY_SPEAKERS) or (
+                    bool(actor_low)
+                    and actor_low not in _GENERIC_CONTINUITY_ACTORS
+                    and (actor_low in bible_genders or actor_low in profiler_genders)
+                )
+                if seq_fo is False and seq_has_male and has_named_speaker:
+                    m_nv = _NON_VIRILE_PL_VERB_RE.search(pl_clean_no_quotes)
+                    if m_nv:
+                        amber_flags.append(
+                            {
+                                "code": "PLURAL_VIRILITY_CONFLICT",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": f"ASS#{ass_idx} ({actor or tel_spk_low}): {m_nv.group(0)!r} in mixed scene | {_snippet(pl_clean_no_quotes, 60)}",
+                                "detail": f"Mixed scene with confirmed MALE character uses non-virile plural '{m_nv.group(0)}' in ASS#{ass_idx}.",
+                            }
+                        )
+                elif seq_fo is True:
+                    spk_segs_curr = [seg for seg in tel_curr_up.split("|") if ("MÓWCA" in seg or "MOWCA" in seg)]
+                    spk_is_fem = any(("KOBIETA" in seg or "FEMININE" in seg or "FEMALE" in seg) for seg in spk_segs_curr)
+                    if not spk_is_fem and actor_low:
+                        spk_is_fem = (
+                            bible_genders.get(actor_low, (None, None))[1] == "FEMALE"
+                            or profiler_genders.get(actor_low, (None, None))[1] == "FEMALE"
+                        )
+                    if spk_is_fem:
+                        m_vir = _VIRILE_PL_VERB_RE.search(pl_clean_no_quotes)
+                        if m_vir:
+                            amber_flags.append(
+                                {
+                                    "code": "PLURAL_VIRILITY_CONFLICT",
+                                    "line_id": lid,
+                                    "ass_idx": ass_idx,
+                                    "snippet": f"ASS#{ass_idx} ({actor}): {m_vir.group(0)!r} in female-only scene | {_snippet(pl_clean_no_quotes, 60)}",
+                                    "detail": f"Female-only scene with FEMALE speaker uses virile plural '{m_vir.group(0)}' in ASS#{ass_idx}.",
+                                }
+                            )
+
+            # Rule 3 (12.3.1a): HONORIFIC_LEAK (AMBER-SPOT) — active only when keep_honorifics is False
+            if cli_keep_honorifics is False:
+                hon_space = no_tags.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+                m_hon = _HONORIFIC_LEAK_RE.search(hon_space)
+                if m_hon:
+                    amber_flags.append(
+                        {
+                            "code": "HONORIFIC_LEAK",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx}: {m_hon.group(1)!r} in {_snippet(hon_space, 70)}",
+                            "detail": f"Japanese honorific suffix '{m_hon.group(1)}' leaked with --no-honorifics in ASS#{ass_idx}.",
+                        }
+                    )
+
     if red_flags or len(amber_flags) >= 4:
         status = "RED"
         exit_code = 1
@@ -934,6 +1305,36 @@ def evaluate_episode_e1(
     else:
         status = "GREEN"
         exit_code = 0
+
+    # Rule 5 (12.3.1a): HEALTH_SUMMARY (INFO only — never affects red_flags/amber_flags/status/exit_code)
+    if pricing_net_pln is None:
+        cost_str = "n/a"
+    elif pricing_savings_ratio is not None and pricing_savings_ratio > 0:
+        cost_str = f"{pricing_net_pln:.2f} PLN (-{pricing_savings_ratio * 100:.1f}%)"
+    else:
+        cost_str = f"{pricing_net_pln:.2f} PLN"
+    f1_flex_pct = round(100.0 * f1_flex_batches / f1_total_batches, 1) if f1_total_batches > 0 else 0.0
+    f2_flex_pct = round(100.0 * f2_flex_batches / f2_total_batches, 1) if f2_total_batches > 0 else 0.0
+    health_line = (
+        f"[INFO] HEALTH_SUMMARY: cost={cost_str} | "
+        f"Flex F1={f1_flex_batches}/{f1_total_batches} ({f1_flex_pct:.1f}%) "
+        f"F2={f2_flex_batches}/{f2_total_batches} ({f2_flex_pct:.1f}%) | "
+        f"retries={retry_count} | K15_guarded={k15_guarded_count}"
+    )
+    health_summary = {
+        "level": "INFO",
+        "cost_net_pln": round(pricing_net_pln, 2) if pricing_net_pln is not None else None,
+        "savings_ratio": round(pricing_savings_ratio, 4) if pricing_savings_ratio is not None else None,
+        "f1_flex_batches": f1_flex_batches,
+        "f1_total_batches": f1_total_batches,
+        "f1_flex_pct": f1_flex_pct,
+        "f2_flex_batches": f2_flex_batches,
+        "f2_total_batches": f2_total_batches,
+        "f2_flex_pct": f2_flex_pct,
+        "retries": retry_count,
+        "k15_guarded": k15_guarded_count,
+        "line": health_line,
+    }
 
     metrics = {
         "pl_dialogue_count": len(pl_dialogues),
@@ -946,6 +1347,7 @@ def evaluate_episode_e1(
         "amber_count": len(amber_flags),
         "max_cps": round(max_cps, 2),
         "max_cpl": max_cpl,
+        "health_summary": health_summary,
     }
     summary = (
         f"E1 GATE: {status} (exit_code={exit_code}) | "
@@ -959,6 +1361,7 @@ def evaluate_episode_e1(
         "red_flags": red_flags,
         "amber_flags": amber_flags,
         "metrics": metrics,
+        "health_summary": health_summary,
         "summary": summary,
     }
 
@@ -976,6 +1379,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(result["summary"])
+        hs = result.get("health_summary") or {}
+        if hs.get("line"):
+            print(hs["line"])
         for flag in result["red_flags"]:
             print(f"[RED] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
         for flag in result["amber_flags"]:
