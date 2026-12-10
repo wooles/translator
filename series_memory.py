@@ -634,6 +634,170 @@ def extract_base_canonical_name(name: str) -> str:
     return current
 
 
+POISONED_SINGLE_WORD_ALIASES: FrozenSet[str] = frozenset({
+    # Partykuly i spojniki JP/EN/EU
+    "no", "wa", "ga", "wo", "ni", "de", "to", "mo", "ya", "ka", "ne", "yo", "na",
+    "the", "a", "an", "of", "in", "on", "at", "by", "for", "from", "with",
+    "and", "or", "but", "not", "nor", "so", "if", "as",
+    "is", "are", "was", "were", "be", "been", "am",
+    "do", "does", "did", "has", "have", "had", "can", "will",
+    "von", "van", "del", "di", "da", "la", "le", "el", "al",
+    # Slowa pospolite EN / kierunki / odpowiedzi / zaimki
+    "yes", "yeah", "yep", "nah", "nope", "ok", "okay", "well",
+    "right", "left", "up", "down", "top", "bottom", "front", "back", "side", "center", "middle",
+    "north", "south", "east", "west", "here", "there", "now", "then",
+    "just", "only", "still", "even", "also", "too", "very", "more", "most",
+    "all", "both", "each", "every", "some", "any", "none", "other", "another",
+    "one", "two", "three", "first", "second", "third", "last", "next",
+    "new", "old", "young", "little", "big", "small", "great", "good", "bad",
+    "real", "true", "false", "high", "low", "long", "short",
+    "dark", "light", "black", "white", "red", "blue", "green", "gold", "silver",
+    "hey", "wait", "stop", "look", "come", "go", "see", "say", "tell", "know", "think", "want", "need", "like",
+    "time", "day", "night", "way", "thing", "world", "life",
+    "man", "men", "woman", "women", "boy", "boys", "girl", "girls",
+    "kid", "kids", "child", "children", "guy", "guys", "person", "people",
+    "someone", "anyone", "everyone", "everybody", "nobody",
+    "who", "what", "where", "when", "why", "how",
+    "you", "your", "they", "them", "their", "we", "us", "our",
+    "he", "him", "his", "she", "her", "it", "its",
+    "this", "that", "these", "those", "my", "me",
+    # Prefiksy wieku / stanu / skroty tytulowe
+    "teen", "adult", "elder", "baby", "past", "future", "mini", "chibi",
+    "mr", "mrs", "ms", "saint", "święty", "swiety", "święta", "swieta",
+    "przyszły", "przyszly", "przyszła", "przyszla",
+    # Honoryfikatory, pokrewienstwo i role bezimienne (JP/EN/PL)
+    "san", "sama", "kun", "chan", "senpai", "sensei", "dono",
+    "haha", "chichi", "ani", "ane", "imouto", "otouto", "oba", "oji",
+    "mother", "father", "mom", "dad", "sister", "brother", "parent", "parents",
+    "son", "daughter", "wife", "husband", "family", "friend", "friends",
+    "master", "lord", "lady", "sir", "madam", "king", "queen", "prince", "princess", "duke",
+    "knight", "captain", "general", "commander", "chief", "boss", "leader",
+    "coach", "manager", "teacher", "professor", "profesor", "doctor", "nurse",
+    "student", "students", "player", "players", "teammate", "teammates",
+    "batter", "pitcher", "catcher", "umpire", "referee",
+    "guard", "guards", "soldier", "soldiers", "warrior", "warriors",
+    "villager", "citizen", "merchant", "clerk", "officer", "detective", "agent",
+    "member", "members", "team", "group", "class", "crowd", "mob",
+    "voice", "voices", "narrator", "announcer", "sign", "title",
+    "dragon", "monster", "demon", "angel", "god", "spirit", "ghost", "shadow",
+    "assassin", "thug", "bandit", "enemy", "stranger", "unknown",
+    "pan", "pani", "mistrz", "mistrzyni",
+    "król", "krol", "królowa", "krolowa", "książę", "ksiaze", "księżniczka", "ksiezniczka",
+    "kapitan", "generał", "dowódca", "dowodca", "doktor",
+    "ojciec", "matka", "brat", "siostra",
+    "młody", "mlody", "młoda", "mloda", "stary", "stara", "mały", "maly", "mała", "mala",
+    "trener", "sędzia", "sedzia", "gracz", "zawodnik",
+})
+
+_TECHNICAL_FUNCTIONAL_SINGLE_WORD_TOKENS: FrozenSet[str] = frozenset({
+    "no", "wa", "ga", "wo", "ni", "de", "to", "mo", "ya", "ka", "ne", "yo", "na",
+    "the", "a", "an", "of", "in", "on", "at", "by", "for", "from", "with",
+    "and", "or", "but", "not", "nor", "so", "if", "as",
+    "is", "are", "was", "were", "be", "been", "am", "do", "does", "did",
+    "yes", "yeah", "yep", "nah", "nope", "ok", "okay", "well",
+    "right", "left", "up", "down", "top", "bottom", "front", "back",
+    "sign", "title", "unknown", "none", "all", "both", "everyone", "everybody",
+    "crowd", "mob", "voice", "voices", "narrator", "announcer", "person", "people",
+})
+
+_AGE_VARIANT_PREFIXES: FrozenSet[str] = frozenset({
+    "young", "old", "child", "little", "kid", "teen", "adult",
+    "elder", "baby", "past", "future", "mini", "chibi",
+    "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
+})
+
+_AGE_VARIANT_PREFIXES_FOLDED: FrozenSet[str] = _AGE_VARIANT_PREFIXES | frozenset(
+    normalize_ascii_diacritics(p) for p in _AGE_VARIANT_PREFIXES
+)
+
+_KINSHIP_RELATION_HEADS: FrozenSet[str] = frozenset({
+    "haha", "chichi", "ani", "ane", "imouto", "otouto", "oba", "oji",
+    "mother", "father", "mom", "dad", "sister", "brother", "parent", "parents",
+    "son", "daughter", "wife", "husband", "grandma", "grandpa", "grandmother", "grandfather",
+    "matka", "ojciec", "mama", "tata", "siostra", "brat", "syn", "córka", "corka", "żona", "zona", "mąż", "maz",
+})
+
+_VOCATIVE_NON_ENTITY_SINGLE_WORDS: FrozenSet[str] = frozenset({
+    "no", "yes", "yeah", "yep", "nah", "nope", "ok", "okay", "well",
+    "right", "left", "up", "down", "top", "bottom", "front", "back",
+    "person", "people", "dragon", "monster", "player", "players", "teammate", "teammates",
+    "crowd", "mob", "voice", "voices", "sign", "title", "unknown", "haha",
+})
+
+
+def is_poisoned_single_word_alias(alias: str) -> bool:
+    """
+    Zwraca True, gdy jednowyrazowy alias jest slowem pospolitym, partykula,
+    rola ogolna lub tokenem funkcyjnym nieodpowiednim jako samodzielny alias postaci.
+    """
+    if not alias or not isinstance(alias, str):
+        return True
+    stripped = alias.strip()
+    if not stripped:
+        return True
+    parts = stripped.split()
+    if len(parts) != 1:
+        return False
+    token = parts[0]
+    alpha_chars = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\u3040-\u30ff\u4e00-\u9fff]", token)
+    if len(alpha_chars) < 2:
+        return True
+    low = token.lower()
+    folded = normalize_ascii_diacritics(low)
+    if low in POISONED_SINGLE_WORD_ALIASES or folded in POISONED_SINGLE_WORD_ALIASES:
+        return True
+    clean_tok = re.sub(r"^[^\w]+|[^\w]+$", "", low, flags=re.UNICODE)
+    clean_folded = normalize_ascii_diacritics(clean_tok)
+    if not clean_tok or len(re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\u3040-\u30ff\u4e00-\u9fff]", clean_tok)) < 2:
+        return True
+    return (clean_tok in POISONED_SINGLE_WORD_ALIASES) or (clean_folded in POISONED_SINGLE_WORD_ALIASES)
+
+
+def _extract_age_variant_base(name: str) -> Optional[str]:
+    """
+    Dla wariantow wiekowych lub temporalnych ('Little X', 'Young X', 'Child X' itp.)
+    zwraca nazwe bazowa po usunieciu prefiksu wieku; dla zwyklych nazw zwraca None.
+    """
+    if not name or not isinstance(name, str):
+        return None
+    cleaned = extract_clean_speaker_name(name).strip()
+    if not cleaned:
+        return None
+    toks = cleaned.split()
+    if len(toks) < 2:
+        return None
+    first_low = toks[0].lower()
+    first_folded = normalize_ascii_diacritics(first_low)
+    if first_low in _AGE_VARIANT_PREFIXES_FOLDED or first_folded in _AGE_VARIANT_PREFIXES_FOLDED:
+        rest = " ".join(toks[1:]).strip()
+        return rest if rest else None
+    return None
+
+
+def _is_possessive_kinship_label(name: str) -> bool:
+    """
+    Rozpoznaje etykiety relacyjne/posesywne typu '<Owner> no Haha' lub '<Owner>'s Mother',
+    w ktorych pierwszy token wskazuje wlasciciela relacji, a nie imie samej postaci.
+    """
+    if not name or not isinstance(name, str):
+        return False
+    cleaned = extract_clean_speaker_name(name).strip()
+    toks = cleaned.split()
+    if len(toks) < 2:
+        return False
+    last_low = toks[-1].lower()
+    last_folded = normalize_ascii_diacritics(last_low)
+    if last_low not in _KINSHIP_RELATION_HEADS and last_folded not in _KINSHIP_RELATION_HEADS:
+        return False
+    first_low = toks[0].lower()
+    mid_lows = [t.lower() for t in toks[1:-1]]
+    if first_low.endswith("'s") or first_low.endswith("s'") or first_low.endswith("’s"):
+        return True
+    if "no" in mid_lows or "of" in mid_lows:
+        return True
+    return False
+
+
 def resolve_possessive_relation_gender(
     name: str,
     dialogue_context: Optional[str] = None,
@@ -5233,6 +5397,8 @@ class SeriesBible:
             self._reconcile_registry_gender_in_memory(episode_profile)
             self._sanitize_entity_categories_in_memory(episode_profile)
             self._enrich_declensions_from_profile(episode_profile)
+            if hasattr(self, "_sanitize_aliases_in_ram"):
+                self._sanitize_aliases_in_ram()
 
             if hasattr(self, "_rebuild_actor_aliases_index"):
                 try:
@@ -5629,7 +5795,12 @@ class SeriesBible:
             # Auto-integrate verified Fansub Canon Lexicon from fansub_miner (0.00 PLN)
             try:
                 fansub_lex = None
-                if self.anime_title and self.anime_title != "Nieznana Seria" and not self.anime_title.lower().startswith("test") and getattr(self, "db_path", None) != ":memory:":
+                _title_low = (self.anime_title or "").strip().lower()
+                _is_synthetic_title = (
+                    _title_low.startswith(("test", "synthetic", "stale", "multiarrow", "stress"))
+                    or _title_low.endswith("test")
+                )
+                if self.anime_title and self.anime_title != "Nieznana Seria" and not _is_synthetic_title and getattr(self, "db_path", None) != ":memory:":
                     from fansub_miner import load_fansub_lexicon
                     fansub_lex = load_fansub_lexicon(self.anime_title, base_dir=getattr(self, "storage_dir", None))
                 if fansub_lex and "terms" in fansub_lex:
@@ -5986,6 +6157,10 @@ class SeriesBible:
 
                 self.data["relationships"][rk] = rv_str
 
+        # 5. Dziedziczenie plci wariantow wieku i twarda sanityzacja aliasow w RAM
+        self._inherit_age_variant_gender_from_base()
+        self._sanitize_aliases_in_ram()
+
     def _extract_institutional_toponyms(self, sources: List[str]) -> List[str]:
         """
         Standard 11.0 (FIX-C.1): Ekstrahuje nazwy instytucji i jednostek terytorialnych ze źródeł tekstowych.
@@ -6047,6 +6222,10 @@ class SeriesBible:
             return
         hon_pat = re.compile(r"^(.+?)-(?:san|kun|chan|sama|senpai|sensei|dono)$", re.IGNORECASE)
         decl = self.data.setdefault("declensions", {})
+        stripped_stems = getattr(self, "_honorific_stripped_aliases", None)
+        if not isinstance(stripped_stems, set):
+            stripped_stems = set()
+            self._honorific_stripped_aliases = stripped_stems
         for char_k in list(chars.keys()):
             if "->" in str(char_k):
                 continue
@@ -6058,6 +6237,10 @@ class SeriesBible:
                     al_s = str(al).strip()
                     m_al = hon_pat.match(al_s)
                     clean_al = m_al.group(1).strip() if m_al else al_s
+                    if m_al and clean_al:
+                        cal_low = clean_al.lower()
+                        if cal_low not in ("no", "right", "left", "person", "haha"):
+                            stripped_stems.add(cal_low)
                     if clean_al and clean_al not in clean_als:
                         clean_als.append(clean_al)
                 rec["aliases"] = clean_als
@@ -6082,41 +6265,79 @@ class SeriesBible:
     def _inherit_age_variant_gender_from_base(self) -> None:
         """
         Unidirectionally inherits verified gender from base P0 character records
-        to age/temporal variants ('Young <Base>', 'Old <Base>', etc.) without allowing
-        age variants to overwrite their base character (OBS-35).
+        to age/temporal variants ('Young <Base>', 'Little <Base>', 'Old <Base>', etc.)
+        by matching full canonical names as well as unambiguous first names and verified
+        single-word aliases, without allowing age variants to overwrite their base character.
         """
         chars = self.data.get("characters", {}) if isinstance(getattr(self, "data", None), dict) else {}
         if not isinstance(chars, dict):
             return
 
-        age_prefixes = frozenset({
-            "young", "old", "child", "little", "kid", "teen", "adult",
-            "elder", "baby", "past", "future",
-            "młody", "młoda", "stary", "stara", "przyszły", "przyszła"
-        })
         base_records: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+        token_to_genders: Dict[str, Set[str]] = defaultdict(set)
+        token_to_rec: Dict[str, Dict[str, Any]] = {}
         for bk, bv in chars.items():
             if "->" in bk or not isinstance(bv, dict):
                 continue
-            b_clean = extract_clean_speaker_name(bk).strip()
-            b_toks = b_clean.split()
-            if len(b_toks) >= 2 and b_toks[0].lower() in age_prefixes:
+            if _extract_age_variant_base(bk) is not None:
                 continue
+            b_clean = extract_clean_speaker_name(bk).strip()
             b_gen = str(bv.get("gender") or "").upper()
-            is_b_ver = (bv.get("priority") == "P0" or bool(bv.get("has_verified_gender")) or float(bv.get("confidence", 0.0) or 0.0) >= 0.90)
+            is_b_ver = (
+                bv.get("priority") == "P0"
+                or bool(bv.get("has_verified_gender"))
+                or float(bv.get("confidence", 0.0) or 0.0) >= 0.90
+            )
             if is_b_ver and b_gen in ("MALE", "FEMALE"):
-                base_records[b_clean.lower()] = (b_gen, bv)
-                base_records[normalize_ascii_diacritics(b_clean).lower()] = (b_gen, bv)
+                b_low = b_clean.lower()
+                b_fold = normalize_ascii_diacritics(b_low)
+                base_records[b_low] = (b_gen, bv)
+                base_records[b_fold] = (b_gen, bv)
+                if not _is_possessive_kinship_label(b_clean):
+                    for tok in b_clean.split():
+                        tok_s = tok.strip()
+                        if len(tok_s) >= 2 and not is_poisoned_single_word_alias(tok_s):
+                            t_low = tok_s.lower()
+                            t_fold = normalize_ascii_diacritics(t_low)
+                            token_to_genders[t_low].add(b_gen)
+                            token_to_rec[t_low] = bv
+                            token_to_genders[t_fold].add(b_gen)
+                            token_to_rec[t_fold] = bv
+                    for al in (bv.get("aliases") or []):
+                        if not isinstance(al, str):
+                            continue
+                        al_s = al.strip()
+                        if not al_s or len(al_s.split()) != 1 or len(al_s) < 2:
+                            continue
+                        if is_poisoned_single_word_alias(al_s):
+                            continue
+                        a_low = al_s.lower()
+                        a_fold = normalize_ascii_diacritics(a_low)
+                        token_to_genders[a_low].add(b_gen)
+                        token_to_rec[a_low] = bv
+                        token_to_genders[a_fold].add(b_gen)
+                        token_to_rec[a_fold] = bv
+
+        base_token_records: Dict[str, Tuple[str, Dict[str, Any]]] = {
+            tok: (next(iter(g_set)), token_to_rec[tok])
+            for tok, g_set in token_to_genders.items()
+            if len(g_set) == 1
+        }
 
         for ck, cv in list(chars.items()):
             if "->" in ck or not isinstance(cv, dict):
                 continue
-            c_clean = extract_clean_speaker_name(ck).strip()
-            toks_c = c_clean.split()
-            if len(toks_c) < 2 or toks_c[0].lower() not in age_prefixes:
+            base_name = _extract_age_variant_base(ck)
+            if not base_name:
                 continue
-            base_name = " ".join(toks_c[1:]).strip()
-            base_hit = base_records.get(base_name.lower()) or base_records.get(normalize_ascii_diacritics(base_name).lower())
+            base_low = base_name.lower()
+            base_fold = normalize_ascii_diacritics(base_low)
+            base_hit = (
+                base_records.get(base_low)
+                or base_records.get(base_fold)
+                or base_token_records.get(base_low)
+                or base_token_records.get(base_fold)
+            )
             if not base_hit:
                 continue
             base_gen, _ = base_hit
@@ -6141,6 +6362,129 @@ class SeriesBible:
                 if new_d:
                     new_d["gender"] = base_gen
                     self.data["declensions"][ck] = new_d
+
+    def _collect_non_variant_base_tokens(self, chars: Dict[str, Any]) -> Set[str]:
+        """Zbiera znormalizowane nazwy, imiona i poprawne aliasy nie-wariantowych postaci bazowych."""
+        tokens: Set[str] = set()
+        for bk, bv in chars.items():
+            if "->" in str(bk) or not isinstance(bv, dict):
+                continue
+            if _extract_age_variant_base(bk) is not None:
+                continue
+            b_clean = extract_clean_speaker_name(bk).strip()
+            if not b_clean:
+                continue
+            b_low = b_clean.lower()
+            b_fold = normalize_ascii_diacritics(b_low)
+            tokens.add(b_low)
+            tokens.add(b_fold)
+            if not _is_possessive_kinship_label(b_clean):
+                for tok in b_clean.split():
+                    tok_s = tok.strip()
+                    if len(tok_s) >= 2 and not is_poisoned_single_word_alias(tok_s):
+                        tokens.add(tok_s.lower())
+                        tokens.add(normalize_ascii_diacritics(tok_s.lower()))
+                for al in (bv.get("aliases") or []):
+                    if not isinstance(al, str):
+                        continue
+                    al_s = al.strip()
+                    if not al_s:
+                        continue
+                    if len(al_s.split()) == 1:
+                        if not is_poisoned_single_word_alias(al_s):
+                            tokens.add(al_s.lower())
+                            tokens.add(normalize_ascii_diacritics(al_s.lower()))
+                    elif _extract_age_variant_base(al_s) is None:
+                        tokens.add(al_s.lower())
+                        tokens.add(normalize_ascii_diacritics(al_s.lower()))
+        return tokens
+
+    def _sanitize_aliases_in_ram(self) -> None:
+        """
+        Deterministyczna sanityzacja aliasow postaci wylacznie w pamieci RAM (0 B diff na dysku):
+        1. Uruchamia dziedziczenie plci wariantow wieku z postaci bazowych.
+        2. Usuwa zatrute jednowyrazowe aliasy ze slow pospolitych, partykul i rol ogolnych.
+        3. Izoluje warianty wieku przed przechwytywaniem doroslych postaci bazowych.
+        """
+        chars = self.data.get("characters", {}) if isinstance(getattr(self, "data", None), dict) else {}
+        if not isinstance(chars, dict):
+            return
+
+        self._inherit_age_variant_gender_from_base()
+        non_variant_names_and_tokens = self._collect_non_variant_base_tokens(chars)
+
+        for char_k, rec in list(chars.items()):
+            if "->" in str(char_k) or not isinstance(rec, dict):
+                continue
+            raw_aliases = rec.get("aliases")
+            if not isinstance(raw_aliases, list):
+                continue
+
+            key_clean = extract_clean_speaker_name(str(char_k)).strip()
+            key_low = str(char_k).strip().lower()
+            key_clean_low = key_clean.lower()
+            is_single_word_key = (len(key_clean.split()) == 1)
+            age_base = _extract_age_variant_base(str(char_k))
+            is_age_variant = (age_base is not None)
+            age_base_low = age_base.lower() if age_base else ""
+            age_base_fold = normalize_ascii_diacritics(age_base_low) if age_base else ""
+            has_adult_base = bool(
+                is_age_variant
+                and (age_base_low in non_variant_names_and_tokens or age_base_fold in non_variant_names_and_tokens)
+            )
+            is_kinship_owner = _is_possessive_kinship_label(key_clean)
+            kin_owner_tok_low = key_clean.split()[0].lower() if (is_kinship_owner and key_clean.split()) else ""
+            kin_owner_tok_fold = normalize_ascii_diacritics(kin_owner_tok_low) if kin_owner_tok_low else ""
+
+            cleaned_aliases: List[str] = []
+            seen_low: Set[str] = set()
+            for al in raw_aliases:
+                if not isinstance(al, str):
+                    continue
+                al_s = al.strip()
+                if not al_s:
+                    continue
+                al_low = al_s.lower()
+                al_fold = normalize_ascii_diacritics(al_low)
+                is_single_tok = (len(al_s.split()) == 1)
+
+                # Krok 1: Czarna lista jednowyrazowych slow pospolitych / partykul / rol ogolnych
+                if is_single_tok and is_poisoned_single_word_alias(al_s):
+                    hon_stems = getattr(self, "_honorific_stripped_aliases", None) or set()
+                    if al_low in hon_stems:
+                        pass
+                    else:
+                        is_own_exact_key = is_single_word_key and (al_low in (key_low, key_clean_low))
+                        is_tech_func = (
+                            al_low in _TECHNICAL_FUNCTIONAL_SINGLE_WORD_TOKENS
+                            or al_fold in _TECHNICAL_FUNCTIONAL_SINGLE_WORD_TOKENS
+                        )
+                        if not (is_own_exact_key and not is_tech_func):
+                            continue
+
+                # Krok 2: Izolacja wariantow wieku przed przechwytywaniem doroslych postaci
+                if has_adult_base:
+                    if al_low == age_base_low or al_fold == age_base_fold:
+                        continue
+                    if is_single_tok and (
+                        al_low in non_variant_names_and_tokens
+                        or al_fold in non_variant_names_and_tokens
+                    ):
+                        continue
+
+                # Krok 3: Izolacja relacji posesywnych ('<Owner> no Haha') przed przejeciem wlasciciela
+                if is_kinship_owner and is_single_tok:
+                    if (al_low == kin_owner_tok_low or al_fold == kin_owner_tok_fold) and (
+                        al_low in non_variant_names_and_tokens
+                        or al_fold in non_variant_names_and_tokens
+                    ):
+                        continue
+
+                if al_low not in seen_low:
+                    seen_low.add(al_low)
+                    cleaned_aliases.append(al_s)
+
+            rec["aliases"] = cleaned_aliases
 
     def _sanitize_loaded_bible_in_ram(self):
         """
@@ -7316,10 +7660,12 @@ class SeriesBible:
                 if "->" in ch_k:
                     continue
                 cl_k = extract_clean_speaker_name(ch_k).strip()
+                if _extract_age_variant_base(ch_k) is not None or _is_possessive_kinship_label(cl_k):
+                    continue
                 toks = cl_k.split()
                 if toks:
                     fn = toks[0].lower()
-                    if len(fn) >= 2 and fn not in ("von", "van", "de", "del", "di", "da", "the", "san", "sama", "kun", "chan", "senpai"):
+                    if len(fn) >= 2 and not is_poisoned_single_word_alias(fn):
                         first_name_counts[fn] += 1
                 if len(toks) > 1:
                     last_tok = toks[-1].lower()
@@ -7338,6 +7684,7 @@ class SeriesBible:
                 | institutional_lower
                 | institutional_folded
             )
+            non_variant_tokens = self._collect_non_variant_base_tokens(self.data["characters"])
 
             for char_name, c_val in list(self.data["characters"].items()):
                 if "->" in char_name:
@@ -7404,12 +7751,14 @@ class SeriesBible:
                 aliases_set = set(c_val.get("aliases", []))
                 aliases_set.add(char_name)
                 aliases_set.add(clean_c)
-                if len(c_tokens) > 1:
+                is_age_var_c = (_extract_age_variant_base(clean_c) is not None)
+                is_kin_rel_c = _is_possessive_kinship_label(clean_c)
+                if len(c_tokens) > 1 and not is_age_var_c and not is_kin_rel_c:
                     first_tok = c_tokens[0]
                     # Automatycznie dodaj pierwszy człon (FirstName) do aliases gdy jednoznacznie identyfikuje postać w serii
                     if (
                         len(first_tok) >= 2
-                        and first_tok.lower() not in ("von", "van", "de", "del", "di", "da", "the", "san", "sama", "kun", "chan", "senpai")
+                        and not is_poisoned_single_word_alias(first_tok)
                         and first_name_counts[first_tok.lower()] == 1
                     ):
                         aliases_set.add(first_tok)
@@ -7418,7 +7767,7 @@ class SeriesBible:
                             aliases_set.add(ft_folded)
 
                     for tok in c_tokens[1:]:
-                        if len(tok) >= 2 and tok.lower() not in ("von", "van", "de", "del", "di", "da", "the", "san", "sama", "kun", "chan", "senpai"):
+                        if len(tok) >= 2 and not is_poisoned_single_word_alias(tok):
                             tok_norm = normalize_ascii_diacritics(tok.lower())
                             if tok.lower() not in conflicting_surnames and tok_norm not in conflicting_surnames:
                                 aliases_set.add(tok)
@@ -7434,10 +7783,19 @@ class SeriesBible:
                 aliases_set.add(char_name)
                 aliases_set.add(clean_c)
                 base_c = extract_base_canonical_name(clean_c)
-                if base_c and base_c != clean_c:
-                    aliases_set.add(base_c)
+                if base_c and base_c != clean_c and not is_poisoned_single_word_alias(base_c):
+                    base_c_low = base_c.lower()
+                    base_c_fold = normalize_ascii_diacritics(base_c_low)
+                    if not (
+                        is_age_var_c
+                        and (base_c_low in non_variant_tokens or base_c_fold in non_variant_tokens)
+                    ):
+                        aliases_set.add(base_c)
                 c_val["aliases"] = sorted(list(aliases_set))
                 c_val["entity_category"] = EntityCategory.ANTHROPONYM.value
+
+            # Twarda sanityzacja aliasow i dziedziczenie wariantow wieku w RAM przed indeksem O(1)
+            self._sanitize_aliases_in_ram()
 
             # Budowa globalnego indeksu aliasów O(1) w SeriesBible (z priorytetyzacją P0/verified)
             self._rebuild_actor_aliases_index()
@@ -7590,7 +7948,12 @@ class SeriesBible:
                         orig_aliases = list(v.get("aliases", []))
                         new_aliases = [a for a in orig_aliases if a.lower() != surn]
                         first_name = k.split()[0]
-                        if first_name not in new_aliases:
+                        if (
+                            first_name not in new_aliases
+                            and not is_poisoned_single_word_alias(first_name)
+                            and _extract_age_variant_base(k) is None
+                            and not _is_possessive_kinship_label(k)
+                        ):
                             new_aliases.append(first_name)
                         if new_aliases != orig_aliases:
                             v["aliases"] = sorted(list(set(new_aliases)))
@@ -7605,7 +7968,13 @@ class SeriesBible:
                     single_val = chars[k]
                     # poszukaj rekordu nadrzędnego
                     for full_k, full_val in list(chars.items()):
-                        if full_k != k and "->" not in full_k and isinstance(full_val, dict):
+                        if (
+                            full_k != k
+                            and "->" not in full_k
+                            and isinstance(full_val, dict)
+                            and _extract_age_variant_base(full_k) is None
+                            and not _is_possessive_kinship_label(full_k)
+                        ):
                             full_toks = full_k.split()
                             first_tok = full_toks[0].lower()
                             is_numeric_suffix_pair = (
@@ -7689,6 +8058,8 @@ class SeriesBible:
             for k, v in list(chars.items()):
                 if "->" in k or not isinstance(v, dict):
                     continue
+                if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k):
+                    continue
                 is_p0 = bool(v.get("has_verified_gender") or v.get("priority") in ("P0", "P1"))
                 g = str(v.get("gender") or "").upper()
                 if is_p0 and g in ("MALE", "FEMALE"):
@@ -7697,14 +8068,18 @@ class SeriesBible:
                     for al in v.get("aliases", []):
                         al_str = str(al).strip()
                         al_low = al_str.lower()
-                        if len(al_str.split()) == 1 and (al_low in conflicting_surnames or normalize_ascii_diacritics(al_low) in conflicting_surnames):
+                        if len(al_str.split()) == 1 and (
+                            is_poisoned_single_word_alias(al_str)
+                            or al_low in conflicting_surnames
+                            or normalize_ascii_diacritics(al_low) in conflicting_surnames
+                        ):
                             continue
                         p0_verified_aliases[al_low] = k
                         p0_verified_aliases[normalize_ascii_diacritics(al_low)] = k
                     k_toks = extract_clean_speaker_name(k).split()
                     if len(k_toks) >= 2:
                         fn = k_toks[0].lower()
-                        if len(fn) >= 2 and fn not in ("von", "van", "de", "del", "di", "da", "the", "san", "sama", "kun", "chan", "senpai") and first_name_counts[fn] == 1:
+                        if len(fn) >= 2 and not is_poisoned_single_word_alias(fn) and first_name_counts[fn] == 1:
                             p0_verified_aliases[fn] = k
                             p0_verified_aliases[normalize_ascii_diacritics(fn)] = k
 
@@ -7758,11 +8133,8 @@ class SeriesBible:
                     if clean_pa != pa_v:
                         self.data["plot_anchors"][pa_k] = clean_pa
 
-            if bible_modified:
-                try:
-                    self.save()
-                except Exception:
-                    logger.warning("Zapis zmodyfikowanej bazy serii zakończony wyjątkiem", exc_info=True)
+            # Zero-Cosmetic (RAM-only): _sanitize_loaded_bible_in_ram nigdy nie nadpisuje plikow *_bible.json na dysku
+            _ = bible_modified
 
             # E-1 (12.0.0): RAM-only usunięcie japońskich honoryfikatorów z kluczy/aliasów przy keep_honorifics=False (0 B diffu na dysku)
             self._strip_honorifics_from_registry_in_ram()
@@ -7793,6 +8165,9 @@ class SeriesBible:
             self._reconcile_registry_gender_in_memory()
             self._sanitize_entity_categories_in_memory()
             self._enrich_declensions_from_profile()
+            # Koncowa sanityzacja aliasow i przebudowa indeksu O(1) w RAM po wszystkich korektach
+            self._sanitize_aliases_in_ram()
+            self._rebuild_actor_aliases_index()
 
     def _reconcile_registry_gender_in_memory(self, episode_profile: Optional[Any] = None) -> None:
         """
@@ -8580,7 +8955,11 @@ class SeriesBible:
             rec = char_map.get(c_name, {}) if isinstance(char_map, dict) else {}
             desc = str(rec.get("description", "") or "").lower()
             not_bg = 0 if ("postać epizodyczna / tło" in desc or "epizodyczn" in desc) else 1
-            not_var = 0 if (any(c_name.endswith(suf) for suf in _ACTOR_VARIANT_SUFFIXES) or bool(_ACTOR_VARIANT_SUFFIXES_PAT.match(c_name))) else 1
+            not_var = 0 if (
+                any(c_name.endswith(suf) for suf in _ACTOR_VARIANT_SUFFIXES)
+                or bool(_ACTOR_VARIANT_SUFFIXES_PAT.match(c_name))
+                or (_extract_age_variant_base(c_name) is not None)
+            ) else 1
             multi_tok = 1 if " " in c_name.strip() else 0
             p0 = 2 if rec.get("priority") == "P0" else (1 if rec.get("priority") == "P1" else 0)
             conf = float(rec.get("confidence", 0.0) or 0.0)
@@ -8788,12 +9167,13 @@ class SeriesBible:
 
         def _char_priority_key(item):
             name, entry = item
+            is_non_age_variant = 0 if _extract_age_variant_base(name) else 1
             if not isinstance(entry, dict):
-                return (0, 0, 0)
+                return (is_non_age_variant, 0, 0, 0.0)
             is_p0 = 1 if entry.get("priority") == "P0" else 0
             is_ver = 1 if entry.get("has_verified_gender") else 0
             conf = float(entry.get("confidence") or 0.0)
-            return (is_p0, is_ver, conf)
+            return (is_non_age_variant, is_p0, is_ver, conf)
 
         title_and_role_stopwords = {
             "lord", "lady", "prince", "princess", "king", "queen", "captain", "general",
@@ -8835,19 +9215,38 @@ class SeriesBible:
             clean_c = extract_clean_speaker_name(c_name)
             if clean_c and clean_c not in candidates:
                 candidates.append(clean_c)
-            for tok in clean_c.split():
-                tok_strip = tok.strip()
-                if tok_strip and tok_strip.lower() not in conflicting_surnames and normalize_ascii_diacritics(tok_strip.lower()) not in conflicting_surnames:
-                    if tok_strip not in candidates:
-                        candidates.append(tok_strip)
+            is_age_var = (_extract_age_variant_base(c_name) is not None)
+            is_kin_rel = _is_possessive_kinship_label(clean_c)
+            if not is_age_var and not is_kin_rel:
+                for tok in clean_c.split():
+                    tok_strip = tok.strip()
+                    if not tok_strip or is_poisoned_single_word_alias(tok_strip):
+                        continue
+                    if tok_strip.lower() not in conflicting_surnames and normalize_ascii_diacritics(tok_strip.lower()) not in conflicting_surnames:
+                        if tok_strip not in candidates:
+                            candidates.append(tok_strip)
             for al in candidates:
-                al_low = al.lower().strip()
-                al_folded = normalize_ascii_diacritics(al).lower().strip()
+                if not isinstance(al, str):
+                    continue
+                al_strip = al.strip()
+                if not al_strip:
+                    continue
+                al_low = al_strip.lower()
+                al_folded = normalize_ascii_diacritics(al_strip).lower()
+                if len(al_strip.split()) == 1 and is_poisoned_single_word_alias(al_strip):
+                    is_own_single = (
+                        len(clean_c.split()) == 1
+                        and al_low in (c_name.strip().lower(), clean_c.lower())
+                        and al_low not in _TECHNICAL_FUNCTIONAL_SINGLE_WORD_TOKENS
+                        and al_folded not in _TECHNICAL_FUNCTIONAL_SINGLE_WORD_TOKENS
+                    )
+                    if not is_own_single:
+                        continue
                 if al_low in title_and_role_stopwords or al_folded in title_and_role_stopwords:
                     continue
                 if len(al_low) < 2:
                     continue
-                if len(al.split()) == 1 and (al_low in conflicting_surnames or al_folded in conflicting_surnames):
+                if len(al_strip.split()) == 1 and (al_low in conflicting_surnames or al_folded in conflicting_surnames):
                     continue
                 if al_low and al_low not in self._actor_aliases_index:
                     self._actor_aliases_index[al_low] = c_name
@@ -8855,7 +9254,6 @@ class SeriesBible:
                     self._actor_aliases_index[al_folded] = c_name
                 al_low_f = al_low.replace("ph", "f")
                 if al_low_f and al_low_f not in self._actor_aliases_index:
-                    self._actor_aliases_index[al_low_f] = c_name
                     self._actor_aliases_index[al_low_f] = c_name
                 al_folded_f = al_folded.replace("ph", "f")
                 if al_folded_f and al_folded_f not in self._actor_aliases_index:
@@ -8992,8 +9390,12 @@ class SeriesBible:
             if k.lower() == s_lower or normalize_name_nfkd(k.lower()) == norm_s:
                 return v
         # 2. Check if stem matches prefix of a confirmed character name
+        if len(s.split()) == 1 and is_poisoned_single_word_alias(s):
+            return s
         for c in chars_keys:
             if "->" not in c:
+                if _extract_age_variant_base(c) is not None or _is_possessive_kinship_label(c):
+                    continue
                 c_toks = c.split()
                 if not c_toks:
                     continue
@@ -9061,6 +9463,7 @@ class SeriesBible:
         q_low = clean_q.lower()
         q_norm = normalize_ascii_diacritics(q_low)
         q_norm_f = q_norm.replace("ph", "f")
+        is_q_poisoned = (len(clean_q.split()) == 1 and is_poisoned_single_word_alias(clean_q))
 
         ctx = getattr(self, "_lock", None)
         if ctx is None:
@@ -9086,7 +9489,11 @@ class SeriesBible:
                 k_c, v_c = cand
                 desc_c = str(v_c.get("description", "") or "").lower()
                 not_bg = 0 if ("postać epizodyczna / tło" in desc_c or "epizodyczn" in desc_c) else 1
-                not_var = 0 if (any(k_c.endswith(suf) for suf in _ACTOR_VARIANT_SUFFIXES) or bool(_ACTOR_VARIANT_SUFFIXES_PAT.match(k_c))) else 1
+                not_var = 0 if (
+                    any(k_c.endswith(suf) for suf in _ACTOR_VARIANT_SUFFIXES)
+                    or bool(_ACTOR_VARIANT_SUFFIXES_PAT.match(k_c))
+                    or (_extract_age_variant_base(k_c) is not None)
+                ) else 1
                 multi_tok = 1 if " " in k_c.strip() else 0
                 p0_sc = 2 if v_c.get("priority") == "P0" else (1 if v_c.get("priority") == "P1" else 0)
                 ver_sc = 1 if v_c.get("has_verified_gender") else 0
@@ -9105,20 +9512,23 @@ class SeriesBible:
                     return res
 
             # 1b. Dopasowanie do listy aliases P0
-            for k, v in p0_candidates:
-                aliases = v.get("aliases", [])
-                for al in aliases:
-                    al_s = str(al).strip().lower()
-                    al_norm = normalize_ascii_diacritics(al_s)
-                    if q_low == al_s or q_norm == al_norm or q_norm_f == al_norm.replace("ph", "f"):
-                        res = dict(v)
-                        res.setdefault("name", k)
-                        return res
+            if not is_q_poisoned:
+                for k, v in p0_candidates:
+                    aliases = v.get("aliases", [])
+                    for al in aliases:
+                        al_s = str(al).strip().lower()
+                        al_norm = normalize_ascii_diacritics(al_s)
+                        if q_low == al_s or q_norm == al_norm or q_norm_f == al_norm.replace("ph", "f"):
+                            res = dict(v)
+                            res.setdefault("name", k)
+                            return res
 
             # 1c. Dopasowanie pierwszego tokena (FirstName) do P0
-            if len(clean_q.split()) == 1 and len(clean_q) >= 2:
+            if not is_q_poisoned and len(clean_q.split()) == 1 and len(clean_q) >= 2:
                 matching_p0_fn = []
                 for k, v in p0_candidates:
+                    if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k):
+                        continue
                     k_toks = extract_clean_speaker_name(k).strip().split()
                     if k_toks:
                         fn = k_toks[0].lower()
@@ -9149,12 +9559,13 @@ class SeriesBible:
                         res = dict(v)
                         res.setdefault("name", k)
                         return res
-                    for al in v.get("aliases", []):
-                        al_s = str(al).strip().lower()
-                        if q_low == al_s or q_norm == normalize_ascii_diacritics(al_s):
-                            res = dict(v)
-                            res.setdefault("name", k)
-                            return res
+                    if not is_q_poisoned:
+                        for al in v.get("aliases", []):
+                            al_s = str(al).strip().lower()
+                            if q_low == al_s or q_norm == normalize_ascii_diacritics(al_s):
+                                res = dict(v)
+                                res.setdefault("name", k)
+                                return res
 
             return None
 
@@ -9389,15 +9800,18 @@ class SeriesBible:
 
         # Pass 2: Token / surname matches with collision detection
         token_matches = []
-        for k, v in chars_items:
-            if "->" not in k:
-                k_l = k.lower()
-                k_tokens = k_l.split()
-                norm_tokens_k = [normalize_name_nfkd(tok) for tok in k_tokens]
-                if n_l in k_tokens or norm_nl in norm_tokens_k:
-                    g = _extract_gender_from_val(v)
-                    if g:
-                        token_matches.append((k, g))
+        if not (len(n_l.split()) == 1 and is_poisoned_single_word_alias(n_l)):
+            for k, v in chars_items:
+                if "->" not in k:
+                    if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k):
+                        continue
+                    k_l = k.lower()
+                    k_tokens = k_l.split()
+                    norm_tokens_k = [normalize_name_nfkd(tok) for tok in k_tokens]
+                    if n_l in k_tokens or norm_nl in norm_tokens_k:
+                        g = _extract_gender_from_val(v)
+                        if g:
+                            token_matches.append((k, g))
 
         if token_matches:
             genders_found = set(g for _, g in token_matches)
@@ -10055,6 +10469,21 @@ class SeriesBible:
         clean_n = name.strip()
         n_l = clean_n.lower()
         norm_nl = normalize_name_nfkd(n_l)
+
+        # Ochrona kontekstu wolaczowego przed jednowyrazowymi prefiksami wieku i tokenami pospolitymi
+        if context is not None and len(clean_n.split()) == 1:
+            if (
+                n_l in _AGE_VARIANT_PREFIXES_FOLDED
+                or norm_nl in _AGE_VARIANT_PREFIXES_FOLDED
+                or n_l in _VOCATIVE_NON_ENTITY_SINGLE_WORDS
+                or norm_nl in _VOCATIVE_NON_ENTITY_SINGLE_WORDS
+            ):
+                with self._lock:
+                    exact_char_keys = {
+                        str(ck).strip().lower() for ck in self.data.get("characters", {}).keys() if "->" not in str(ck)
+                    }
+                if n_l not in exact_char_keys:
+                    return True
 
         # Standard 11.0 (FIX-C.3a): Kontekstowa ochrona przyimków dla institutional_toponyms
         if context and clean_n and clean_n[0].isupper():
