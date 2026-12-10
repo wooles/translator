@@ -2219,7 +2219,8 @@ def _analyze_local_polylogue_window(
             cand_style = str(getattr(cand_ev, "style", "") or "").lower()
             cand_spk = str(getattr(cand_ev, "name", None) or getattr(cand_ev, "actor", None) or "").strip()
             cand_clean = extract_clean_speaker_name(cand_spk).strip().lower()
-            if (not cand_clean or cand_clean in _non_dlg
+            cand_is_thought_actor = cand_spk.lower().endswith(("/i", "\\i"))
+            if (not cand_clean or cand_clean in _non_dlg or cand_is_thought_actor
                     or any(k in cand_style for k in ("sign", "title", "caption", "italic", "thought", "internal"))
                     or getattr(cand_ev, "is_internal_monologue", False)):
                 continue
@@ -2288,7 +2289,8 @@ def _analyze_local_polylogue_window(
             f_style = str(getattr(f_ev, "style", "") or "").lower()
             f_spk = str(getattr(f_ev, "name", None) or getattr(f_ev, "actor", None) or "").strip()
             f_clean = extract_clean_speaker_name(f_spk).strip().lower()
-            if (not f_clean or f_clean in _non_dlg
+            f_is_thought_actor = f_spk.lower().endswith(("/i", "\\i"))
+            if (not f_clean or f_clean in _non_dlg or f_is_thought_actor
                     or any(k in f_style for k in ("sign", "title", "caption", "italic", "thought", "internal"))
                     or getattr(f_ev, "is_internal_monologue", False)):
                 continue
@@ -2344,7 +2346,8 @@ def _analyze_local_polylogue_window(
                 q_style = str(getattr(q_ev, "style", "") or "").lower()
                 q_spk = str(getattr(q_ev, "name", None) or getattr(q_ev, "actor", None) or "").strip()
                 q_clean = extract_clean_speaker_name(q_spk).strip().lower()
-                if (not q_clean or q_clean in _non_dlg
+                q_is_thought_actor = q_spk.lower().endswith(("/i", "\\i"))
+                if (not q_clean or q_clean in _non_dlg or q_is_thought_actor
                         or any(k in q_style for k in ("sign", "title", "caption", "italic", "thought", "internal"))
                         or getattr(q_ev, "is_internal_monologue", False)):
                     continue
@@ -3304,14 +3307,279 @@ def _classify_dialogue_track(style: str, text: str = "") -> str:
     return "bottom"
 
 
+_GENERIC_2P_PATTERNS = (
+    re.compile(
+        r"\b(?:if|when|once)\s+you\s+(?:don['’]?t|do|can['’]?t|can|get|hit|try|miss|fall|lose|win|want|need|play|keep|let|have|are|start|stop|swing|get\s+stuck|fail|give\s+up|hesitate|overthink)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\byou\s+never\s+know\b", re.IGNORECASE),
+    re.compile(r"\bthe\s+\w+(?:\s+\w+)?\s+you\s+get\b", re.IGNORECASE),
+    re.compile(r"\bmakes\s+your\s+\w+", re.IGNORECASE),
+    re.compile(r"\bit(?:'s|\s+is)\s+hard\s+when\s+you\b", re.IGNORECASE),
+)
+
+_NON_VOCATIVE_STARTERS = frozenset({
+    "if", "when", "once", "yes", "yeah", "yep", "no", "nope", "wait", "look", "listen", "well", "oh", "ah", "hey",
+    "please", "sorry", "excuse", "thank", "thanks", "actually", "honestly", "seriously", "right", "now", "then",
+    "maybe", "perhaps", "really", "sure", "okay", "ok", "anyway", "however", "though", "although", "even", "still",
+    "while", "since", "because", "unless", "until", "before", "after", "besides", "meanwhile", "first", "second",
+    "finally", "guys", "everyone", "everybody", "team", "class", "people", "folks", "friends", "kids", "boys",
+    "girls", "men", "women", "ladies", "gentlemen", "soldiers", "warriors", "troops", "comrades", "doctor", "coach",
+    "teacher", "sensei", "captain", "boss",
+})
+
+_EN_2P_PRON_RE = re.compile(
+    r"\b(?:you|your|yours|yourself|yourselves|you['’](?:re|ve|d|ll)|ya|y['’]all)\b",
+    re.IGNORECASE,
+)
+
+_EN_IMPERATIVE_START_RE = re.compile(
+    r"^(?:please\s+)?(?:call|come|go|look|listen|wait|stop|don['’]t|do\s+not|tell|show|take|give|leave|run|stay|be|"
+    r"hurry|keep|hold|try|think|open|shut|close|check|read|write|put|get|send|meet|bring|ask|answer|follow|help|"
+    r"join|trust|forget|remember|watch|grab|hit|throw|catch|pitch|swing|stand|sit|wake|calm|cheer|hang|move|step|"
+    r"transfer|sign\s+up|hand\s+over)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_singular_name_vocative(clean_en: str) -> bool:
+    """Detects an explicit personal vocative name in EN dialogue, ignoring generic interjections."""
+    txt = re.sub(r"\{[^}]*\}", "", str(clean_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
+    if not txt:
+        return False
+    for m in re.finditer(r"(?:^|\s|[,;])\s*([A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż0-9_-]{1,})(?:\s*[,!?])", txt):
+        tok = m.group(1).strip()
+        if tok.lower() not in _NON_VOCATIVE_STARTERS:
+            return True
+    m_tail = re.search(r",\s*([A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż0-9_-]{1,})[?!.]?$", txt)
+    if m_tail and m_tail.group(1).strip().lower() not in _NON_VOCATIVE_STARTERS:
+        return True
+    return False
+
+
+def _has_en_2p_or_imperative(clean_en: str) -> bool:
+    """Returns True if cleaned EN text contains 2nd-person pronouns or an imperative verb clause."""
+    txt = re.sub(r"\{[^}]*\}", "", str(clean_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
+    if not txt:
+        return False
+    if _EN_2P_PRON_RE.search(txt):
+        return True
+    body = re.sub(r"^[A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż0-9_-]{1,},\s+", "", txt).strip()
+    body = re.sub(r"^[\"'„”»(\[]+\s*", "", body).strip()
+    if _EN_IMPERATIVE_START_RE.search(body) and not body.endswith("?"):
+        return True
+    return False
+
+
+def is_generic_impersonal_you(clean_en: str, jp_audio: str = "") -> bool:
+    """
+    Returns True for gnomic/impersonal 'you'/'your' generalizations unless the line carries
+    an explicit personal vocative or JP/EN DUAL/PLURAL evidence (Standard 12.3.2 #9b).
+    """
+    txt = re.sub(r"\{[^}]*\}", "", str(clean_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
+    if not txt:
+        return False
+    if _has_singular_name_vocative(txt):
+        return False
+    wdd = WhisperDisambiguator.disambiguate_line(clean_en=txt, jp_audio=jp_audio or "")
+    if wdd.addressee_number in ("PLURAL", "DUAL"):
+        return False
+    return any(pat.search(txt) for pat in _GENERIC_2P_PATTERNS)
+
+
+def _collect_vocal_batch_speakers(events_iterable: Any, style_report: Any = None) -> set:
+    """
+    Collects distinct vocal dialogue speakers in an event window, excluding SIGN, SONG,
+    generic placeholders, and internal monologues (italics / thoughts / actors ending in '/I').
+    """
+    from series_memory import extract_clean_speaker_name, is_generic_actor_or_category
+
+    vocal: set = set()
+    for item in events_iterable or []:
+        ev = item[1] if isinstance(item, (tuple, list)) and len(item) > 1 else item
+        clean_txt = item[2] if isinstance(item, (tuple, list)) and len(item) > 2 else ""
+        if ev is None:
+            continue
+        raw_n = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+        if not raw_n:
+            continue
+        if raw_n.lower().endswith(("/i", "\\i")):
+            continue
+        st_l = str(getattr(ev, "style", "") or "").lower()
+        if getattr(ev, "is_internal_monologue", False) or getattr(ev, "italic", 0) in (1, -1):
+            continue
+        if any(k in st_l for k in ("italic", "thought", "internal", "sign", "title", "caption", "typeset")):
+            continue
+        raw_t = str(getattr(ev, "text", "") or "")
+        if is_ass_vector_drawing(raw_t) or is_song_line(ev, str(clean_txt or raw_t)):
+            continue
+        if style_report is not None and hasattr(style_report, "classify_single_event"):
+            from style_matrix import EventRole
+            erole, _ = style_report.classify_single_event(ev)
+            if erole in (EventRole.SIGN_LOCATIONAL, EventRole.SIGN_OVERLAY, EventRole.STAFF_METADATA, EventRole.SONG_LYRICS):
+                continue
+        else:
+            vtp = detect_event_visual_type(ev, "", style_report=None)
+            if vtp.get("is_sign"):
+                continue
+        clean_n = extract_clean_speaker_name(raw_n).strip()
+        if clean_n and not is_generic_actor_or_category(clean_n):
+            vocal.add(clean_n)
+    return vocal
+
+
+def _propagate_turn_addressee_number(
+    batch_events: List[Any],
+    batch_whisper: Optional[Any] = None,
+    batch_clean_texts: Optional[Any] = None,
+) -> Dict[int, str]:
+    """
+    Groups consecutive spoken turns of the same speaker (gap <= 4500 ms, ignoring SIGN and */I thoughts)
+    and propagates DUAL/PLURAL or SINGULAR addressee number consistently across 2P/imperative lines.
+    """
+    from series_memory import extract_clean_speaker_name, is_generic_actor_or_category
+
+    result: Dict[int, str] = {}
+    if not batch_events:
+        return result
+
+    orig_ids = [it[0] if len(it) > 0 else i for i, it in enumerate(batch_events)]
+    orig_id_set = set(orig_ids)
+    use_zero_based_dict = False
+    if isinstance(batch_whisper, dict):
+        if 0 in batch_whisper or (orig_id_set and orig_id_set.issubset(set(batch_whisper.keys())) and len(batch_events) not in batch_whisper):
+            use_zero_based_dict = True
+
+    def _get_jp(idx_i: int, oid: int) -> str:
+        raw_w: Any = ""
+        if isinstance(batch_whisper, (list, tuple)) and 0 <= idx_i < len(batch_whisper):
+            raw_w = batch_whisper[idx_i]
+        elif isinstance(batch_whisper, dict):
+            if use_zero_based_dict and oid in batch_whisper:
+                raw_w = batch_whisper.get(oid, "")
+            elif (idx_i + 1) in batch_whisper and oid not in batch_whisper:
+                raw_w = batch_whisper.get(idx_i + 1, "")
+            elif oid in batch_whisper:
+                raw_w = batch_whisper.get(oid, "")
+            else:
+                raw_w = batch_whisper.get(idx_i, "")
+        if isinstance(raw_w, dict):
+            return str(raw_w.get("text", "") or "")
+        return str(raw_w or "")
+
+    def _get_clean(idx_i: int, oid: int, item_clean: Any, ev_obj: Any) -> str:
+        if isinstance(batch_clean_texts, (list, tuple)) and 0 <= idx_i < len(batch_clean_texts):
+            return str(batch_clean_texts[idx_i] or "")
+        if isinstance(batch_clean_texts, dict):
+            if oid in batch_clean_texts:
+                return str(batch_clean_texts[oid] or "")
+            if idx_i in batch_clean_texts:
+                return str(batch_clean_texts[idx_i] or "")
+        if item_clean is not None and str(item_clean).strip():
+            return str(item_clean)
+        return re.sub(r"\{[^}]*\}", "", str(getattr(ev_obj, "plaintext", None) or getattr(ev_obj, "text", "") or ""))
+
+    turns: List[List[Dict[str, Any]]] = []
+    curr_turn: List[Dict[str, Any]] = []
+    curr_turn_spk = ""
+    curr_turn_last_end = 0
+
+    for idx_i, item in enumerate(batch_events):
+        oid = item[0] if len(item) > 0 else idx_i
+        ev = item[1] if len(item) > 1 else None
+        if ev is None:
+            continue
+        item_clean = item[2] if len(item) > 2 else None
+        raw_t = str(getattr(ev, "text", "") or "")
+        raw_n = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+        st_l = str(getattr(ev, "style", "") or "").lower()
+
+        is_thought = (
+            raw_n.lower().endswith(("/i", "\\i"))
+            or getattr(ev, "is_internal_monologue", False)
+            or getattr(ev, "italic", 0) in (1, -1)
+            or any(k in st_l for k in ("italic", "thought", "internal"))
+        )
+        vtp = detect_event_visual_type(ev, item[3] if len(item) > 3 else "", style_report=None)
+        if is_thought or vtp.get("is_sign") or is_ass_vector_drawing(raw_t) or is_song_line(ev, str(item_clean or raw_t)):
+            continue
+
+        clean_spk = extract_clean_speaker_name(raw_n).strip().lower()
+        ev_start = int(getattr(ev, "start", 0) or 0)
+        ev_end = int(getattr(ev, "end", ev_start) or ev_start)
+        en_txt = _get_clean(idx_i, oid, item_clean, ev)
+        jp_txt = _get_jp(idx_i, oid)
+
+        wdd = WhisperDisambiguator.disambiguate_line(clean_en=en_txt, jp_audio=jp_txt)
+        jp_l = jp_txt.lower()
+        has_2p_sg_jp = any(
+            WhisperDisambiguator._match_jp_token(m, jp_l)
+            for m in (WhisperDisambiguator.MASC_INFORMAL_2ND_PERSON + WhisperDisambiguator.EQUAL_JUNIOR_2ND_PERSON + ["anata", "あなた"])
+        ) and not any(
+            WhisperDisambiguator._match_jp_token(m, jp_l)
+            for m in (WhisperDisambiguator.PLURAL_MARKERS + WhisperDisambiguator.DUAL_MARKERS)
+        )
+        has_sg_voc = _has_singular_name_vocative(en_txt)
+        node = {
+            "oid": oid,
+            "num": wdd.addressee_number,
+            "has_2p": _has_en_2p_or_imperative(en_txt) or (wdd.addressee_number in ("SINGULAR", "DUAL", "PLURAL")),
+            "has_sg_voc": has_sg_voc,
+            "has_sg_hard": bool(has_sg_voc or has_2p_sg_jp),
+        }
+
+        can_continue = (
+            bool(curr_turn)
+            and bool(clean_spk)
+            and not is_generic_actor_or_category(clean_spk)
+            and clean_spk == curr_turn_spk
+            and (ev_start - curr_turn_last_end) <= 4500
+        )
+        if can_continue:
+            curr_turn.append(node)
+            curr_turn_last_end = max(curr_turn_last_end, ev_end)
+        else:
+            if curr_turn:
+                turns.append(curr_turn)
+            curr_turn = [node]
+            curr_turn_spk = clean_spk if (clean_spk and not is_generic_actor_or_category(clean_spk)) else ""
+            curr_turn_last_end = ev_end
+
+    if curr_turn:
+        turns.append(curr_turn)
+
+    for grp in turns:
+        has_dual = any(n["num"] == "DUAL" for n in grp)
+        has_plural = any(n["num"] == "PLURAL" for n in grp)
+        if has_dual or has_plural:
+            target_num = "DUAL" if has_dual else "PLURAL"
+            for n in grp:
+                if n["num"] in ("DUAL", "PLURAL"):
+                    result[n["oid"]] = n["num"]
+                elif n["has_2p"] and not n["has_sg_voc"]:
+                    result[n["oid"]] = target_num
+        else:
+            has_sg_hard = any(n["has_sg_hard"] for n in grp)
+            if has_sg_hard:
+                for n in grp:
+                    if n["has_2p"] or n["has_sg_hard"]:
+                        result[n["oid"]] = "SINGULAR"
+
+    return result
+
+
 def _should_capitalize_after_sentence_end(
     curr_text: str,
     curr_speaker: str,
     curr_track: str,
     last_ended_by_track: Dict[str, bool],
     last_ended_by_speaker: Dict[str, bool],
+    curr_start_ms: Optional[int] = None,
+    last_end_ms_by_speaker: Optional[Dict[str, int]] = None,
+    last_ended_ellipsis_by_speaker: Optional[Dict[str, bool]] = None,
+    orig_en: Optional[str] = None,
 ) -> bool:
-    """Determines whether a dialogue line starting with lowercase follows a full sentence end on the same track."""
+    """Determines whether a lowercase dialogue line follows a full sentence end or a >5 s post-ellipsis pause."""
     if not curr_text or not isinstance(curr_text, str):
         return False
     m = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", curr_text)
@@ -3319,10 +3587,102 @@ def _should_capitalize_after_sentence_end(
     if not rest or rest.startswith("...") or rest.startswith("…") or not rest[0].islower():
         return False
     spk_low = (curr_speaker or "").strip().lower()
+    if (
+        spk_low
+        and spk_low not in _GENERIC_CONTINUITY_SPEAKERS
+        and curr_start_ms is not None
+        and last_end_ms_by_speaker is not None
+        and last_ended_ellipsis_by_speaker is not None
+        and last_ended_ellipsis_by_speaker.get(spk_low) is True
+        and spk_low in last_end_ms_by_speaker
+        and (int(curr_start_ms) - int(last_end_ms_by_speaker[spk_low])) > 8000
+    ):
+        en_vis = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+        en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
+        if en_vis and en_vis[0].isupper() and not en_vis.startswith(("...", "…")):
+            return True
     if spk_low and spk_low not in _GENERIC_CONTINUITY_SPEAKERS:
         if last_ended_by_speaker.get(spk_low) is False:
             return False
     return bool(last_ended_by_track.get(curr_track, False))
+
+
+def _strip_spurious_leading_ellipsis_on_speaker_change(
+    pl_text: str,
+    orig_en: str,
+    curr_speaker: str,
+    prev_speaker: str,
+) -> str:
+    """
+    Removes unprompted leading '...' + lowercase after a speaker change when the English line
+    starts a fresh uppercase sentence without a leading ellipsis.
+    """
+    if not pl_text or not isinstance(pl_text, str):
+        return pl_text
+    curr_low = (curr_speaker or "").strip().lower()
+    prev_low = (prev_speaker or "").strip().lower()
+    if not curr_low or not prev_low:
+        return pl_text
+    if curr_low in _GENERIC_CONTINUITY_SPEAKERS or prev_low in _GENERIC_CONTINUITY_SPEAKERS:
+        return pl_text
+    if curr_low == prev_low:
+        return pl_text
+    en_vis = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+    en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
+    if not en_vis or en_vis.startswith(("...", "…")) or not en_vis[0].isupper():
+        return pl_text
+    m = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)(?:\.\.\.|…)\s*(.+)$", pl_text, re.DOTALL)
+    if not m:
+        return pl_text
+    prefix, body = m.group(1), m.group(2)
+    if body and body[0].islower():
+        return f"{prefix}{body[0].upper()}{body[1:]}"
+    return pl_text
+
+
+def _has_full_outer_balanced_parens(txt: str) -> bool:
+    """Returns True iff txt begins with '(' and its matching ')' is the final character."""
+    if not txt or len(txt) < 2 or txt[0] != "(" or txt[-1] != ")":
+        return False
+    depth = 0
+    for idx_c, ch in enumerate(txt):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and idx_c < len(txt) - 1:
+                return False
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _strip_spurious_positioned_sign_parens(pl_text: str, orig_en: str, ts_prefix: str) -> str:
+    """
+    Strips one outer balanced (...) wrapper accidentally added around positioned (\\pos/\\move)
+    on-screen signs when the original English sign was not wrapped in outer parentheses.
+    """
+    if not pl_text or not isinstance(pl_text, str):
+        return pl_text
+    prefix_str = str(ts_prefix or "")
+    if is_ass_vector_drawing(prefix_str) or is_ass_vector_drawing(pl_text) or is_ass_vector_drawing(orig_en):
+        return pl_text
+    if not re.search(r"\\(?:pos|move)\s*\(", prefix_str):
+        return pl_text
+    en_plain = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
+    if _has_full_outer_balanced_parens(en_plain):
+        return pl_text
+    m_lead = re.match(r"^((?:\{[^}]*\}|\s)*)", pl_text)
+    lead_tags = m_lead.group(1) if m_lead else ""
+    rest = pl_text[len(lead_tags):]
+    m_tail = re.search(r"((?:\{[^}]*\}|\s)*)$", rest)
+    tail_tags = m_tail.group(1) if m_tail else ""
+    core = rest[:len(rest) - len(tail_tags)] if tail_tags else rest
+    core_s = core.strip()
+    if _has_full_outer_balanced_parens(core_s):
+        inner = core_s[1:-1].strip()
+        return f"{lead_tags}{inner}{tail_tags}"
+    return pl_text
 
 
 def _capitalize_leading_dialogue_char(text: str) -> str:
@@ -4845,11 +5205,15 @@ class MultimodalTranslator:
                     continue
                 seq_start_ms, seq_end_ms = ms_range
 
-                # Populate POLYLOGUE (n=M) when len(characters_present) >= 3 or topology_type == "POLYLOGUE"
-                chars_present = getattr(seq, "characters_present", []) or []
+                # Populate POLYLOGUE (n=M) when vocal non-thought characters_present >= 3 or topology_type == "POLYLOGUE"
+                raw_chars_present = getattr(seq, "characters_present", []) or []
+                vocal_chars_present = [
+                    cp for cp in raw_chars_present
+                    if str(cp or "").strip() and not str(cp or "").strip().lower().endswith(("/i", "\\i"))
+                ]
                 topo_type = getattr(seq, "topology_type", "")
-                if len(chars_present) >= 3 or topo_type == "POLYLOGUE":
-                    n_count = len(chars_present) if len(chars_present) >= 3 else 3
+                if len(vocal_chars_present) >= 3 or topo_type == "POLYLOGUE":
+                    n_count = len(vocal_chars_present) if len(vocal_chars_present) >= 3 else 3
                     poly_str = f"POLYLOGUE (n={n_count})"
                     for orig_idx, ev in norm_entries:
                         ev_s = getattr(ev, "start", 0)
@@ -5464,15 +5828,16 @@ class MultimodalTranslator:
         clean_lower = clean_text.lower()
         jp_lower = whisper_text.lower()
         wdd_tag = WhisperDisambiguator.disambiguate_line(clean_en=clean_text, jp_audio=whisper_text)
-        has_jp_plural = (wdd_tag.addressee_number == "PLURAL") or any(m in jp_lower for m in [
-            "tachi", "たち", "達", "omae-ra", "お前ら", "kisama-ra", "貴様ら", "minna", "みんな", "皆",
-            "shokun", "諸君", "zen'in", "全員", "mina-sama", "皆様", "domo", "ども", "共"
-        ])
+        has_jp_plural = any(
+            WhisperDisambiguator._match_jp_token(m, jp_lower)
+            for m in WhisperDisambiguator.PLURAL_MARKERS
+        )
 
         # Strict collective vocative check: requires a direct group vocative or explicit group address syntax.
-        # Excludes 3rd-person statements ("everyone is/was/has", "with everyone") and direct object idioms ("tell you all", "that's all").
+        # Excludes 3rd-person statements ("everyone is/was/has", "with everyone") and direct object idioms ("tell you all", "that's all", "you all right").
         has_collective_vocative = bool(re.search(
-            r"^(?:everyone|everybody|guys|team|class|all of you|ladies and gentlemen|people)[,!\?]|"
+            r"^(?:everyone|everybody|guys|team|class|all of you|ladies and gentlemen|people|you guys|you all(?!\s+right\b))[,!\?]|"
+            r"\b(?:you\s+guys|(?<!\btell\s)you\s+all(?!\s+right\b)|your\s+futures)\b|"
             r"\b(?:attention everyone|listen up,?\s*(?:everyone|guys|team|all of you)?)\b|"
             r"\b(?:to all of you|for all of you)\b",
             clean_lower
@@ -5482,7 +5847,9 @@ class MultimodalTranslator:
             r"\b(?:attention everyone|listen up,?\s*(?:everyone|all of you)?)\b",
             clean_lower
         ))
-        has_plural_evidence = (has_jp_plural or has_collective_vocative) and (wdd_tag.addressee_number != "SINGULAR" or is_universal_crowd_vocative)
+        has_plural_evidence = (
+            has_jp_plural or has_collective_vocative or (wdd_tag.addressee_number == "PLURAL")
+        ) and (wdd_tag.addressee_number != "SINGULAR" or is_universal_crowd_vocative)
 
         # 0a. Strict Dual Addressee Check (Dual Audio Ground Truth & Both/Two Vocative Gate)
         is_dual_address = (wdd_tag.addressee_number == "DUAL") or bool(re.search(
@@ -6133,10 +6500,11 @@ class MultimodalTranslator:
         lines.append("--- POPRZEDNIE KWESTIE W SCENIE (kontekst przeszły) ---")
         if history_context:
             batch_actors_preview = {
-                extract_clean_speaker_name(str(getattr(b_ev, "name", None) or getattr(b_ev, "actor", None) or "")).strip().lower()
-                for _, b_ev, _, _ in batch_events
-                if (getattr(b_ev, "name", None) or getattr(b_ev, "actor", None) or "").strip()
-                and not is_generic_actor_or_category(str(getattr(b_ev, "name", None) or getattr(b_ev, "actor", None) or ""))
+                a.lower()
+                for a in _collect_vocal_batch_speakers(
+                    batch_events,
+                    style_report=getattr(self, "style_report", None),
+                )
             }
             batch_actors_preview.discard("")
             hist_budget = 8 if len(batch_actors_preview) >= 3 else 6
@@ -6194,6 +6562,30 @@ class MultimodalTranslator:
 
         seen_paradigms_in_batch = set()
         seen_glossary_in_batch = set()
+
+        batch_whisper_by_orig = {
+            (it[0] if len(it) > 0 else idx_w): (whisper_transcriptions.get(idx_w + 1, "") if whisper_transcriptions else "")
+            for idx_w, it in enumerate(batch_events)
+        }
+        batch_clean_by_orig = {
+            (it[0] if len(it) > 0 else idx_c): (it[2] if len(it) > 2 else "")
+            for idx_c, it in enumerate(batch_events)
+        }
+        turn_num_overrides = _propagate_turn_addressee_number(
+            batch_events,
+            batch_whisper=batch_whisper_by_orig,
+            batch_clean_texts=batch_clean_by_orig,
+        )
+        vocal_batch_actors = _collect_vocal_batch_speakers(
+            batch_events,
+            style_report=getattr(self, "style_report", None),
+        )
+        raw_named_with_thoughts_f1 = {
+            extract_clean_speaker_name(str(getattr(b_ev, "name", None) or getattr(b_ev, "actor", None) or "")).strip()
+            for _, b_ev, _, _ in batch_events
+            if (getattr(b_ev, "name", None) or getattr(b_ev, "actor", None) or "").strip()
+            and not is_generic_actor_or_category(str(getattr(b_ev, "name", None) or getattr(b_ev, "actor", None) or ""))
+        }
 
         for idx, (original_idx, event, clean_text, ts_prefix) in enumerate(batch_events):
             start_str = pysubs2.time.ms_to_str(event.start)
@@ -6533,6 +6925,92 @@ class MultimodalTranslator:
                     if (eff_tgt_conf_f1 >= 0.90 or is_plural_or_dual_addr_f1)
                     else None
                 )
+                turn_num_hint_f1 = turn_num_overrides.get(original_idx)
+                is_generic_2p_f1 = (not is_internal_monologue) and (not is_voc_f1) and is_generic_impersonal_you(clean_text, jp_audio=jp_audio_line)
+                if not is_internal_monologue and not is_generic_2p_f1 and not is_voc_f1:
+                    if turn_num_hint_f1 in ("DUAL", "PLURAL") and not is_plural_or_dual_addr_f1:
+                        sc_g_hint = getattr(self, "episode_scene_genders", {}).get(original_idx)
+                        has_male_ctx = (
+                            bool(getattr(self, "scene_has_male", False))
+                            or line_spk_gender == "mężczyzna"
+                            or p0_spk_gram == "MASCULINE"
+                            or line_addr_cat in ("mężczyzna", "mężczyzna_dual", "grupa_mężczyzn")
+                        )
+                        is_fem_ctx = (sc_g_hint == "kobieta" or getattr(self, "scene_is_female_only", False)) and not has_male_ctx
+                        if turn_num_hint_f1 == "DUAL":
+                            line_addr_cat = "kobieta_dual" if is_fem_ctx else ("mężczyzna_dual" if has_male_ctx else "para_mieszana_dual")
+                            line_addr_lbl = "Dwie Kobiety (Liczebnik podwójny: obie)" if is_fem_ctx else ("Dwóch Mężczyzn (Liczebnik podwójny: obaj)" if has_male_ctx else "Para Mieszana (Liczebnik zbiorowy: oboje / dwoje)")
+                        else:
+                            line_addr_cat = "grupa_kobiet" if is_fem_ctx else "grupa_mężczyzn"
+                            line_addr_lbl = "Grupa Kobiet (L. mnoga niemęskoosobowa)" if is_fem_ctx else "Grupa Mężczyzn (L. mnoga męskoosobowa)"
+                        is_plural_or_dual_addr_f1 = True
+                        eff_addr_cat_f1 = line_addr_cat
+                        eff_tgt_conf_f1 = max(eff_tgt_conf_f1, 0.95)
+                    elif turn_num_hint_f1 == "SINGULAR" and is_plural_or_dual_addr_f1 and line_addr_cat in ("grupa_kobiet", "grupa_mężczyzn", "grupa_mieszana"):
+                        line_addr_cat = None
+                        line_addr_lbl = ""
+                        is_plural_or_dual_addr_f1 = False
+                        eff_addr_cat_f1 = None
+                        eff_tgt_conf_f1 = min(eff_tgt_conf_f1, 0.85)
+
+                if (
+                    not is_internal_monologue
+                    and not is_generic_2p_f1
+                    and len(vocal_batch_actors) == 2
+                    and turn_num_hint_f1 not in ("DUAL", "PLURAL")
+                    and not is_plural_or_dual_addr_f1
+                ):
+                    curr_v_clean = extract_clean_speaker_name(str(event.name or "")).strip()
+                    other_vocal = [v for v in sorted(vocal_batch_actors) if v.lower() != curr_v_clean.lower()]
+                    _ev_explicit_low_tc = False
+                    _ev_tc_raw = getattr(event, "target_confidence", None)
+                    if _ev_tc_raw is not None:
+                        try:
+                            if float(_ev_tc_raw) < 0.90:
+                                _ev_explicit_low_tc = True
+                        except (TypeError, ValueError):
+                            pass
+                    if len(other_vocal) == 1 and not _ev_explicit_low_tc:
+                        dyad_partner = other_vocal[0]
+                        curr_s_ms = int(getattr(event, "start", 0) or 0)
+                        curr_e_ms = int(getattr(event, "end", curr_s_ms) or curr_s_ms)
+                        partner_in_scene_window = bool(
+                            poly_ctx_f1 and str(poly_ctx_f1.get("immediate_other") or "").strip().lower() == dyad_partner.lower()
+                        )
+                        if not partner_in_scene_window:
+                            for _, _bv_ev, _bv_txt, _ in batch_events:
+                                if _bv_ev is None or _bv_ev is event:
+                                    continue
+                                _bv_spk = extract_clean_speaker_name(str(getattr(_bv_ev, "name", None) or getattr(_bv_ev, "actor", None) or "")).strip()
+                                if _bv_spk.lower() != dyad_partner.lower():
+                                    continue
+                                _bv_s = int(getattr(_bv_ev, "start", 0) or 0)
+                                _bv_e = int(getattr(_bv_ev, "end", _bv_s) or _bv_s)
+                                gap_bv = max(0, _bv_s - curr_e_ms) if _bv_s >= curr_e_ms else max(0, curr_s_ms - _bv_e)
+                                if gap_bv < 3500:
+                                    partner_in_scene_window = True
+                                    break
+                        if partner_in_scene_window and (
+                            eff_tgt_conf_f1 < 0.90
+                            or not line_addr_lbl
+                            or str(line_addr_cat or "").startswith(("grupa_", "para_"))
+                            or str(line_addr_cat or "") in ("kobieta_dual", "mężczyzna_dual")
+                        ):
+                            from series_memory import resolve_actor_gender
+                            dyad_g = resolve_actor_gender(dyad_partner, self.character_registry, getattr(self, "series_bible", None))
+                            if dyad_g == "FEMALE":
+                                line_addr_cat = "kobieta"
+                                line_addr_lbl = f"{dyad_partner} (Kobieta)"
+                                eff_addr_cat_f1 = "kobieta"
+                                eff_tgt_conf_f1 = max(eff_tgt_conf_f1, 0.92)
+                            elif dyad_g == "MALE":
+                                line_addr_cat = "mężczyzna"
+                                line_addr_lbl = f"{dyad_partner} (Mężczyzna)"
+                                eff_addr_cat_f1 = "mężczyzna"
+                                eff_tgt_conf_f1 = max(eff_tgt_conf_f1, 0.92)
+                            else:
+                                line_addr_lbl = dyad_partner
+                                eff_tgt_conf_f1 = max(eff_tgt_conf_f1, 0.92)
 
                 # Pre-wire K15 DramaticSequence guard for F1 header & Pydantic contract alignment
                 _k15_pre_f1 = _apply_k15_dramatic_sequence_telemetry_guard(
@@ -6540,10 +7018,10 @@ class MultimodalTranslator:
                     en_text=clean_text,
                     speaker_name=disc_telem.get("speaker_name") or event.name,
                     speaker_gender_gram=p0_spk_gram or line_spk_gender,
-                    target_name=line_addr_lbl or (getattr(event, "target_actor", None) or getattr(event, "target_speaker", None)),
-                    target_gender_gram=disc_telem.get("target_gender"),
-                    target_conf=eff_tgt_conf_f1,
-                    addressee_cat=eff_addr_cat_f1,
+                    target_name=(None if is_generic_2p_f1 else (line_addr_lbl or (getattr(event, "target_actor", None) or getattr(event, "target_speaker", None)))),
+                    target_gender_gram=("UNKNOWN" if is_generic_2p_f1 else disc_telem.get("target_gender")),
+                    target_conf=(0.0 if is_generic_2p_f1 else eff_tgt_conf_f1),
+                    addressee_cat=(None if is_generic_2p_f1 else eff_addr_cat_f1),
                     pl_grp=None,
                     you_grp=None,
                     polylogue=None,
@@ -6553,13 +7031,19 @@ class MultimodalTranslator:
                     episode_profile=eff_ep_prof_f1,
                     character_registry=getattr(self, "character_registry", None),
                 )
-                eff_addr_cat_f1 = _k15_pre_f1["addressee_cat"]
-                eff_tgt_conf_f1 = _k15_pre_f1["target_conf"]
-                if _k15_pre_f1["target_name"] != (line_addr_lbl or (getattr(event, "target_actor", None) or getattr(event, "target_speaker", None))):
-                    line_addr_lbl = _k15_pre_f1["target_name"] or ""
-                    line_addr_cat = _k15_pre_f1["addressee_cat"] or line_addr_cat
-                if _k15_pre_f1["target_name"] is None and eff_addr_cat_f1 is None and _k15_pre_f1["you_grp_forced"]:
+                if is_generic_2p_f1:
+                    eff_addr_cat_f1 = None
+                    eff_tgt_conf_f1 = 0.0
+                    line_addr_lbl = ""
                     line_addr_cat = None
+                else:
+                    eff_addr_cat_f1 = _k15_pre_f1["addressee_cat"]
+                    eff_tgt_conf_f1 = _k15_pre_f1["target_conf"]
+                    if _k15_pre_f1["target_name"] != (line_addr_lbl or (getattr(event, "target_actor", None) or getattr(event, "target_speaker", None))):
+                        line_addr_lbl = _k15_pre_f1["target_name"] or ""
+                        line_addr_cat = _k15_pre_f1["addressee_cat"] or line_addr_cat
+                    if _k15_pre_f1["target_name"] is None and eff_addr_cat_f1 is None and _k15_pre_f1["you_grp_forced"]:
+                        line_addr_cat = None
 
                 if eff_addr_cat_f1 in ["grupa_kobiet", "kobieta_dual"]:
                     reg_desc = "L. mnoga niemęskoosobowa"
@@ -6716,9 +7200,25 @@ class MultimodalTranslator:
                         pl_grp_val = "VIRILE"
                     you_grp_val = "VIRILE" if (has_male_addressee_in_line or line_addr_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"]) else ("NON_VIRILE" if (line_addr_cat in ["grupa_kobiet", "kobieta_dual"] and (eff_tgt_conf_f1 >= 0.90 or is_plural_or_dual_addr_f1)) else None)
 
-                batch_actors = {getattr(b_ev, "name", "") for _, b_ev, _, _ in batch_events if getattr(b_ev, "name", "") and not is_generic_actor_or_category(getattr(b_ev, "name", ""))}
+                batch_actors = vocal_batch_actors
                 poly_val = getattr(self, "episode_scene_polylogues", {}).get(original_idx)
-                if not poly_val and len(batch_actors) >= 3:
+                _seq_topo_f1 = str(
+                    (active_seq_f1.get("topology_type") if isinstance(active_seq_f1, dict) else getattr(active_seq_f1, "topology_type", ""))
+                    or ""
+                ).strip().upper() if active_seq_f1 is not None else ""
+                _seq_chars_f1 = (
+                    (active_seq_f1.get("characters_present") if isinstance(active_seq_f1, dict) else getattr(active_seq_f1, "characters_present", None))
+                    or []
+                ) if active_seq_f1 is not None else []
+                _seq_vocal_chars_f1 = [c for c in _seq_chars_f1 if str(c or "").strip() and not str(c or "").strip().lower().endswith(("/i", "\\i"))]
+                _explicit_seq_poly_f1 = (_seq_topo_f1 == "POLYLOGUE" and len(_seq_vocal_chars_f1) >= 3)
+                if len(batch_actors) == 2 and not _explicit_seq_poly_f1 and (
+                    not poly_val or len(raw_named_with_thoughts_f1) > len(batch_actors)
+                ):
+                    poly_val = None
+                    if turn_num_hint_f1 not in ("DUAL", "PLURAL") and not is_plural_or_dual_addr_f1:
+                        you_grp_val = None
+                elif not poly_val and len(batch_actors) >= 3:
                     poly_val = f"POLYLOGUE (n={len(batch_actors)})"
 
                 _k15_f1 = _apply_k15_dramatic_sequence_telemetry_guard(
@@ -6726,12 +7226,12 @@ class MultimodalTranslator:
                     en_text=clean_text,
                     speaker_name=disc_telem.get("speaker_name") or event.name,
                     speaker_gender_gram=contract_spk_gender,
-                    target_name=(target_actor_name if (target_actor_name and eff_tgt_conf_f1 >= 0.90) else None),
-                    target_gender_gram=(contract_target_gender if eff_tgt_conf_f1 >= 0.90 else "UNKNOWN"),
-                    target_conf=eff_tgt_conf_f1,
-                    addressee_cat=eff_addr_cat_f1,
+                    target_name=(None if is_generic_2p_f1 else (target_actor_name if (target_actor_name and eff_tgt_conf_f1 >= 0.90) else None)),
+                    target_gender_gram=("UNKNOWN" if is_generic_2p_f1 else (contract_target_gender if eff_tgt_conf_f1 >= 0.90 else "UNKNOWN")),
+                    target_conf=(0.0 if is_generic_2p_f1 else eff_tgt_conf_f1),
+                    addressee_cat=(None if is_generic_2p_f1 else eff_addr_cat_f1),
                     pl_grp=pl_grp_val,
-                    you_grp=("VIRILE" if _k15_pre_f1["you_grp_forced"] else (you_grp_val if (eff_tgt_conf_f1 >= 0.90 or contract_addr_number == "PLURAL") else None)),
+                    you_grp=(None if (is_generic_2p_f1 or (len(batch_actors) == 2 and turn_num_hint_f1 not in ("DUAL", "PLURAL") and not is_plural_or_dual_addr_f1 and not _k15_pre_f1["you_grp_forced"])) else ("VIRILE" if _k15_pre_f1["you_grp_forced"] else (you_grp_val if (eff_tgt_conf_f1 >= 0.90 or contract_addr_number == "PLURAL") else None))),
                     polylogue=poly_val,
                     is_internal_monologue=is_internal_monologue,
                     is_sign=False,
@@ -6740,11 +7240,26 @@ class MultimodalTranslator:
                     character_registry=getattr(self, "character_registry", None),
                 )
                 pl_grp_val = _k15_f1["pl_grp"]
-                you_grp_val_eff = _k15_f1["you_grp"]
+                you_grp_val_eff = None if is_generic_2p_f1 else _k15_f1["you_grp"]
                 poly_val = _k15_f1["polylogue"]
-                eff_tgt_conf_f1 = _k15_f1["target_conf"]
-                target_actor_name = _k15_f1["target_name"]
-                contract_target_gender = _k15_f1["target_gender_gram"] or "UNKNOWN"
+                eff_tgt_conf_f1 = 0.0 if is_generic_2p_f1 else _k15_f1["target_conf"]
+                target_actor_name = None if is_generic_2p_f1 else _k15_f1["target_name"]
+                contract_target_gender = "UNKNOWN" if is_generic_2p_f1 else (_k15_f1["target_gender_gram"] or "UNKNOWN")
+
+                is_ambiguous_2p_f1 = (
+                    not is_internal_monologue
+                    and not is_generic_2p_f1
+                    and _has_en_2p_or_imperative(clean_text)
+                    and turn_num_hint_f1 not in ("SINGULAR", "DUAL", "PLURAL")
+                    and not is_plural_or_dual_addr_f1
+                    and not _k15_f1.get("you_grp_forced")
+                    and len(batch_actors) != 2
+                    and not (target_actor_name and eff_tgt_conf_f1 >= 0.90)
+                )
+                if is_ambiguous_2p_f1:
+                    you_grp_val_eff = None
+                    if str(target_actor_name or "").strip().lower() in ("grupa mężczyzn", "grupa kobiet", "grupa mieszana"):
+                        target_actor_name = None
 
                 dry_telemetry = format_dry_telemetry_tag(
                     speaker_gender=contract_spk_gender,
@@ -6763,6 +7278,10 @@ class MultimodalTranslator:
                 )
                 if dry_telemetry:
                     lines.append(f"  📡 TELEMETRIA: {dry_telemetry}")
+                if is_generic_2p_f1:
+                    lines.append("  🧭 Tryb 2. osoby: GENERIC_IMPERSONAL (zdanie ogólne/bezosobowe — unikaj narzucania płci/liczby konkretnego rozmówcy)")
+                elif is_ambiguous_2p_f1:
+                    lines.append("  🧭 Liczba_2os: AMBIGUOUS (brak twardego dowodu lp./lm. — rozstrzygnij z kontekstu sąsiednich replik)")
                 if event.name and target_actor_name and not is_internal_monologue and eff_tgt_conf_f1 >= 0.90:
                     tv_hint_f1 = _resolve_tv_address_form(
                         event.name,
@@ -8097,9 +8616,14 @@ class MultimodalTranslator:
             if has_dual_2p and addressee_cat == "para_mieszana_dual":
                 line_you_grp = "VIRILE"
 
-            batch_actors_f2 = {getattr(b_ev, "name", "") for _, b_ev, _, _ in untranslated_in_batch if getattr(b_ev, "name", "") and not is_generic_actor_or_category(getattr(b_ev, "name", ""))}
+            batch_actors_f2 = _collect_vocal_batch_speakers(
+                untranslated_in_batch,
+                style_report=getattr(self, "style_report", None),
+            )
             poly_val_f2 = getattr(self, "episode_scene_polylogues", {}).get(orig_idx)
-            if not poly_val_f2 and len(batch_actors_f2) >= 3:
+            if len(batch_actors_f2) == 2 and not poly_val_f2:
+                poly_val_f2 = None
+            elif not poly_val_f2 and len(batch_actors_f2) >= 3:
                 poly_val_f2 = f"POLYLOGUE (n={len(batch_actors_f2)})"
             resolved_spk_name = disc_telem.get("speaker_name") or raw_speaker_name or event.name or "UNKNOWN"
             resolved_tgt_name = disc_telem.get("target_actor") or (addressee_label if addressee_label else None)
@@ -11898,6 +12422,9 @@ class MultimodalTranslator:
         dropped_prev_clutter = False
         last_ended_by_track: Dict[str, bool] = {}
         last_ended_by_speaker: Dict[str, bool] = {}
+        last_end_ms_by_speaker: Dict[str, int] = {}
+        last_ended_ellipsis_by_speaker: Dict[str, bool] = {}
+        last_speaker_by_track: Dict[str, str] = {}
         for orig_idx, orig_event, _, ts_prefix in raw_all_entries:
             master_id = sub_to_master.get(orig_idx, orig_idx)
             
@@ -11984,6 +12511,12 @@ class MultimodalTranslator:
                     # Sign Contrast & Visibility Guard (Filar AVT Contrast Invariance)
                     ts_prefix_applied = TypesettingColorMatcher.ensure_sign_contrast(ts_prefix_applied, style=target_style)
 
+            if is_sign_flag:
+                clean_translated_text = _strip_spurious_positioned_sign_parens(
+                    clean_translated_text,
+                    orig_en=getattr(orig_event, "plaintext", None) or orig_event.text or "",
+                    ts_prefix=ts_prefix_applied or ts_prefix or "",
+                )
             if is_sign_flag and (master_id in all_caps_sign_masters or orig_idx in all_caps_sign_masters):
                 clean_translated_text = _uppercase_preserving_ass_tags(clean_translated_text)
             elif not is_sign_flag:
@@ -11993,19 +12526,36 @@ class MultimodalTranslator:
                     ts_prefix_applied or getattr(orig_event, "text", "") or "",
                 )
                 curr_spk = str(translated_speakers.get(master_id) or getattr(orig_event, "name", "") or "").strip()
+                prev_track_spk = last_speaker_by_track.get(curr_track, "")
+                orig_en_line = getattr(orig_event, "plaintext", None) or orig_event.text or ""
+                clean_translated_text = _strip_spurious_leading_ellipsis_on_speaker_change(
+                    clean_translated_text,
+                    orig_en=orig_en_line,
+                    curr_speaker=curr_spk,
+                    prev_speaker=prev_track_spk,
+                )
                 if dropped_prev_clutter or _should_capitalize_after_sentence_end(
                     curr_text=clean_translated_text,
                     curr_speaker=curr_spk,
                     curr_track=curr_track,
                     last_ended_by_track=last_ended_by_track,
                     last_ended_by_speaker=last_ended_by_speaker,
+                    curr_start_ms=int(getattr(orig_event, "start", 0) or 0),
+                    last_end_ms_by_speaker=last_end_ms_by_speaker,
+                    last_ended_ellipsis_by_speaker=last_ended_ellipsis_by_speaker,
+                    orig_en=orig_en_line,
                 ):
                     clean_translated_text = _capitalize_leading_dialogue_char(clean_translated_text)
                 ended_flag = _is_full_sentence_end(clean_translated_text)
+                plain_end = re.sub(r"\{[^}]*\}", "", clean_translated_text or "").replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip().rstrip(" \"'»”)]")
+                ended_ellipsis_flag = plain_end.endswith(("...", "…"))
                 last_ended_by_track[curr_track] = ended_flag
+                last_speaker_by_track[curr_track] = curr_spk
                 spk_key = curr_spk.lower()
                 if spk_key and spk_key not in _GENERIC_CONTINUITY_SPEAKERS:
                     last_ended_by_speaker[spk_key] = ended_flag
+                    last_end_ms_by_speaker[spk_key] = int(getattr(orig_event, "end", 0) or 0)
+                    last_ended_ellipsis_by_speaker[spk_key] = ended_ellipsis_flag
             if not is_sign_flag:
                 dropped_prev_clutter = False
 

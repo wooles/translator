@@ -102,7 +102,8 @@ class WhisperDisambiguator:
     KANJI_PRONOUN_PATTERNS = {
         "私": r"私(?=[はがのもにをと、,\s]|$)",
         "君": r"(?<![\u4e00-\u9fff\u3040-\u30ff])君(?=[はがのもにをと、,\s]|$)",
-        "手前": r"手前(?=[はがも！!…\s、,]|$)"
+        "手前": r"手前(?=[はがも！!…\s、,]|$)",
+        "皆": r"皆(?!無|既|殺)",
     }
 
     @classmethod
@@ -124,14 +125,25 @@ class WhisperDisambiguator:
 
     # --- K2: Liczba mnoga i podwójna adresata (Plural & Dual markers) ---
     DUAL_MARKERS = [
-        "futari", "ふたり", "二人", "futari-tomo", "二人とも", "ryouhou", "両方", "docchi", "どっち"
+        "futari", "ふたり", "二人", "futari-tomo", "二人とも",
+        "ofutari", "futari tomo", "お二人", "おふたり", "ふたりとも",
+        "ryouhou", "両方", "docchi", "どっち"
+    ]
+    THIRD_PERSON_PLURAL_MARKERS = [
+        "koitsura", "aitsura", "soitsura", "karera", "kanojora",
+        "こいつら", "あいつら", "そいつら", "彼ら", "彼女ら",
     ]
     PLURAL_MARKERS = [
-        "tachi", "たち", "達", "omae-ra", "お前ら", "kisama-ra", "貴様ら",
-        "temee-ra", "てめえら", "テメエら", "anta-tachi", "あんたら", "あんたたち",
-        "kimi-tachi", "君たち", "anata-tachi", "あなたたち", "koitsura", "aitsura", "こいつら", "あいつら",
-        "minna", "みんな", "皆", "shokun", "諸君", "zen'in", "全員",
-        "mina-sama", "皆様", "domo", "ども", "共"
+        "omae-tachi", "omaetachi", "お前たち", "お前達",
+        "omae-ra", "omaera", "お前ら",
+        "kisama-tachi", "kisamatachi", "貴様たち", "貴様達",
+        "kisama-ra", "kisamara", "貴様ら",
+        "temee-ra", "temeera", "てめえら", "テメエら",
+        "anta-tachi", "antatachi", "あんたたち", "あんたら",
+        "kimi-tachi", "kimitachi", "君たち", "君達",
+        "anata-tachi", "anatatachi", "あなたたち", "あなた達",
+        "minna", "みんな", "皆", "mina-san", "minasan", "皆さん",
+        "mina-sama", "minasama", "皆様", "shokun", "諸君", "zen'in", "全員",
     ]
 
     # --- K3: Zaimki 1. osoby (Mówca), Cząstki płciowe & Rodzajowe imperatywy ---
@@ -348,12 +360,12 @@ class WhisperDisambiguator:
         # -------------------------------------------------------------
         # K2: Liczba gramatyczna adresata 2. osoby ('you' -> lp. vs lm. vs dual)
         # -------------------------------------------------------------
-        has_dual_jp = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.DUAL_MARKERS)
+        has_dual_jp = any(cls._match_jp_token(m, jp_lower) for m in cls.DUAL_MARKERS)
         has_dual_en = bool(re.search(r"\b(?:both\s+of\s+you|you\s+two|two\s+of\s+you|the\s+two\s+of\s+you)\b", en_lower))
-        has_jp_plural = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.PLURAL_MARKERS)
+        has_jp_plural = any(cls._match_jp_token(m, jp_lower) for m in cls.PLURAL_MARKERS)
         has_collective_vocative = bool(re.search(
-            r"^(?:everyone|everybody|guys|team|class|all of you|ladies and gentlemen|people|soldiers|warriors|troops|men|you guys|you all)[,!\?]|"
-            r"\b(?:you\s+guys|you\s+all)\b|"
+            r"^(?:everyone|everybody|guys|team|class|all of you|ladies and gentlemen|people|soldiers|warriors|troops|men|you guys|you all(?!\s+right\b))[,!\?]|"
+            r"\b(?:you\s+guys|you\s+all(?!\s+right\b)|your\s+futures)\b|"
             r"\b(?:attention everyone|listen up,?\s*(?:everyone|guys|team|all of you|soldiers|men)?)\b|"
             r"\b(?:to all of you|for all of you)\b",
             en_lower

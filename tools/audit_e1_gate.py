@@ -15,6 +15,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 from avt_formatter import is_ass_vector_drawing
+from whisper_disambiguator import WhisperDisambiguator
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -224,6 +225,132 @@ _COLLECTIVE_ADDRESSEE_WORD_RE = re.compile(r"\b(?:grupa|dwie|dwaj|para|wszyscy)\
 _MASC_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łeś|łbyś)\b", re.IGNORECASE)
 _FEM_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łaś|łabyś)\b", re.IGNORECASE)
 _PLURAL_2P_DYAD_VERB_RE = re.compile(r"\b(?:jesteście|[a-ząćęłńóśźż]+(?:liście|łyście|libyście|łybyście))\b", re.IGNORECASE)
+_PL_2P_PAST_COND_RE = re.compile(r"\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}(?:liście|łyście|libyście|łybyście))\b", re.IGNORECASE)
+_PL_2P_PRON_RE = re.compile(
+    r"\b(wy|was|wam|wami|wasz|wasza|wasze|waszych|waszym|waszymi|waszą|waszemu)\b",
+    re.IGNORECASE,
+)
+_PL_2P_PRES_IMP_RE = re.compile(
+    r"\b(jesteście|będziecie|macie|wiecie|chcecie|możecie|musicie|idziecie|robicie|myślicie|widzicie|"
+    r"słyszycie|rozumiecie|znacie|martwicie|boicie|cieszycie|pamiętacie|wybaczcie|spójrzcie|słuchajcie|"
+    r"patrzcie|chodźcie|czekajcie|przestańcie|mówcie|zostawcie|powiedzcie|zróbcie|dajcie|pomóżcie|"
+    r"zadzwońcie|dołączycie|przeniesiecie|pożałujecie|ćwiczycie|kłócicie)\b",
+    re.IGNORECASE,
+)
+_PL_2P_CIE_WHITELIST = frozenset(
+    {
+        "życie",
+        "życiem",
+        "świecie",
+        "mieście",
+        "momencie",
+        "oczywiście",
+        "wreszcie",
+        "nareszcie",
+        "całkowicie",
+        "uczucie",
+        "wyczucie",
+        "odbicie",
+        "krycie",
+        "ukrycie",
+        "odkrycie",
+        "bycie",
+        "picie",
+        "bicie",
+        "mycie",
+        "szycie",
+        "tycie",
+        "wycie",
+        "sparcie",
+        "otwarcie",
+        "starcie",
+        "oparcie",
+        "przecięcie",
+        "zajęcie",
+        "zdjęcie",
+        "pojęcie",
+        "przyjęcie",
+    }
+)
+_EN_2P_PL_DUAL_EVIDENCE_RE = re.compile(
+    r"\b(?:you\s+guys|you\s+all(?!\s+right\b)|you['’](?:d|ll|re|ve)\s+all(?!\s+right\b)|y['’]?all|all\s+of\s+you|"
+    r"everyone|everybody|you\s+(?:two|three|four|five|six|seven|eight|nine|ten|\d+)|"
+    r"both\s+of\s+you|two\s+of\s+you|the\s+two\s+of\s+you|your\s+futures|your\s+parents|"
+    r"ladies|gentlemen|folks|comrades|first[- ]years|second[- ]years|third[- ]years|hey\s+(?:there,?\s+)?all|"
+    r"every\s+single\s+one\s+of\s+you)\b|\bguys\s*[,!?]|^(?:guys|team|class)\b",
+    re.IGNORECASE,
+)
+_COLLECTIVE_TARGET_RE = re.compile(
+    r"\b(?:grupa|dwie|dwaj|para|futari|wszyscy|players|members|students|guards|soldiers|troops|team|class|"
+    r"folks|friends|teammates|seniors|juniors)\b",
+    re.IGNORECASE,
+)
+_SD_TURN_REPR_RE = re.compile(
+    r"speaker='([^']*)'.*?events=(\d+)\s+duration=(\d+)ms\s+target='([^']*)'\s+gender='([^']*)'\s+conf=([0-9.]+)\s+number='([^']*)'\s+plural=(True|False)"
+)
+
+
+def _parse_scene_discourse_turn_slots(turns: List[Any]) -> List[Dict[str, Any]]:
+    slots: List[Dict[str, Any]] = []
+    for item in turns or []:
+        if isinstance(item, dict):
+            ev_c = max(1, int(item.get("events", 1) or 1))
+            parsed = {
+                "speaker": str(item.get("speaker") or "").strip(),
+                "target": str(item.get("target") or item.get("target_speaker") or "").strip(),
+                "gender": str(item.get("gender") or item.get("target_gender") or "").strip().upper(),
+                "conf": float(item.get("conf", item.get("target_confidence", 0.0)) or 0.0),
+                "number": str(item.get("number") or "SINGULAR").strip().upper(),
+                "plural": bool(item.get("plural", False)),
+                "line_id": item.get("line_id"),
+                "line_ids": item.get("line_ids"),
+            }
+            if parsed["line_ids"] and isinstance(parsed["line_ids"], list):
+                for lid_v in parsed["line_ids"]:
+                    slots.append({**parsed, "line_id": lid_v})
+            else:
+                for _ in range(ev_c):
+                    slots.append(parsed)
+        elif isinstance(item, str):
+            m = _SD_TURN_REPR_RE.search(item)
+            if m:
+                ev_c = max(1, int(m.group(2)))
+                parsed = {
+                    "speaker": m.group(1).strip(),
+                    "target": m.group(4).strip(),
+                    "gender": m.group(5).strip().upper(),
+                    "conf": float(m.group(6)),
+                    "number": m.group(7).strip().upper(),
+                    "plural": (m.group(8) == "True"),
+                    "line_id": None,
+                    "line_ids": None,
+                }
+                for _ in range(ev_c):
+                    slots.append(parsed)
+    return slots
+
+
+def _find_matched_2p_pl_token(pl_clean_no_quotes: str) -> Optional[str]:
+    if not pl_clean_no_quotes:
+        return None
+    for pat in (_PL_2P_PAST_COND_RE, _PL_2P_PRES_IMP_RE, _PL_2P_PRON_RE):
+        for m in pat.finditer(pl_clean_no_quotes):
+            tok = m.group(1)
+            if tok.lower() not in _PL_2P_CIE_WHITELIST:
+                return tok
+    return None
+
+
+def _has_2p_pl_or_dual_cues(en_txt: str, jp_txt: str) -> bool:
+    en_clean = _ASS_BLOCK_RE.sub(" ", str(en_txt or "")).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    if _EN_2P_PL_DUAL_EVIDENCE_RE.search(en_clean):
+        return True
+    jp_low = str(jp_txt or "").lower()
+    if jp_low:
+        for mk in (WhisperDisambiguator.PLURAL_MARKERS + WhisperDisambiguator.DUAL_MARKERS):
+            if WhisperDisambiguator._match_jp_token(mk, jp_low):
+                return True
+    return False
 
 _SEQ_TIME_RANGE_RE = re.compile(r"^\s*(\d{1,2}):(\d{2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2}):(\d{2})\s*$")
 _NON_VIRILE_1P_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyśmy|łybyśmy)\b", re.IGNORECASE)
@@ -623,6 +750,7 @@ def evaluate_episode_e1(
     retry_count = 0
     pricing_net_pln: Optional[float] = None
     pricing_savings_ratio: Optional[float] = None
+    scene_discourse_turns_raw: List[Any] = []
 
     for rec in events:
         stage = rec.get("stage", "")
@@ -720,6 +848,9 @@ def evaluate_episode_e1(
             sd_sum = payload.get("episode_scene_genders_summary") or {}
             if "anonymous_ratio" in sd_sum and sd_sum["anonymous_ratio"] is not None:
                 anonymous_ratio = float(sd_sum["anonymous_ratio"])
+            turns_raw = payload.get("turns") or []
+            if isinstance(turns_raw, list):
+                scene_discourse_turns_raw.extend(turns_raw)
         elif stage == "acoustics_whisper":
             bid = payload.get("batch_id", rec.get("batch_id"))
             speaker_tags = (payload.get("f0_metrics") or {}).get("speaker_tags") or {}
@@ -743,6 +874,30 @@ def evaluate_episode_e1(
             tr_pl_txt = str(le.get("linter_pl") or le.get("phase2_pl") or le.get("phase1_pl") or "")
             if _is_isolated_paralinguistic_clutter(orig_en_txt, tr_pl_txt, is_sign=False):
                 dropped_clutter_count += 1
+
+    sd_turn_slots = _parse_scene_discourse_turn_slots(scene_discourse_turns_raw)
+    sd_turn_by_lid: Dict[int, Dict[str, Any]] = {}
+    if sd_turn_slots:
+        explicit_mapped = False
+        for sl in sd_turn_slots:
+            if sl.get("line_id") is not None:
+                try:
+                    sd_turn_by_lid[int(sl["line_id"])] = sl
+                    explicit_mapped = True
+                except (TypeError, ValueError):
+                    pass
+        if not explicit_mapped:
+            sorted_le_lids = sorted(line_evolutions.keys())
+            if sorted_le_lids and len(sd_turn_slots) == len(sorted_le_lids):
+                for lid_k, sl in zip(sorted_le_lids, sd_turn_slots):
+                    sd_turn_by_lid[lid_k] = sl
+            elif pl_dialogues and len(sd_turn_slots) == len(pl_dialogues):
+                for idx_k, sl in enumerate(sd_turn_slots):
+                    sd_turn_by_lid[idx_k] = sl
+            elif sorted_le_lids:
+                for pos_k, lid_k in enumerate(sorted_le_lids):
+                    if pos_k < len(sd_turn_slots):
+                        sd_turn_by_lid[lid_k] = sd_turn_slots[pos_k]
 
     srt_split_extra = 0
     srt_dedup_extra = g2_srt_dups_merged
@@ -1259,9 +1414,18 @@ def evaluate_episode_e1(
         has_known_pair = is_known_actor and prev_is_known
         is_b2_ellipsis_gap = bool(
             prev_tr_state.get("ended_ellipsis")
-            and (int(ev.start) - int(prev_tr_state.get("end_ms", ev.start)) > 1000)
             and en_starts_new
-            and ((not has_known_pair) or (prev_actor_low != actor_low))
+            and (
+                (
+                    (int(ev.start) - int(prev_tr_state.get("end_ms", ev.start)) > 1000)
+                    and ((not has_known_pair) or (prev_actor_low != actor_low))
+                )
+                or (
+                    has_known_pair
+                    and (prev_actor_low == actor_low)
+                    and (int(ev.start) - int(prev_tr_state.get("end_ms", ev.start)) > 8000)
+                )
+            )
         )
         is_k10_channel_switch = bool(
             (not is_curr_mono)
@@ -1492,6 +1656,101 @@ def evaluate_episode_e1(
                             "detail": f"Japanese honorific suffix '{m_hon.group(1)}' leaked with --no-honorifics in ASS#{ass_idx}.",
                         }
                     )
+
+            # Rule 4 (12.3.2 #9c): NUMBER_2P_MISMATCH (AMBER-SPOT)
+            matched_2p_pl = _find_matched_2p_pl_token(pl_clean_no_quotes) if not is_curr_mono else None
+            if matched_2p_pl:
+                le_lid = int(le_entry.get("line_id")) if (le_entry and le_entry.get("line_id") is not None) else lid
+                sd_curr = sd_turn_by_lid.get(le_lid) or sd_turn_by_lid.get(lid)
+                singular_target_lbl: Optional[str] = None
+                if sd_curr is not None:
+                    sd_num = str(sd_curr.get("number") or "").upper()
+                    sd_pl = bool(sd_curr.get("plural", False))
+                    sd_conf = float(sd_curr.get("conf", 0.0) or 0.0)
+                    sd_tgt = str(sd_curr.get("target") or "").strip()
+                    if (
+                        sd_num == "SINGULAR"
+                        and not sd_pl
+                        and sd_conf >= 0.80
+                        and sd_tgt
+                        and sd_tgt.upper() not in ("UNSPECIFIED", "NONE", "UNKNOWN")
+                        and not _COLLECTIVE_TARGET_RE.search(sd_tgt)
+                    ):
+                        singular_target_lbl = sd_tgt
+
+                if singular_target_lbl is None and tel_curr:
+                    m_adr_num = _ADDRESSEE_GENDER_RE.search(tel_curr)
+                    if m_adr_num:
+                        adr_cand = m_adr_num.group(1).strip()
+                        has_grp_marker = ("GRUPA_2OS_LM:" in tel_curr_up) or bool(_COLLECTIVE_TARGET_RE.search(adr_cand)) or bool(_COLLECTIVE_ADDRESSEE_WORD_RE.search(adr_cand))
+                        obs13c_raw = None
+                        if le_entry:
+                            nm = le_entry.get("notes_meta") or {}
+                            obs13c_raw = nm.get("obs13c_target_conf")
+                            if obs13c_raw is None:
+                                obs13c_raw = le_entry.get("obs13c_target_conf") if le_entry.get("obs13c_target_conf") is not None else le_entry.get("target_conf")
+                        try:
+                            obs13c_val = float(obs13c_raw) if obs13c_raw is not None else 0.0
+                        except (TypeError, ValueError):
+                            obs13c_val = 0.0
+                        if not has_grp_marker and obs13c_val >= 0.85:
+                            singular_target_lbl = adr_cand
+
+                if singular_target_lbl is not None:
+                    act_base = re.split(r"[/\\(]", actor_low)[0].strip()
+                    tgt_base = re.split(r"[/\\(]", singular_target_lbl.strip().lower())[0].strip()
+                    if act_base and tgt_base and (
+                        act_base == tgt_base
+                        or tgt_base.startswith(act_base + " ")
+                        or act_base.startswith(tgt_base + " ")
+                    ):
+                        singular_target_lbl = None
+
+                if singular_target_lbl is not None:
+                    jp_curr = str((le_entry.get("jp_audio") or le_entry.get("whisper_text") or "") if le_entry else "")
+                    ass_en_curr = (
+                        en_dialogues[lid].text
+                        if len(pl_dialogues) == len(en_dialogues) and 0 <= lid < len(en_dialogues)
+                        else ""
+                    )
+                    excluded_by_cues = (
+                        _has_2p_pl_or_dual_cues(en_raw_curr, jp_curr)
+                        or _has_2p_pl_or_dual_cues(ass_en_curr, "")
+                    )
+                    if not excluded_by_cues and is_known_actor:
+                        for n_off in (-1, 1):
+                            n_lid = lid + n_off
+                            if not (0 <= n_lid < len(pl_dialogues)):
+                                continue
+                            n_ev = pl_dialogues[n_lid]
+                            n_le = aligned_le_map.get(n_lid) or line_evolutions.get(n_lid)
+                            if _is_sign_or_song_event(n_ev, n_le):
+                                continue
+                            n_actor = str((n_le.get("actor") if n_le else None) or getattr(n_ev, "name", "") or "").strip().lower()
+                            if n_actor != actor_low:
+                                continue
+                            gap_ms = (int(ev.start) - int(n_ev.end)) if n_off < 0 else (int(n_ev.start) - int(ev.end))
+                            if gap_ms > 4500:
+                                continue
+                            n_en = str((n_le.get("en_text") if n_le else None) or (en_dialogues[n_lid].text if len(pl_dialogues) == len(en_dialogues) and n_lid < len(en_dialogues) else "") or "")
+                            n_ass_en = en_dialogues[n_lid].text if len(pl_dialogues) == len(en_dialogues) and 0 <= n_lid < len(en_dialogues) else ""
+                            n_jp = str((n_le.get("jp_audio") or n_le.get("whisper_text") or "") if n_le else "")
+                            if _has_2p_pl_or_dual_cues(n_en, n_jp) or _has_2p_pl_or_dual_cues(n_ass_en, ""):
+                                excluded_by_cues = True
+                                break
+                    if not excluded_by_cues:
+                        amber_flags.append(
+                            {
+                                "code": "NUMBER_2P_MISMATCH",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": f"ASS#{ass_idx} ({actor or 'unknown'} -> {singular_target_lbl}): {matched_2p_pl!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                "detail": (
+                                    f"2nd-person plural form '{matched_2p_pl}' used for SINGULAR addressee "
+                                    f"'{singular_target_lbl}' in ASS#{ass_idx} without EN/JP 2P-PL or DUAL evidence."
+                                ),
+                            }
+                        )
 
     if red_flags or len(amber_flags) >= 4:
         status = "RED"
