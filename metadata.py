@@ -7,6 +7,7 @@ import re
 import json
 import urllib.request
 import urllib.parse
+import urllib.error
 import unicodedata
 import os
 import time
@@ -788,23 +789,330 @@ def _normalize_franchise_slug(text: str) -> str:
     return re.sub(r"[-\s_]+", "_", clean)
 
 
+_UNRESOLVABLE_TECHNICAL_TOKENS = frozenset({
+    "sign", "signs", "title", "titles", "eptitle", "caption", "captions", "text", "txt",
+    "screen", "board", "card", "op", "ed", "song", "lyrics", "sfx", "se", "note", "notes",
+    "staff", "credits", "unknown", "unspecified", "none", "all", "both", "everyone",
+    "everybody", "crowd", "mob", "audience", "spectators", "voices", "voice", "narrator",
+    "announcer", "commentator", "radio", "tv", "news", "system", "pa", "speaker",
+    "offscreen", "flashback",
+})
+
+_UNRESOLVABLE_ROLE_TOKENS = frozenset({
+    "umpire", "umpires", "referee", "referees", "coach", "coaches", "manager", "managers",
+    "player", "players", "teammate", "teammates", "batter", "batters", "pitcher", "pitchers",
+    "catcher", "catchers", "captain", "captains", "member", "members", "student", "students",
+    "teacher", "teachers", "doctor", "doctors", "nurse", "nurses", "guard", "guards",
+    "soldier", "soldiers", "knight", "knights", "warrior", "warriors", "villager", "villagers",
+    "citizen", "citizens", "passerby", "passersby", "merchant", "merchants", "clerk", "clerks",
+    "waiter", "waiters", "waitress", "waitresses", "receptionist", "reporter", "reporters",
+    "host", "hosts", "driver", "drivers", "pilot", "pilots", "officer", "officers",
+    "policeman", "policemen", "detective", "detectives", "thug", "thugs", "bandit", "bandits",
+    "assassin", "assassins", "boss", "leader", "leaders", "king", "queen", "prince",
+    "princess", "lord", "lady", "servant", "servants", "maid", "maids", "butler",
+    "man", "men", "woman", "women", "boy", "boys", "girl", "girls", "kid", "kids",
+    "child", "children", "guy", "guys", "stranger", "strangers", "person", "people",
+    "group", "team", "class", "enemy", "enemies", "monster", "monsters", "dragon",
+    "goblin", "slime", "npc", "npcs", "rookie", "rookies", "senior", "seniors",
+    "junior", "juniors", "first-year", "first-years", "second-year", "second-years",
+    "third-year", "third-years", "fan", "fans", "spectator", "parent", "parents",
+})
+
+_UNRESOLVABLE_PLURAL_SUFFIX_ROLES = frozenset({
+    "players", "members", "students", "teammates", "guards", "soldiers", "knights",
+    "warriors", "villagers", "citizens", "enemies", "crowd", "voices", "kids", "boys",
+    "girls", "men", "women", "guys", "people", "teachers", "coaches", "batters",
+    "pitchers", "catchers", "spectators", "fans", "thugs", "bandits", "servants",
+    "maids", "officers", "staff", "credits", "umpires", "referees", "reporters",
+})
+
+_UNRESOLVABLE_ROLE_MODIFIERS = frozenset({
+    "old", "young", "elderly", "enemy", "team", "school", "little", "big", "tall", "short",
+    "head", "chief", "assistant", "senior", "junior", "rival", "opposing", "other",
+    "another", "random", "masked", "male", "female", "angry", "scared", "crying",
+    "first-year", "second-year", "third-year",
+})
+
+_ALL_UNRESOLVABLE_TOKENS = _UNRESOLVABLE_TECHNICAL_TOKENS | _UNRESOLVABLE_ROLE_TOKENS
+
+
+def is_unresolvable_role(name: str) -> bool:
+    """
+    Deterministyczny pre-filtr ról bezimiennych, technicznych, numerowanych i zbiorowych.
+    Zwraca True wyłącznie dla etykiet pomijanych przed zapytaniami HTTP AniList.
+    """
+    if not name or not isinstance(name, str):
+        return True
+    raw = name.strip()
+    if not raw:
+        return True
+
+    # Strip a single trailing monologue/channel marker (/I, /i, \I, \i) before multi-speaker check
+    cleaned = re.sub(r"[/\\](?:i|italic|italics|thought|thoughts|internal)$", "", raw, flags=re.IGNORECASE).strip()
+    if not cleaned:
+        return True
+
+    # Multi-speaker or technical separator labels (a/b, player a; b, a & b, a + b, a, b)
+    if any(sep in cleaned for sep in ("/", "\\", ";", "&", "+", ",")):
+        return True
+
+    alpha_chars = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\u3040-\u30ff\u4e00-\u9fff]", cleaned)
+    if len(alpha_chars) < 2:
+        return True
+
+    cleaned_low = normalize_ascii_diacritics(cleaned).lower()
+    cleaned_low = re.sub(r"\s+", " ", cleaned_low).strip()
+    if not cleaned_low:
+        return True
+
+    # Direct match against technical or unnamed role tokens
+    if cleaned_low in _ALL_UNRESOLVABLE_TOKENS:
+        return True
+
+    # Numbered extras ending with digits (player 1, guard 2, npc 3)
+    if re.search(r"(?:^|\s)\d{1,3}$", cleaned):
+        return True
+
+    # Lettered extras ending with space + single letter (teammate a, student b, batter a)
+    m_letter = re.match(r"^(.+?)\s+([A-Za-z])$", cleaned)
+    if m_letter:
+        prefix_part = m_letter.group(1).strip()
+        letter_part = m_letter.group(2)
+        prefix_low = normalize_ascii_diacritics(prefix_part).lower()
+        prefix_tokens = prefix_low.split()
+        if (
+            letter_part.isupper()
+            or prefix_low in _ALL_UNRESOLVABLE_TOKENS
+            or (prefix_tokens and prefix_tokens[-1] in _ALL_UNRESOLVABLE_TOKENS)
+        ):
+            return True
+
+    # Leading role modifier + unnamed role core (old man, enemy guard, team coach), keeping named prefixes
+    tokens = cleaned_low.split()
+    if len(tokens) >= 2:
+        if tokens[-1] in _UNRESOLVABLE_PLURAL_SUFFIX_ROLES:
+            return True
+        idx_mod = 0
+        while idx_mod < len(tokens) - 1 and tokens[idx_mod] in _UNRESOLVABLE_ROLE_MODIFIERS:
+            idx_mod += 1
+        core_phrase = " ".join(tokens[idx_mod:])
+        if core_phrase in _ALL_UNRESOLVABLE_TOKENS:
+            return True
+        if all(t in _ALL_UNRESOLVABLE_TOKENS or t in _UNRESOLVABLE_ROLE_MODIFIERS for t in tokens):
+            return True
+
+    # Deferred check against series_memory.is_generic_actor_or_category
+    try:
+        from series_memory import is_generic_actor_or_category
+        if is_generic_actor_or_category(cleaned):
+            return True
+    except Exception:
+        pass
+
+    return False
+
+
 class ExternalGenderResolver:
     """
-    Zarzadza zewnetrzna weryfikacja tozsamosci ontologicznej postaci (AniList Character GraphQL)
-    z ochrona franczyzy (Franchise Matching Guard) oraz buforem dyskowym .external_character_cache.json.
+    Zarzadza zewnetrzna weryfikacja tozsamosci ontologicznej postaci (AniList Page.characters GraphQL)
+    z pre-filtrem rol bezimiennych, pierwszenstwem lokalnej obsady anilist_meta, ochrona franczyzy
+    (Franchise Matching Guard) oraz buforem dyskowym .external_character_cache.json.
     """
     _LOCK = threading.Lock()
     _MEMORY_CACHE: Optional[Dict[str, Any]] = None
+    _LOCAL_ANILIST_CAST: Dict[str, List[Dict[str, Any]]] = {}
     _FAILURES: int = 0
     _CIRCUIT_OPEN: bool = False
     CACHE_FILE: Path = Path(__file__).resolve().parent / "series_memory" / ".external_character_cache.json"
 
     @classmethod
-    def reset_circuit_breaker(cls) -> None:
-        """Resetuje stan wylacznika awaryjnego (Circuit Breaker)."""
+    def is_unresolvable_role(cls, name: str) -> bool:
+        """Deleguje do deterministycznego pre-filtra ról bezimiennych/technicznych."""
+        return is_unresolvable_role(name)
+
+    @classmethod
+    def reset_circuit_breaker(cls, clear_local_cast: bool = False) -> None:
+        """Resetuje stan wylacznika awaryjnego (Circuit Breaker) i opcjonalnie lokalna obsade RAM."""
         with cls._LOCK:
             cls._FAILURES = 0
             cls._CIRCUIT_OPEN = False
+            if clear_local_cast:
+                cls._LOCAL_ANILIST_CAST.clear()
+
+    @classmethod
+    def register_local_cast(cls, series_slug: str, characters: List[Dict[str, Any]]) -> None:
+        """Rejestruje lokalna obsade z anilist_meta wylacznie w pamieci RAM (Zero-Cosmetic)."""
+        if not isinstance(characters, list) or not characters:
+            return
+        cast_key = _normalize_franchise_slug(series_slug) if series_slug else ""
+        clean_chars = [dict(c) for c in characters if isinstance(c, dict)]
+        if not clean_chars:
+            return
+        with cls._LOCK:
+            cls._LOCAL_ANILIST_CAST[cast_key] = clean_chars
+
+    @staticmethod
+    def _normalize_gender_token(raw_val: Any) -> Optional[str]:
+        if not raw_val:
+            return None
+        s = str(raw_val).strip().lower()
+        if not s:
+            return None
+        if any(k in s for k in ("female", "feminine", "woman", "girl", "kobieta", "dziewczyna")):
+            return "FEMALE"
+        if any(k in s for k in ("male", "masculine", "man", "boy", "mężczyzna", "mezczyzna", "chłopak", "chlopak")):
+            return "MALE"
+        return None
+
+    @classmethod
+    def _resolve_from_local_cast(
+        cls,
+        character_name: str,
+        series_slug: str = "",
+        local_cast: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[str]:
+        """
+        Rozstrzyga plec postaci z lokalnej obsady anilist_meta (RAM-only, 0 HTTP).
+        Krok 1: dokladne dopasowanie nazwy lub aliasu.
+        Krok 2: jednoznaczne dopasowanie pojedynczego tokenu (len >= 3) bez konfliktu plci.
+        """
+        if not character_name or not isinstance(character_name, str):
+            return None
+        q_raw = re.sub(r"[/\\](?:i|italic|italics|thought|thoughts|internal)$", "", character_name.strip(), flags=re.IGNORECASE).strip()
+        q_norm = normalize_ascii_diacritics(q_raw).lower()
+        q_norm = re.sub(r"\s+", " ", q_norm).strip()
+        if not q_norm:
+            return None
+
+        cast_entries: List[Dict[str, Any]] = []
+        if isinstance(local_cast, list) and local_cast:
+            cast_entries.extend(c for c in local_cast if isinstance(c, dict))
+
+        norm_s = _normalize_franchise_slug(series_slug) if series_slug else ""
+        compact_s = norm_s.replace("_", "")
+        with cls._LOCK:
+            if norm_s:
+                if norm_s in cls._LOCAL_ANILIST_CAST:
+                    cast_entries.extend(cls._LOCAL_ANILIST_CAST[norm_s])
+                else:
+                    for cast_key, c_list in cls._LOCAL_ANILIST_CAST.items():
+                        if not cast_key:
+                            continue
+                        compact_k = cast_key.replace("_", "")
+                        if (
+                            norm_s in cast_key
+                            or cast_key in norm_s
+                            or (compact_s and compact_k and (compact_s in compact_k or compact_k in compact_s))
+                        ):
+                            cast_entries.extend(c_list)
+            elif "" in cls._LOCAL_ANILIST_CAST and not cast_entries:
+                cast_entries.extend(cls._LOCAL_ANILIST_CAST[""])
+
+        if not cast_entries:
+            return None
+
+        exact_genders: set = set()
+        token_matches: List[Tuple[str, Optional[str]]] = []
+        is_single_token_query = (" " not in q_norm) and (len(q_norm) >= 3)
+
+        for entry in cast_entries:
+            names_for_entry: List[str] = []
+            raw_name = entry.get("name")
+            if isinstance(raw_name, dict):
+                for nf in (raw_name.get("full"), raw_name.get("userPreferred"), raw_name.get("native")):
+                    if nf and isinstance(nf, str):
+                        names_for_entry.append(nf)
+                alts = raw_name.get("alternative")
+                if isinstance(alts, list):
+                    names_for_entry.extend(a for a in alts if isinstance(a, str) and a.strip())
+            elif isinstance(raw_name, str) and raw_name.strip():
+                names_for_entry.append(raw_name)
+
+            aliases = entry.get("aliases")
+            if isinstance(aliases, list):
+                names_for_entry.extend(a for a in aliases if isinstance(a, str) and a.strip())
+
+            if not names_for_entry:
+                continue
+
+            entry_gender = None
+            for g_cand in (entry.get("gender_raw"), entry.get("gender"), entry.get("grammatical_gender")):
+                entry_gender = cls._normalize_gender_token(g_cand)
+                if entry_gender:
+                    break
+
+            entry_canon_id = normalize_ascii_diacritics(names_for_entry[0]).lower().strip()
+            entry_exact_hit = False
+            entry_token_hit = False
+            for nm in names_for_entry:
+                nm_norm = re.sub(r"\s+", " ", normalize_ascii_diacritics(nm).lower()).strip()
+                if not nm_norm:
+                    continue
+                if nm_norm == q_norm:
+                    entry_exact_hit = True
+                if is_single_token_query:
+                    nm_tokens = re.findall(r"[a-z0-9'-]+", nm_norm)
+                    if q_norm in nm_tokens:
+                        entry_token_hit = True
+
+            if entry_exact_hit and entry_gender:
+                exact_genders.add(entry_gender)
+            if entry_token_hit:
+                token_matches.append((entry_canon_id, entry_gender))
+
+        if exact_genders:
+            return next(iter(exact_genders)) if len(exact_genders) == 1 else None
+
+        if is_single_token_query and token_matches:
+            # Deduplicate identical character entries (e.g. passed in both local_cast and _LOCAL_ANILIST_CAST)
+            by_char: Dict[str, set] = {}
+            for cid, g_val in token_matches:
+                by_char.setdefault(cid, set())
+                if g_val:
+                    by_char[cid].add(g_val)
+            all_resolved: set = set()
+            for g_set in by_char.values():
+                if not g_set:
+                    # Unknown gender on a distinct matching cast member -> refuse to guess
+                    return None
+                all_resolved.update(g_set)
+            if len(all_resolved) == 1:
+                return next(iter(all_resolved))
+
+        return None
+
+    @staticmethod
+    def _matches_franchise(media_nodes: List[Any], s_low: str) -> bool:
+        """Franchise Matching Guard: akceptuje wynik wyłącznie przy zgodności z franczyzą s_low."""
+        if not s_low:
+            return True
+        norm_slug = _normalize_franchise_slug(s_low)
+        compact_slug = norm_slug.replace("_", "")
+        stop_tokens = {"no", "ga", "wo", "wa", "to", "de", "ni", "ii", "the", "2nd", "season", "part"}
+        slug_tokens = set(norm_slug.split("_")) - stop_tokens
+        for node in media_nodes or []:
+            if not isinstance(node, dict):
+                continue
+            title_obj = node.get("title") or {}
+            titles = [
+                title_obj.get("romaji", ""),
+                title_obj.get("english", ""),
+            ]
+            for t in titles:
+                if not t:
+                    continue
+                norm_t = _normalize_franchise_slug(t)
+                compact_t = norm_t.replace("_", "")
+                t_tokens = set(norm_t.split("_")) - stop_tokens
+                if (
+                    norm_slug in norm_t
+                    or norm_t in norm_slug
+                    or (compact_slug and compact_t and (compact_slug in compact_t or compact_t in compact_slug))
+                ):
+                    return True
+                if slug_tokens and (slug_tokens.issubset(t_tokens) or len(slug_tokens & t_tokens) >= max(1, int(len(slug_tokens) * 0.5))):
+                    return True
+        return False
 
     @classmethod
     def _load_cache(cls) -> Dict[str, Any]:
@@ -949,10 +1257,17 @@ class ExternalGenderResolver:
     def resolve_character_gender(
         cls,
         character_name: str,
-        series_slug: str = ""
+        series_slug: str = "",
+        local_cast: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[str]:
         """
-        Weryfikuje plec postaci przez AniList GraphQL z rygorem Franchise Matching Guard.
+        Weryfikuje plec postaci z zachowaniem kolejnosci:
+        1. Flaga ENABLE_EXTERNAL_GENDER_RESOLVER,
+        2. Pre-filtr rol bezimiennych/technicznych (0 HTTP, 0 cache, 0 failures),
+        3. Lokalna obsada anilist_meta w RAM (0 HTTP),
+        4. Cache RAM / dyskowy,
+        5. AniList GraphQL Page.characters (z HTTP 404 poza Circuit Breakerem i kompatybilnoscia legacy Character),
+        6. Lokalny fallback leksykonow fansuberskich.
         Zwraca 'FEMALE', 'MALE' lub None.
         """
         if not character_name or not isinstance(character_name, str):
@@ -963,10 +1278,29 @@ class ExternalGenderResolver:
         if env_val not in ("true", "1", "yes"):
             return None
 
-        clean_c = character_name.strip()
+        # Pre-filtr rol bezimiennych/technicznych/zbiorowych (0 HTTP, 0 cache, 0 _FAILURES)
+        if cls.is_unresolvable_role(character_name):
+            return None
+
+        clean_c = re.sub(r"[/\\](?:i|italic|italics|thought|thoughts|internal)$", "", character_name.strip(), flags=re.IGNORECASE).strip()
+        if not clean_c:
+            return None
+
         c_low = clean_c.lower()
         s_low = (series_slug or "").strip().lower()
         cache_key = f"{c_low}::{s_low}" if s_low else c_low
+
+        # Pierwszenstwo lokalnej obsady anilist_meta w RAM (0 HTTP)
+        local_cast_g = cls._resolve_from_local_cast(clean_c, series_slug=s_low, local_cast=local_cast)
+        if local_cast_g in ("FEMALE", "MALE"):
+            cache = cls._load_cache()
+            with cls._LOCK:
+                cache[cache_key] = {
+                    "gender": local_cast_g,
+                    "source": "anilist_meta_local_cast",
+                    "timestamp": time.time(),
+                }
+            return local_cast_g
 
         cache = cls._load_cache()
         if cache_key in cache:
@@ -992,11 +1326,13 @@ class ExternalGenderResolver:
 
         query = """
         query ($search: String) {
-          Character (search: $search) {
-            name { full native alternative }
-            gender
-            media (sort: [FAVOURITES_DESC], page: 1, perPage: 5) {
-              nodes { title { romaji english } }
+          Page(page: 1, perPage: 10) {
+            characters(search: $search) {
+              name { full native alternative }
+              gender
+              media(sort: [FAVOURITES_DESC], page: 1, perPage: 5) {
+                nodes { title { romaji english } }
+              }
             }
           }
         }
@@ -1016,6 +1352,46 @@ class ExternalGenderResolver:
                 data = json.loads(resp.read().decode("utf-8"))
                 with cls._LOCK:
                     cls._FAILURES = 0
+        except urllib.error.HTTPError as http_err:
+            if http_err.code == 404:
+                logger.debug(f"[ExternalGenderResolver] Brak wpisu AniList (HTTP 404 — poza Circuit Breakerem) dla '{clean_c}'")
+                local_g = cls._resolve_from_local_fansub_lexicons(clean_c, s_low) or cls._fallback_lookup_in_fansub_lexicons(clean_c)
+                if local_g:
+                    with cls._LOCK:
+                        cls._MEMORY_CACHE[cache_key] = {
+                            "gender": local_g,
+                            "source": "local_fansub_lexicon",
+                            "timestamp": time.time()
+                        }
+                        cls._save_cache()
+                    return local_g
+                with cls._LOCK:
+                    cls._MEMORY_CACHE[cache_key] = {
+                        "gender": None,
+                        "reason": "not_found_404",
+                        "timestamp": time.time()
+                    }
+                    cls._save_cache()
+                return None
+
+            with cls._LOCK:
+                cls._FAILURES += 1
+                if cls._FAILURES >= 3:
+                    cls._CIRCUIT_OPEN = True
+                    logger.warning(f"[ExternalGenderResolver] Wylacznik awaryjny aktywny po 3 bledach: {http_err}")
+                else:
+                    logger.debug(f"[ExternalGenderResolver] Blad HTTP {http_err.code} dla '{clean_c}': {http_err}")
+            local_g = cls._resolve_from_local_fansub_lexicons(clean_c, s_low) or cls._fallback_lookup_in_fansub_lexicons(clean_c)
+            if local_g:
+                with cls._LOCK:
+                    cls._MEMORY_CACHE[cache_key] = {
+                        "gender": local_g,
+                        "source": "local_fansub_lexicon",
+                        "timestamp": time.time()
+                    }
+                    cls._save_cache()
+                return local_g
+            return None
         except Exception as e:
             with cls._LOCK:
                 cls._FAILURES += 1
@@ -1036,8 +1412,15 @@ class ExternalGenderResolver:
                 return local_g
             return None
 
-        char_data = data.get("data", {}).get("Character")
-        if not char_data or not isinstance(char_data, dict):
+        payload_data = data.get("data") or {}
+        page_chars = (payload_data.get("Page") or {}).get("characters")
+        if isinstance(page_chars, list):
+            candidates = [c for c in page_chars if isinstance(c, dict)]
+        else:
+            single_char = payload_data.get("Character")
+            candidates = [single_char] if isinstance(single_char, dict) else []
+
+        if not candidates:
             local_g = cls._resolve_from_local_fansub_lexicons(clean_c, s_low) or cls._fallback_lookup_in_fansub_lexicons(clean_c)
             if local_g:
                 with cls._LOCK:
@@ -1053,53 +1436,55 @@ class ExternalGenderResolver:
                 cls._save_cache()
             return None
 
-        # Franchise Matching Guard: Wynik jest akceptowany wylacznie wtedy, gdy przynajmniej jeden
-        # tytul z media.nodes po znormalizowaniu odpowiada slugowi biezacej serii.
-        media_nodes = char_data.get("media", {}).get("nodes", []) or []
-        franchise_matched = False
-        if not s_low:
-            franchise_matched = True
-        else:
-            norm_slug = _normalize_franchise_slug(s_low)
-            stop_tokens = {"no", "ga", "wo", "wa", "to", "de", "ni", "ii", "the", "2nd", "season", "part"}
-            slug_tokens = set(norm_slug.split("_")) - stop_tokens
-            for node in media_nodes:
-                titles = [
-                    node.get("title", {}).get("romaji", ""),
-                    node.get("title", {}).get("english", "")
-                ]
-                for t in titles:
-                    if not t:
-                        continue
-                    norm_t = _normalize_franchise_slug(t)
-                    t_tokens = set(norm_t.split("_")) - stop_tokens
-                    if norm_slug in norm_t or norm_t in norm_slug:
-                        franchise_matched = True
-                        break
-                    if slug_tokens and (slug_tokens.issubset(t_tokens) or len(slug_tokens & t_tokens) >= max(1, int(len(slug_tokens) * 0.5))):
-                        franchise_matched = True
-                        break
-                if franchise_matched:
-                    break
-
-        if not franchise_matched:
-            logger.debug(f"[ExternalGenderResolver] Odrzucono postac '{clean_c}' (brak zgodnosci z franczyza '{s_low}')")
-            with cls._LOCK:
-                cls._MEMORY_CACHE[cache_key] = {"gender": None, "timestamp": time.time(), "reason": "franchise_mismatch"}
-                cls._save_cache()
+        def _extract_cand_gender(c_obj: Dict[str, Any]) -> Optional[str]:
+            rg = (c_obj.get("gender") or "").strip().lower()
+            if rg in ("female", "woman", "girl"):
+                return "FEMALE"
+            if rg in ("male", "man", "boy"):
+                return "MALE"
             return None
 
-        raw_gender = (char_data.get("gender") or "").strip().lower()
-        resolved_g = None
-        if raw_gender in ("female", "woman", "girl"):
-            resolved_g = "FEMALE"
-        elif raw_gender in ("male", "man", "boy"):
-            resolved_g = "MALE"
+        def _cand_name_score(c_obj: Dict[str, Any]) -> int:
+            name_obj = c_obj.get("name") or {}
+            full_s = normalize_ascii_diacritics(str(name_obj.get("full") or "")).strip().lower()
+            alts_s = [
+                normalize_ascii_diacritics(str(a)).strip().lower()
+                for a in (name_obj.get("alternative") or [])
+                if a
+            ]
+            q_f = normalize_ascii_diacritics(clean_c).strip().lower()
+            if full_s == q_f or q_f in alts_s:
+                return 0
+            if q_f in full_s or any(q_f in a for a in alts_s):
+                return 1
+            return 2
 
+        selected_char: Optional[Dict[str, Any]] = None
+        if not s_low:
+            selected_char = candidates[0]
+        else:
+            matched_cands: List[Tuple[int, int, int, Dict[str, Any]]] = []
+            for idx_cand, cand in enumerate(candidates):
+                media_nodes = (cand.get("media") or {}).get("nodes") or []
+                if cls._matches_franchise(media_nodes, s_low):
+                    g_val = _extract_cand_gender(cand)
+                    has_gender_rank = 0 if g_val in ("FEMALE", "MALE") else 1
+                    name_rank = _cand_name_score(cand)
+                    matched_cands.append((has_gender_rank, name_rank, idx_cand, cand))
+            if not matched_cands:
+                logger.debug(f"[ExternalGenderResolver] Odrzucono postac '{clean_c}' (brak zgodnosci z franczyza '{s_low}')")
+                with cls._LOCK:
+                    cls._MEMORY_CACHE[cache_key] = {"gender": None, "timestamp": time.time(), "reason": "franchise_mismatch"}
+                    cls._save_cache()
+                return None
+            matched_cands.sort(key=lambda item: (item[0], item[1], item[2]))
+            selected_char = matched_cands[0][3]
+
+        resolved_g = _extract_cand_gender(selected_char)
         with cls._LOCK:
             cls._MEMORY_CACHE[cache_key] = {
                 "gender": resolved_g,
-                "canonical_name": char_data.get("name", {}).get("full", clean_c),
+                "canonical_name": (selected_char.get("name") or {}).get("full", clean_c),
                 "timestamp": time.time()
             }
             cls._save_cache()

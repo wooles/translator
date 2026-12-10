@@ -5000,6 +5000,32 @@ class SeriesBible:
                 return clean_key
             return decl_map.get(case, clean_key)
 
+    def register_anilist_meta(self, anilist_meta: Optional[Dict[str, Any]]) -> None:
+        """
+        Rejestruje lokalną obsadę z anilist_meta wyłącznie w pamięci RAM (Zero-Cosmetic, 0 B diff na dysku)
+        oraz zasila bufor lokalnej obsady w ExternalGenderResolver.
+        """
+        if not anilist_meta or not isinstance(anilist_meta, dict):
+            return
+        raw_chars = anilist_meta.get("characters")
+        if not isinstance(raw_chars, list) or not raw_chars:
+            return
+        clean_chars = [dict(c) for c in raw_chars if isinstance(c, dict)]
+        if not clean_chars:
+            return
+        with self._lock:
+            self._anilist_meta_characters = clean_chars
+        try:
+            from metadata import ExternalGenderResolver
+            series_slug = (
+                getattr(self, "anime_slug", None)
+                or getattr(self, "slug", "")
+                or getattr(self, "anime_title", "")
+            )
+            ExternalGenderResolver.register_local_cast(series_slug, clean_chars)
+        except Exception:
+            logger.debug("Rejestracja lokalnej obsady anilist_meta w ExternalGenderResolver nieudana", exc_info=True)
+
     def synchronize_from_metadata_and_profile(
         self,
         anilist_meta: Optional[Dict[str, Any]] = None,
@@ -5010,6 +5036,8 @@ class SeriesBible:
         z danymi z metadanych serii (Krok 3) oraz profilera odcinka (Krok 5).
         Zapewnia pełne pokrycie postaci obecnych i wspominanych oraz priorytet P0.
         """
+        if anilist_meta:
+            self.register_anilist_meta(anilist_meta)
         with self._lock:
             # 1. Postacie z anilist_meta
             if anilist_meta and isinstance(anilist_meta.get("characters"), list):
@@ -8046,10 +8074,22 @@ class SeriesBible:
                     if curr_g in (None, "", "UNKNOWN") or not char_val.get("has_verified_gender"):
                         from metadata import ExternalGenderResolver
                         stem_name = extract_clean_speaker_name(char_name).strip()
-                        series_slug = getattr(self, "anime_slug", None) or getattr(self, "slug", "") or getattr(self, "anime_title", "")
-                        ext_gender = ExternalGenderResolver.resolve_character_gender(stem_name, series_slug=series_slug)
-                        if ext_gender in ("FEMALE", "MALE"):
-                            resolved_gender = ext_gender
+                        if not ExternalGenderResolver.is_unresolvable_role(stem_name):
+                            series_slug = getattr(self, "anime_slug", None) or getattr(self, "slug", "") or getattr(self, "anime_title", "")
+                            local_cast = getattr(self, "_anilist_meta_characters", None)
+                            if local_cast is not None:
+                                ext_gender = ExternalGenderResolver.resolve_character_gender(
+                                    stem_name,
+                                    series_slug=series_slug,
+                                    local_cast=local_cast,
+                                )
+                            else:
+                                ext_gender = ExternalGenderResolver.resolve_character_gender(
+                                    stem_name,
+                                    series_slug=series_slug,
+                                )
+                            if ext_gender in ("FEMALE", "MALE"):
+                                resolved_gender = ext_gender
 
                 if resolved_gender:
                     char_val["gender"] = resolved_gender
@@ -10405,8 +10445,11 @@ class SeriesBible:
         plot_anchors: Optional[Dict[str, str]] = None,
         relationships: Optional[Dict[str, str]] = None,
         overwrite_existing_glossary: bool = True,
+        anilist_meta: Optional[Dict[str, Any]] = None,
     ):
         """Updates glossary, character registry, relationships, and plot anchors based on Profiler output of a new episode (Thread-Safe)."""
+        if anilist_meta:
+            self.register_anilist_meta(anilist_meta)
         with self._lock:
             if episode_name and episode_name not in self.data["episodes_translated"]:
                 self.data["episodes_translated"].append(episode_name)

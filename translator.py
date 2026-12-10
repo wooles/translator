@@ -11131,6 +11131,8 @@ class MultimodalTranslator:
             effective_title = f"{title_name} S{ref_season}" if (ref_season is not None and title_season is None) else title_name
             if not getattr(self, "series_bible", None):
                 self.series_bible = SeriesBible(anime_title=effective_title, keep_honorifics=self.keep_honorifics)
+            if anime_meta and anime_meta.get("characters") and hasattr(self.series_bible, "register_anilist_meta"):
+                self.series_bible.register_anilist_meta(anime_meta)
 
             for c in anime_meta.get("characters", []):
                 c_name = c.get("name")
@@ -11378,6 +11380,8 @@ class MultimodalTranslator:
         from series_memory import SeriesBible
         if not getattr(self, "series_bible", None):
             self.series_bible = SeriesBible(anime_title=series_title, keep_honorifics=self.keep_honorifics)
+        if anime_meta and isinstance(anime_meta, dict) and anime_meta.get("characters") and hasattr(self.series_bible, "register_anilist_meta"):
+            self.series_bible.register_anilist_meta(anime_meta)
         # Pre-populate global Character Registry from persistent Series Bible
         if self.series_bible and hasattr(self.series_bible, "data"):
             bible_chars = self.series_bible.data.get("characters", {})
