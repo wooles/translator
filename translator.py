@@ -108,7 +108,8 @@ from avt_formatter import (
     clamp_sub_second_cps,
     snap_subtitles_to_shot_cuts,
     format_diegetic_sound_wall,
-    clean_text_for_len
+    clean_text_for_len,
+    is_ass_vector_drawing,
 )
 from prosody_engine import AudioProsodyEngine
 from speaker_diarizer import SpeakerVoiceClassifier
@@ -574,6 +575,8 @@ def synchronize_ass_event_metadata_and_styles(
     ustawia styl offscreen / formatowanie kursywy dla kwestii wypowiadanych spoza kadru.
     Standard 9.3: Zachowuje kursywę dla stylów o czcionce prostej (style_italic == 0).
     """
+    if is_ass_vector_drawing(getattr(event, "text", "")):
+        return event
     if speaker_name:
         clean_spk, _ = normalize_actor_tag(str(speaker_name))
         if clean_spk and not is_generic_actor_or_category(clean_spk):
@@ -606,6 +609,9 @@ def segment_hybrid_events(events: List[pysubs2.SSAEvent], style_report: Optional
     segmented: List[pysubs2.SSAEvent] = []
     for ev in events:
         text = getattr(ev, "text", "") or ""
+        if is_ass_vector_drawing(text):
+            segmented.append(ev)
+            continue
         if r"\N" in text or "\n" in text:
             parts = [p.strip() for p in re.split(r"\\[Nnh]|\n", text) if p.strip()]
             if len(parts) >= 2:
@@ -640,6 +646,9 @@ def split_oversized_ass_events(events: List[pysubs2.SSAEvent]) -> List[pysubs2.S
     """
     processed: List[pysubs2.SSAEvent] = []
     for ev in events:
+        if is_ass_vector_drawing(getattr(ev, "text", "")):
+            processed.append(ev)
+            continue
         # Standard 9.0 Positive Domain: Ochrona napisów ekranowych przed rozbijaniem (Standard 9.5, 2C.2, R3.4)
         ev_name_clean = str(getattr(ev, "name", "") or "").strip().lower()
         ev_text_raw = getattr(ev, "text", "") or ""
@@ -3106,7 +3115,8 @@ def _deduplicate_episode_signs(
             if st_r == EventRole.STAFF_METADATA:
                 is_staff_evt = True
 
-        if is_staff_evt:
+        is_vector_evt = is_ass_vector_drawing(getattr(ev, "text", ""))
+        if is_staff_evt or is_vector_evt:
             sub_to_master[orig_idx] = orig_idx
             continue
 
@@ -3735,7 +3745,7 @@ def apply_simultaneous_dialogue_formatting(events: List[Any]) -> List[Any]:
     while multi-speaker lines within a single subtitle block correctly use dialogue dashes.
     """
     for ev in events:
-        if ev.text and not is_song_line(ev, ev.text):
+        if ev.text and not is_ass_vector_drawing(ev.text) and not is_song_line(ev, ev.text):
             ev.text = clean_orphaned_dialogue_dashes(ev.text)
     return events
 
@@ -10396,6 +10406,8 @@ class MultimodalTranslator:
                 _raw_ev_pl = str(getattr(_ev, "text", "") or "").strip()
                 if not _src_en or not _raw_ev_pl:
                     continue
+                if is_ass_vector_drawing(_raw_ev_pl) or is_ass_vector_drawing(_src_en):
+                    continue
                 _is_staff_tm = False
                 if getattr(self, "style_report", None) is not None and hasattr(self.style_report, "classify_single_event"):
                     try:
@@ -10662,6 +10674,9 @@ class MultimodalTranslator:
             if ev.is_comment:
                 continue
             ts_prefix, clean = extract_typesetting_tags(ev.text)
+            if is_ass_vector_drawing(getattr(ev, "text", "")):
+                raw_all_entries.append((i, ev, clean or "", ts_prefix))
+                continue
             if not clean:
                 clean = sanitize_sub_text(ev.plaintext)
             if not clean:
@@ -11886,14 +11901,17 @@ class MultimodalTranslator:
         for orig_idx, orig_event, _, ts_prefix in raw_all_entries:
             master_id = sub_to_master.get(orig_idx, orig_idx)
             
-            # If line is an OP/ED song or fansub staff metadata, preserve original event 1:1
+            # If line is an OP/ED song, fansub staff metadata, or ASS vector drawing (\p[1-9]), preserve original event 1:1
             is_staff_flag = False
             if getattr(self, "style_report", None) is not None and hasattr(self.style_report, "classify_single_event"):
                 from style_matrix import EventRole
                 st_r_out, _ = self.style_report.classify_single_event(orig_event)
                 is_staff_flag = st_r_out == EventRole.STAFF_METADATA
-            if is_staff_flag or is_song_line(orig_event, orig_event.text):
+            is_vector_flag = is_ass_vector_drawing(getattr(orig_event, "text", ""))
+            if is_staff_flag or is_vector_flag or is_song_line(orig_event, orig_event.text):
                 new_event = orig_event.copy()
+                if is_vector_flag:
+                    setattr(new_event, "_vector_drawing_verbatim", (orig_event.text, orig_event.start, orig_event.end))
                 final_subs.events.append(new_event)
                 dropped_prev_clutter = False
                 continue
@@ -12058,6 +12076,13 @@ class MultimodalTranslator:
         try:
             from avt_linter import EpisodeQualityGate
             pre_eqg_texts = [ev.text for ev in final_subs.events]
+            _vector_snapshots_by_idx: Dict[int, Tuple[str, int, int]] = {}
+            for _v_idx, _v_ev in enumerate(final_subs.events):
+                _v_raw = getattr(_v_ev, "_vector_drawing_verbatim", None)
+                if _v_raw is not None:
+                    _vector_snapshots_by_idx[_v_idx] = _v_raw
+                elif is_ass_vector_drawing(getattr(_v_ev, "text", "")):
+                    _vector_snapshots_by_idx[_v_idx] = (_v_ev.text, _v_ev.start, _v_ev.end)
             try:
                 final_subs, qg_fixes = EpisodeQualityGate.audit_and_fix_entire_episode(
                     final_subs,
@@ -12085,6 +12110,13 @@ class MultimodalTranslator:
                     whisper_transcriptions=episode_whisper_transcriptions,
                     enforce_line_split=True
                 )
+            # OBS-48 0-touch shield: restore original verbatim vector drawings before computing eqg_diffs
+            for _v_idx, _v_ev in enumerate(final_subs.events):
+                _v_verb = getattr(_v_ev, "_vector_drawing_verbatim", None)
+                if _v_verb is None and len(final_subs.events) == len(pre_eqg_texts):
+                    _v_verb = _vector_snapshots_by_idx.get(_v_idx)
+                if _v_verb is not None:
+                    _v_ev.text, _v_ev.start, _v_ev.end = _v_verb
             eqg_diffs = [
                 {
                     "ass_idx": i + 1,
@@ -12132,6 +12164,8 @@ class MultimodalTranslator:
         # 2. Czyszczenie pola Name i synchronizacja z wyznaczonym speaker_name oraz offscreen/kursywa.
         # 3. Rozbicie kwestii przekraczających limity (> 2 wiersze) na kolejne zdarzenia Dialogue:
         for ev in final_subs.events:
+            if is_ass_vector_drawing(getattr(ev, "text", "")):
+                continue
             is_offs = getattr(ev, "is_offscreen", False) or "offscreen" in str(getattr(ev, "style", "")).lower()
             ev = synchronize_ass_event_metadata_and_styles(ev, speaker_name=getattr(ev, "name", None), is_offscreen=is_offs)
         final_subs.events = split_oversized_ass_events(final_subs.events)

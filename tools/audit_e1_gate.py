@@ -11,6 +11,11 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import pysubs2
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from avt_formatter import is_ass_vector_drawing
+
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 if sys.stderr and hasattr(sys.stderr, "reconfigure"):
@@ -324,6 +329,175 @@ def _align_line_evolutions(
     return aligned
 
 
+def _extract_vector_payload(text: Optional[str]) -> str:
+    raw = str(text or "")
+    m_start = re.search(r"\{[^}]*\\p[1-9]\d*(?=[\\}])[^}]*\}", raw)
+    start = m_start.end() if m_start else 0
+    m_end = re.search(r"\{[^}]*\\p0(?=[\\}])[^}]*\}", raw[start:])
+    end = (start + m_end.start()) if m_end else len(raw)
+    return raw[start:end]
+
+
+def _normalize_vector_payload(text: Optional[str]) -> str:
+    payload = _extract_vector_payload(text)
+    cleaned = payload.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def _has_p0_closer(text: Optional[str]) -> bool:
+    return bool(text and re.search(r"\{[^}]*\\p0(?=[\\}])[^}]*\}", str(text)))
+
+
+def _vector_identity(ev: Any) -> Tuple[int, str, str]:
+    return (
+        int(getattr(ev, "layer", 0) or 0),
+        str(getattr(ev, "style", "") or ""),
+        str(getattr(ev, "name", "") or ""),
+    )
+
+
+def _check_vector_drawing_integrity(
+    pl_dialogues: List[pysubs2.SSAEvent],
+    en_dialogues: Optional[List[pysubs2.SSAEvent]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    OBS-48 (Standard 12.3.2): Deterministic RED verification for ASS \\p[1-9] vector drawings.
+    Runs before sign/song skipping so corrupted vectors are never silently masked.
+    """
+    flags: List[Dict[str, Any]] = []
+    reported_pl_indices: set = set()
+
+    # Control A: standalone check on pl_dialogues (line breaks inside vector coordinates payload)
+    for pl_idx, pl_ev in enumerate(pl_dialogues):
+        pl_txt = getattr(pl_ev, "text", "") or ""
+        if not is_ass_vector_drawing(pl_txt):
+            continue
+        vec_payload = _extract_vector_payload(pl_txt)
+        if r"\N" in vec_payload or r"\n" in vec_payload or "\n" in vec_payload or "\r" in vec_payload:
+            ass_idx = pl_idx + 1
+            reason = "line_break_in_vector_payload"
+            flags.append(
+                {
+                    "code": "VECTOR_DRAWING_CORRUPTED",
+                    "line_id": pl_idx,
+                    "ass_idx": ass_idx,
+                    "snippet": f"ASS#{ass_idx} ({reason}): {_snippet(pl_txt, 85)}",
+                    "detail": f"ASS vector drawing ASS#{ass_idx} corrupted ({reason}).",
+                }
+            )
+            reported_pl_indices.add(pl_idx)
+
+    # Control B: 1:1 pairing against en_dialogues (index + mandatory fallback when reordered or count differs)
+    if en_dialogues:
+        en_vecs = [
+            (en_idx, en_ev)
+            for en_idx, en_ev in enumerate(en_dialogues)
+            if is_ass_vector_drawing(getattr(en_ev, "text", ""))
+        ]
+        pl_vecs = [
+            (pl_idx, pl_ev)
+            for pl_idx, pl_ev in enumerate(pl_dialogues)
+            if is_ass_vector_drawing(getattr(pl_ev, "text", ""))
+        ]
+        assigned_en_to_pl: Dict[int, Optional[int]] = {}
+        used_pl_indices: set = set()
+
+        # Pass 1: exact 1:1 index alignment when line counts match and timestamp delta <= 500 ms
+        if len(pl_dialogues) == len(en_dialogues):
+            for en_idx, en_ev in en_vecs:
+                pl_ev = pl_dialogues[en_idx]
+                if (
+                    en_idx not in used_pl_indices
+                    and is_ass_vector_drawing(getattr(pl_ev, "text", ""))
+                    and _vector_identity(pl_ev) == _vector_identity(en_ev)
+                    and abs(int(getattr(pl_ev, "start", 0) or 0) - int(getattr(en_ev, "start", 0) or 0)) <= 500
+                ):
+                    assigned_en_to_pl[en_idx] = en_idx
+                    used_pl_indices.add(en_idx)
+
+        # Pass 2: mandatory fallback for unequal counts or reordered events
+        fallback_cands: List[Tuple[Tuple[int, int, int], int, int]] = []
+        for en_idx, en_ev in en_vecs:
+            if en_idx in assigned_en_to_pl:
+                continue
+            en_id = _vector_identity(en_ev)
+            en_norm = _normalize_vector_payload(getattr(en_ev, "text", ""))
+            en_start = int(getattr(en_ev, "start", 0) or 0)
+            en_end = int(getattr(en_ev, "end", 0) or 0)
+            for pl_idx, pl_ev in pl_vecs:
+                if pl_idx in used_pl_indices or _vector_identity(pl_ev) != en_id:
+                    continue
+                pl_norm = _normalize_vector_payload(getattr(pl_ev, "text", ""))
+                pl_start = int(getattr(pl_ev, "start", 0) or 0)
+                pl_end = int(getattr(pl_ev, "end", 0) or 0)
+                exact_payload = bool(pl_norm and en_norm and pl_norm == en_norm)
+                prefix_len = min(12, len(en_norm), len(pl_norm))
+                prefix_match = bool(
+                    prefix_len >= 6
+                    and (pl_norm.startswith(en_norm[:prefix_len]) or en_norm.startswith(pl_norm[:prefix_len]))
+                )
+                ts_diff = abs(pl_start - en_start) + abs(pl_end - en_end)
+                if abs(pl_start - en_start) > 5000:
+                    continue
+                if not (exact_payload or prefix_match or ts_diff <= 5000):
+                    continue
+                tier = 0 if exact_payload else (1 if prefix_match else 2)
+                fallback_cands.append(((tier, ts_diff, pl_idx), en_idx, pl_idx))
+
+        fallback_cands.sort(key=lambda item: item[0])
+        for _score, en_idx, pl_idx in fallback_cands:
+            if en_idx in assigned_en_to_pl or pl_idx in used_pl_indices:
+                continue
+            assigned_en_to_pl[en_idx] = pl_idx
+            used_pl_indices.add(pl_idx)
+
+        # Pass 3: emit Control B diagnostics
+        for en_idx, en_ev in en_vecs:
+            pl_idx = assigned_en_to_pl.get(en_idx)
+            en_txt = getattr(en_ev, "text", "") or ""
+            if pl_idx is None:
+                ass_idx = en_idx + 1
+                reason = "vector_drawing_missing"
+                flags.append(
+                    {
+                        "code": "VECTOR_DRAWING_CORRUPTED",
+                        "line_id": en_idx,
+                        "ass_idx": ass_idx,
+                        "snippet": f"ASS#{ass_idx} ({reason}): {_snippet(en_txt, 85)}",
+                        "detail": f"ASS vector drawing EN ASS#{ass_idx} missing in output ({reason}).",
+                    }
+                )
+                continue
+
+            if pl_idx in reported_pl_indices:
+                continue
+
+            pl_ev = pl_dialogues[pl_idx]
+            pl_txt = getattr(pl_ev, "text", "") or ""
+            if pl_txt != en_txt:
+                ass_idx = pl_idx + 1
+                pl_payload = _extract_vector_payload(pl_txt)
+                if _has_p0_closer(en_txt) and not _has_p0_closer(pl_txt):
+                    reason = "missing_p0_closer"
+                elif r"\N" in pl_payload or r"\n" in pl_payload or "\n" in pl_payload or "\r" in pl_payload:
+                    reason = "line_break_in_vector_payload"
+                else:
+                    reason = "vector_text_mutated"
+                flags.append(
+                    {
+                        "code": "VECTOR_DRAWING_CORRUPTED",
+                        "line_id": pl_idx,
+                        "ass_idx": ass_idx,
+                        "snippet": f"ASS#{ass_idx} ({reason}): {_snippet(pl_txt, 85)}",
+                        "detail": f"ASS vector drawing ASS#{ass_idx} mutated vs EN ({reason}).",
+                    }
+                )
+                reported_pl_indices.add(pl_idx)
+
+    flags.sort(key=lambda f: (int(f.get("ass_idx") or 0), int(f.get("line_id") or 0)))
+    return flags
+
+
 def _is_full_sentence_end(text: str) -> bool:
     clean = _ASS_BLOCK_RE.sub("", text or "").replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
     if not clean:
@@ -370,7 +544,7 @@ def _is_sign_or_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, An
     if any(k in style_low for k in ("sign", "title", "caption", "op", "ed", "song", "karaoke", "lyric", "screen")):
         return True
     raw = ev.text or ""
-    if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or "\\p1" in raw:
+    if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or bool(re.search(r"\{[^}]*\\p[1-9]\d*(?=[\\}])", raw)):
         return True
     if le_entry is None and re.search(r"\\an[135789](?![0-9])", raw):
         pure_caps = _pure_onscreen_text(raw)
@@ -891,6 +1065,9 @@ def evaluate_episode_e1(
                 "GRUPA_1OS_LM: VIRILE" in tel_k15_up or "GRUPA_2OS_LM: VIRILE" in tel_k15_up
             ) and _EN_WE_PRON_RE.search(en_k15):
                 k15_guarded_count += 1
+
+    # OBS-48 (Standard 12.3.2): Check vector drawing integrity BEFORE sign/song skipping
+    red_flags.extend(_check_vector_drawing_integrity(pl_dialogues, en_dialogues))
 
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):

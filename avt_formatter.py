@@ -11,6 +11,17 @@ Contains:
 import re
 from typing import Tuple, Optional
 
+ASS_VECTOR_DRAWING_RE = re.compile(r"\{[^}]*\\p[1-9]\d*(?=[\\}])")
+
+
+def is_ass_vector_drawing(text: Optional[str]) -> bool:
+    """
+    Zwraca True wyłącznie dla zdarzeń ASS uruchamiających tryb rysowania wektorowego
+    (\\p1, \\p2, \\p4 itd. wewnątrz bloku {...}).
+    NIE dopasowuje \\pos(...), \\p0 bez \\p[1-9] ani tekstu poza klamrami.
+    """
+    return bool(text and ASS_VECTOR_DRAWING_RE.search(text))
+
 # Safe maximum number of characters per line in subtitle formatting
 MAX_LINE_LENGTH = 38
 
@@ -27,6 +38,8 @@ def clean_text_for_len(text: str) -> str:
     """Strips ASS/HTML formatting tags for accurate length and CPS measurement."""
     if not text:
         return ""
+    if is_ass_vector_drawing(text):
+        return text
     # Strip ASS tags {...}
     cleaned = re.sub(r"\{[^}]*\}", "", text)
     # Strip HTML tags
@@ -55,6 +68,8 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     """
     if not text:
         return ""
+    if is_ass_vector_drawing(text):
+        return text
 
     sep = "\\N" if is_ass else "\n"
 
@@ -451,6 +466,8 @@ def format_diegetic_sound_wall(text: str, is_announcement: bool = False, is_radi
     """
     if not text:
         return ""
+    if is_ass_vector_drawing(text):
+        return text
 
     clean = clean_text_for_len(text)
     if is_announcement:

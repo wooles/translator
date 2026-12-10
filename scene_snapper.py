@@ -12,6 +12,8 @@ import subprocess
 from typing import List, Tuple, Optional, Any
 import logging
 
+from avt_formatter import is_ass_vector_drawing
+
 logger = logging.getLogger("scene_snapper")
 
 
@@ -72,9 +74,12 @@ class SceneShotSnapper:
     @staticmethod
     def _is_top_or_sign_event(ev: Any) -> bool:
         """Returns True for signs/top-aligned overlays isolated from bottom dialogue layer."""
+        raw_text = str(getattr(ev, "text", "") or "")
+        if is_ass_vector_drawing(raw_text):
+            return True
         style = str(getattr(ev, "style", "") or "").strip().lower()
         name = str(getattr(ev, "name", "") or getattr(ev, "actor", "") or "").strip().lower()
-        text = str(getattr(ev, "text", "") or "").lower()
+        text = raw_text.lower()
         if any(tok in style for tok in ("sign", "top", "title", "napis", "tytu", "karaoke", "song")):
             return True
         if style and re.search(r"\b(?:op|ed)\b", style):
@@ -113,6 +118,8 @@ class SceneShotSnapper:
 
         for idx, ev in enumerate(events):
             if not hasattr(ev, "start") or not hasattr(ev, "end"):
+                continue
+            if is_ass_vector_drawing(getattr(ev, "text", "")):
                 continue
 
             orig_start = ev.start
@@ -389,6 +396,8 @@ class SceneShotSnapper:
         snapped_keyframes = 0
         for ev in events:
             if not hasattr(ev, "start") or not hasattr(ev, "end"):
+                continue
+            if is_ass_vector_drawing(getattr(ev, "text", "")):
                 continue
 
             # If start was not already snapped to a cut
