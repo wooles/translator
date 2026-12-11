@@ -8,12 +8,17 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock
 
+from PIL import Image
 import pysubs2
 import pytest
 
+from pricing_guard import PricingGuard
 from profiler import DramaticSequence, EpisodeProfiler
 from scene_discourse import SceneDiscourseGraph
+import translator as translator_mod
 from translator import (
+    BatchTranslationResponse,
+    LeanBatchTranslationResponse,
     MultimodalTranslator,
     _TECHNICAL_ACTOR_SUFFIXES,
     _classify_collective_speaker_actor,
@@ -495,3 +500,185 @@ def test_13x5d_verified_p0_female_protected_against_bro_aniki_override():
     )
     assert p1["pass1_items"][0]["speaker_gender"] == "kobieta"
     assert p1["pass1_items"][0]["speaker_gender_source"] == "p0_bible"
+
+
+@pytest.mark.unit
+def test_13x5e_f1_records_cache_control_off_and_cache_write_tokens_for_pricing_guard(monkeypatch):
+    bible = _InMemoryBible(characters={})
+
+    def _run_f1_call(
+        *,
+        cache_ctrl_env: str,
+        service_tier: str,
+        usage_meta: Any,
+        model_name: str = "gemini-4-hydrogen",
+    ):
+        monkeypatch.setenv("GEMINI_CACHE_CONTROL_F1", cache_ctrl_env)
+        monkeypatch.setenv("AVT_SERVICE_TIER", service_tier)
+        monkeypatch.setattr("model_resolver.resolve_best_models", lambda _c: {"fast": model_name, "pro": model_name})
+        monkeypatch.setattr(
+            "context_cache.ContextCacheManager.get_or_create_cache",
+            staticmethod(lambda **kw: "__IMPLICIT_CACHE_95__"),
+        )
+        monkeypatch.setattr("client_factory.global_rate_limiter.acquire", lambda: None)
+
+        tr = _make_stub_translator(bible)
+        tr.model = model_name
+        tr.system_prompt = "Synthetic system prompt"
+        tr.phase1_thinking_budget = 0
+        tr.current_episode_tokens = {"prompt": 0, "cached": 0, "output": 0, "model": model_name}
+
+        fake_parsed = LeanBatchTranslationResponse(translations=[])
+        fake_response = SimpleNamespace(
+            parsed=fake_parsed,
+            usage_metadata=usage_meta,
+            sdk_http_response=SimpleNamespace(headers={"x-gemini-service-tier": service_tier}),
+        )
+        fake_client = MagicMock()
+        fake_client.models.generate_content.return_value = fake_response
+        tr.client = fake_client
+        tr.client_pool = None
+        tr.client_pool_f1 = None
+
+        tr._call_gemini_with_retry(
+            contents=["Synthetic prompt"],
+            schema_class=BatchTranslationResponse,
+            batch_idx=0,
+        )
+        return tr
+
+    # Case 1: Flex + explicit cache_write_token_count with AUTO mode
+    um_flex = SimpleNamespace(
+        prompt_token_count=100_000,
+        cached_content_token_count=20_000,
+        cache_write_token_count=50_000,
+        candidates_token_count=4_000,
+        thoughts_token_count=1_000,
+    )
+    tr_flex = _run_f1_call(cache_ctrl_env="auto", service_tier="flex", usage_meta=um_flex)
+    assert tr_flex.current_episode_tokens["cache_write"] == 50_000
+    assert tr_flex.current_episode_tokens["flex_cache_write"] == 50_000
+    assert tr_flex._thread_local.last_batch_token_usage["cache_write"] == 50_000
+    assert "cache_control_mode" not in tr_flex.current_episode_tokens
+    assert "cache_control_mode" not in tr_flex._thread_local.last_batch_token_usage
+
+    # Case 2: Fallback cache_creation_input_tokens + MagicMock guard (no bogus cache_write on mock)
+    um_alt = SimpleNamespace(
+        prompt_token_count=40_000,
+        cached_content_token_count=0,
+        cache_creation_input_tokens=15_000,
+        candidates_token_count=1_000,
+        thoughts_token_count=0,
+    )
+    tr_alt = _run_f1_call(cache_ctrl_env="auto", service_tier="standard", usage_meta=um_alt)
+    assert tr_alt.current_episode_tokens["cache_write"] == 15_000
+    assert "flex_cache_write" not in tr_alt.current_episode_tokens
+
+    um_mock = MagicMock()
+    um_mock.prompt_token_count = 10_000
+    um_mock.cached_content_token_count = 0
+    um_mock.candidates_token_count = 500
+    um_mock.thoughts_token_count = 0
+    tr_mock = _run_f1_call(cache_ctrl_env="auto", service_tier="standard", usage_meta=um_mock)
+    assert "cache_write" not in tr_mock.current_episode_tokens
+
+    # Case 3: GEMINI_CACHE_CONTROL_F1=off on Gemini 4 -> cache_control_mode="OFF" & PricingGuard charges 1.0x on 2027-01-12
+    um_off = SimpleNamespace(
+        prompt_token_count=1_000_000,
+        cached_content_token_count=0,
+        candidates_token_count=0,
+        thoughts_token_count=0,
+    )
+    tr_off = _run_f1_call(cache_ctrl_env="off", service_tier="standard", usage_meta=um_off)
+    assert tr_off.current_episode_tokens["cache_control_mode"] == "OFF"
+    assert tr_off._thread_local.last_batch_token_usage["cache_control_mode"] == "OFF"
+
+    as_of_paid = date(2027, 1, 12)
+    cost_off = PricingGuard.calculate_actual_cost_breakdown(
+        tr_off.current_episode_tokens,
+        None,
+        usd_pln=4.0,
+        as_of_date=as_of_paid,
+    )
+    tokens_auto_same = {k: v for k, v in tr_off.current_episode_tokens.items() if k != "cache_control_mode"}
+    cost_auto = PricingGuard.calculate_actual_cost_breakdown(
+        tokens_auto_same,
+        None,
+        usd_pln=4.0,
+        as_of_date=as_of_paid,
+    )
+    # 1.0x vs 1.25x on 1M uncached Hydrogen input tokens: OFF must match standard_net_pln (1.0x) and be strictly cheaper than AUTO (1.25x)
+    assert cost_off["net_pln"] == cost_off["standard_net_pln"]
+    assert cost_off["net_pln"] < cost_auto["net_pln"]
+
+
+@pytest.mark.unit
+def test_13x5e_temp_frames_and_audio_cleaned_up_in_finally_even_on_api_error(tmp_path, monkeypatch):
+    bible = _InMemoryBible(
+        characters={
+            "SpeakerA": {"gender": "MALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+        }
+    )
+    tr = _make_stub_translator(bible)
+
+    fake_video = tmp_path / "dummy_episode.mkv"
+    fake_video.write_bytes(b"fake-video-header")
+
+    frame_jpg = tmp_path / "frame_0.jpg"
+    Image.new("RGB", (32, 32), (10, 40, 80)).save(frame_jpg, format="JPEG")
+
+    sheet_jpg = tmp_path / "sheet_2x2.jpg"
+    Image.new("RGB", (64, 36), (80, 40, 10)).save(sheet_jpg, format="JPEG")
+
+    audio_wav = tmp_path / "slice_0.wav"
+    audio_wav.write_bytes(b"RIFF0000WAVE")
+
+    monkeypatch.setattr(translator_mod, "extract_frame_at_timestamp", lambda **kw: str(frame_jpg))
+    monkeypatch.setattr(translator_mod, "is_contact_sheets_enabled", lambda: True)
+    monkeypatch.setattr(
+        translator_mod,
+        "select_2p_contact_sheet_targets",
+        lambda *a, **kw: [SimpleNamespace(local_id=1)],
+    )
+    monkeypatch.setattr(
+        translator_mod,
+        "build_2x2_contact_sheets",
+        lambda **kw: ([str(sheet_jpg)], [{"sheet_idx": 1, "tiles": [{"local_id": 1}]}]),
+    )
+    monkeypatch.setattr(translator_mod, "extract_audio_slice", lambda **kw: str(audio_wav))
+    monkeypatch.setattr(translator_mod, "_filter_dialogue_audio_events", lambda *a, **kw: [])
+
+    tr._call_gemini_with_retry = MagicMock(side_effect=RuntimeError("Simulated Gemini API 503 timeout"))
+    pbar = SimpleNamespace(write=lambda *a, **kw: None, set_postfix_str=lambda *a, **kw: None)
+
+    ev1 = _make_event(1000, 3000, "SpeakerA", "Are you ready to go?", style="Default")
+    batch = [(0, ev1, "Are you ready to go?", "")]
+
+    assert frame_jpg.exists()
+    assert sheet_jpg.exists()
+    assert audio_wav.exists()
+
+    with pytest.raises(RuntimeError, match="Simulated Gemini API 503 timeout"):
+        tr._process_phase1_only(
+            b_idx=0,
+            batch=batch,
+            untranslated_in_batch=batch,
+            batches=[batch],
+            video_path=str(fake_video),
+            is_ass=True,
+            anime_meta={},
+            episode_profile=None,
+            anime_context_str="",
+            episode_profile_str="",
+            series_bible_str="",
+            manga_canon_str="",
+            combined_glossary={},
+            all_user_rules=[],
+            history=[],
+            pbar=pbar,
+            translated_results={},
+        )
+
+    assert not frame_jpg.exists(), "Storyboard frame was leaked in %TEMP% on API error"
+    assert not sheet_jpg.exists(), "2x2 contact sheet was leaked in %TEMP% on API error"
+    assert not audio_wav.exists(), "Audio slice WAV was leaked in %TEMP% on API error"

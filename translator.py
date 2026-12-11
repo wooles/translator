@@ -6098,6 +6098,12 @@ class MultimodalTranslator:
                     "flex_output": max(0, int(f1_raw.get("flex_output", 0) or 0) - int(b1.get("flex_output", 0) or 0)),
                     "model": f1_raw.get("model", self.model),
                 }
+                if f1_raw.get("cache_control_mode"):
+                    f1_st["cache_control_mode"] = f1_raw["cache_control_mode"]
+                if "cache_write" in f1_raw:
+                    f1_st["cache_write"] = max(0, int(f1_raw.get("cache_write", 0) or 0) - int(b1.get("cache_write", 0) or 0))
+                if "flex_cache_write" in f1_raw:
+                    f1_st["flex_cache_write"] = max(0, int(f1_raw.get("flex_cache_write", 0) or 0) - int(b1.get("flex_cache_write", 0) or 0))
                 f2_st = {
                     "prompt": max(0, int(f2_raw.get("prompt", 0) or 0) - int(b2.get("prompt", 0) or 0)),
                     "cached": max(0, int(f2_raw.get("cached", 0) or 0) - int(b2.get("cached", 0) or 0)),
@@ -6107,6 +6113,12 @@ class MultimodalTranslator:
                     "flex_output": max(0, int(f2_raw.get("flex_output", 0) or 0) - int(b2.get("flex_output", 0) or 0)),
                     "model": f2_raw.get("model") or f1_st["model"],
                 }
+                if f2_raw.get("cache_control_mode"):
+                    f2_st["cache_control_mode"] = f2_raw["cache_control_mode"]
+                if "cache_write" in f2_raw:
+                    f2_st["cache_write"] = max(0, int(f2_raw.get("cache_write", 0) or 0) - int(b2.get("cache_write", 0) or 0))
+                if "flex_cache_write" in f2_raw:
+                    f2_st["flex_cache_write"] = max(0, int(f2_raw.get("flex_cache_write", 0) or 0) - int(b2.get("flex_cache_write", 0) or 0))
                 if f1_st["prompt"] == 0 and f2_st["prompt"] == 0:
                     return None
                 cost_summary = PricingGuard.calculate_actual_cost_breakdown(f1_st, f2_st)
@@ -9017,6 +9029,7 @@ class MultimodalTranslator:
                 import concurrent.futures
 
                 last_used_client = None
+                f1_cache_mode = resolve_cache_control_mode(env_var="GEMINI_CACHE_CONTROL_F1", default="auto")
                 def _single_generate():
                     nonlocal cached_name, last_used_client
                     from client_factory import global_rate_limiter
@@ -9052,7 +9065,6 @@ class MultimodalTranslator:
                     else:
                         cfg_kwargs["system_instruction"] = self.system_prompt
                     cfg_kwargs = apply_service_tier_to_config(cfg_kwargs, active_service_tier, current_model)
-                    f1_cache_mode = resolve_cache_control_mode(env_var="GEMINI_CACHE_CONTROL_F1", default="auto")
                     cfg_kwargs = apply_cache_control_to_config(cfg_kwargs, f1_cache_mode, current_model)
                     cfg = types.GenerateContentConfig(**cfg_kwargs)
                     return active_c.models.generate_content(
@@ -9076,6 +9088,10 @@ class MultimodalTranslator:
                     um = response.usage_metadata
                     p_cnt = getattr(um, "prompt_token_count", 0) or 0
                     c_cnt = getattr(um, "cached_content_token_count", 0) or 0
+                    cw_raw = getattr(um, "cache_write_token_count", None)
+                    if not isinstance(cw_raw, (int, float)) or isinstance(cw_raw, bool):
+                        cw_raw = getattr(um, "cache_creation_input_tokens", None)
+                    cw_cnt = int(cw_raw) if (isinstance(cw_raw, (int, float)) and not isinstance(cw_raw, bool) and cw_raw > 0) else 0
                     cands = getattr(um, "candidates_token_count", 0) or 0
                     thoughts = getattr(um, "thoughts_token_count", 0) or 0
                     out_cnt = (cands + thoughts)
@@ -9088,17 +9104,27 @@ class MultimodalTranslator:
                         "thoughts": thoughts,
                         "model": current_model,
                     }
+                    if cw_cnt > 0:
+                        self._thread_local.last_batch_token_usage["cache_write"] = cw_cnt
                     with self.lock:
                         self.current_episode_tokens["prompt"] += p_cnt
                         self.current_episode_tokens["cached"] += c_cnt
                         self.current_episode_tokens["output"] += out_cnt
+                        if cw_cnt > 0:
+                            self.current_episode_tokens["cache_write"] = self.current_episode_tokens.get("cache_write", 0) + cw_cnt
                         if effective_tier == "flex":
                             self.current_episode_tokens["flex_prompt"] = self.current_episode_tokens.get("flex_prompt", 0) + p_cnt
                             self.current_episode_tokens["flex_cached"] = self.current_episode_tokens.get("flex_cached", 0) + c_cnt
                             self.current_episode_tokens["flex_output"] = self.current_episode_tokens.get("flex_output", 0) + out_cnt
+                            if cw_cnt > 0:
+                                self.current_episode_tokens["flex_cache_write"] = self.current_episode_tokens.get("flex_cache_write", 0) + cw_cnt
                         self.current_episode_tokens["model"] = current_model
 
                 self._thread_local.last_batch_token_usage["service_tier"] = active_service_tier
+                if f1_cache_mode == "OFF" and is_gemini_4_or_hydrogen_model(current_model):
+                    with self.lock:
+                        self.current_episode_tokens["cache_control_mode"] = "OFF"
+                    self._thread_local.last_batch_token_usage["cache_control_mode"] = "OFF"
                 if resp_tier_hdr:
                     self._thread_local.last_batch_token_usage["response_service_tier_header"] = resp_tier_hdr
 
@@ -9463,479 +9489,482 @@ class MultimodalTranslator:
         # 2. Extract 3-4 intelligent key video frames for the batch (Storyboard & Visual OCR)
         temp_frames: List[str] = []
         image_contents = []
-
-        if video_path and os.path.exists(video_path):
-            raw_timestamps: List[int] = []
-            
-            # 1. Start line
-            raw_timestamps.append((untranslated_in_batch[0][1].start + untranslated_in_batch[0][1].end) // 2)
-
-            N = len(untranslated_in_batch)
-            max_frames_for_batch = min(8, max(4, N // 10))
-
-            # 2. Priority: Signs and On-screen captions for OCR
-            for _, ev, clean_txt, ts_pref in untranslated_in_batch:
-                vtype = detect_event_visual_type(ev, ts_pref, style_report=getattr(self, "style_report", None))
-                if vtype.get("is_sign") or (clean_txt.startswith("[") and clean_txt.endswith("]")):
-                    sign_ts = (ev.start + ev.end) // 2
-                    raw_timestamps.append(sign_ts)
-                    if len(raw_timestamps) >= max_frames_for_batch:
-                        break
-
-            # 3. Middle / Scene transition frames
-            if N >= 8 and len(raw_timestamps) < max_frames_for_batch:
-                step_slots = max(2, max_frames_for_batch - len(raw_timestamps) - 1)
-                for s_i in range(1, step_slots + 1):
-                    idx_slot = min(N - 1, (s_i * N) // (step_slots + 1))
-                    raw_timestamps.append((untranslated_in_batch[idx_slot][1].start + untranslated_in_batch[idx_slot][1].end) // 2)
-            elif N >= 3 and len(raw_timestamps) < 3:
-                raw_timestamps.append((untranslated_in_batch[N // 2][1].start + untranslated_in_batch[N // 2][1].end) // 2)
-
-            # 4. End of scene / Reaction frame
-            if N >= 2 and len(raw_timestamps) < max_frames_for_batch:
-                raw_timestamps.append((untranslated_in_batch[-1][1].start + untranslated_in_batch[-1][1].end) // 2)
-
-            # Sort and deduplicate timestamps (min 1500ms apart)
-            raw_timestamps = sorted(raw_timestamps)
-            deduped_ts: List[int] = []
-            for ts in raw_timestamps:
-                if not deduped_ts or all(abs(ts - existing) >= 1500 for existing in deduped_ts):
-                    deduped_ts.append(ts)
-                if len(deduped_ts) >= max_frames_for_batch:
-                    break
-
-            for ts in deduped_ts:
-                try:
-                    frame_path = extract_frame_at_timestamp(
-                        video_path=video_path,
-                        timestamp_ms=ts,
-                        max_width=self.max_image_width
-                    )
-                    temp_frames.append(frame_path)
-                except Exception:
-                    logger.debug("Zapis klatki referencyjnej zakończony wyjątkiem", exc_info=True)
-
-            for fpath in temp_frames:
-                try:
-                    img = Image.open(fpath)
-                    image_contents.append(img)
-                except Exception:
-                    logger.debug("Wczytanie klatki obrazu zakończone wyjątkiem", exc_info=True)
-
-        # Standard 13.x-2 (B6/G3 — Aggressive C+): 2x2 contact sheets with L#<id> badges for mixed-scene 2P lines
-        contact_sheet_manifests: List[Dict[str, Any]] = []
-        if video_path and os.path.exists(video_path) and is_contact_sheets_enabled():
-            try:
-                cs_line_meta = self._build_2p_contact_sheet_metadata(
-                    untranslated_in_batch,
-                    episode_profile=episode_profile,
-                    lookback_history=lookback_history,
-                )
-                cs_targets = select_2p_contact_sheet_targets(
-                    untranslated_in_batch,
-                    line_metadata=cs_line_meta,
-                    max_targets=get_max_contact_sheets_per_batch() * 4,
-                )
-                if cs_targets:
-                    sheet_paths, contact_sheet_manifests = build_2x2_contact_sheets(
-                        video_path=video_path,
-                        targets=cs_targets,
-                    )
-                    if sheet_paths:
-                        temp_frames.extend(sheet_paths)
-                        for spath in sheet_paths:
-                            try:
-                                with Image.open(spath) as s_im:
-                                    image_contents.append(s_im.convert("RGB"))
-                            except Exception:
-                                logger.debug("Wczytanie arkusza kontaktowego 2x2 zakończone wyjątkiem", exc_info=True)
-                        logger.info(
-                            "[Wizja 2x2 B6/G3]: Dołączono %d arkuszy kontaktowych (%d klatek 2P w scenach mieszanych)",
-                            len(contact_sheet_manifests),
-                            len(cs_targets),
-                        )
-            except Exception:
-                logger.debug("Budowa kontaktówek 2x2 B6/G3 zakończona wyjątkiem", exc_info=True)
-                contact_sheet_manifests = []
-
-        # 2b. Extract audio slice and run LOCAL Whisper transcription + Prosody + Diarization (100% offline)
         temp_audio_file = None
-        whisper_transcriptions: Dict[int, str] = {}
-        prosody_tags: Dict[int, str] = {}
-        speaker_tags: Dict[int, str] = {}
-        if video_path and os.path.exists(video_path):
-            try:
-                batch_start = untranslated_in_batch[0][1].start
-                batch_end = untranslated_in_batch[-1][1].end
-                if 0 < (batch_end - batch_start) <= 360000:
-                    temp_audio_file = extract_audio_slice(
-                        video_path=video_path,
-                        start_ms=batch_start,
-                        end_ms=batch_end
-                    )
-                    events_tuples = [(idx + 1, item[1]) for idx, item in enumerate(untranslated_in_batch)]
-                    
-                    # 1. Local Whisper transcription with character and terminology context
-                    if self.whisper:
-                        whisper_prime_keywords = []
-                        if anime_meta:
-                            t_nat = anime_meta.get("title_native")
-                            t_rom = anime_meta.get("title_romaji")
-                            if t_nat:
-                                whisper_prime_keywords.append(t_nat)
-                            elif t_rom:
-                                whisper_prime_keywords.append(t_rom)
+        try:
+            if video_path and os.path.exists(video_path):
+                raw_timestamps: List[int] = []
+            
+                # 1. Start line
+                raw_timestamps.append((untranslated_in_batch[0][1].start + untranslated_in_batch[0][1].end) // 2)
 
-                        if episode_profile:
-                            if getattr(episode_profile, "name_declensions", None):
-                                whisper_prime_keywords.extend([nd.character_name for nd in episode_profile.name_declensions if nd.character_name][:6])
-                            if getattr(episode_profile, "characters", None):
-                                for c in episode_profile.characters:
-                                    if getattr(c, "speaker", None):
-                                        whisper_prime_keywords.append(c.speaker)
-                                    if getattr(c, "listener", None):
-                                        whisper_prime_keywords.append(c.listener)
+                N = len(untranslated_in_batch)
+                max_frames_for_batch = min(8, max(4, N // 10))
 
-                        # Safe keyword filtering for Japanese Whisper (no Polish characters or role labels)
-                        sanitized_kw = []
-                        for kw in whisper_prime_keywords:
-                            if not kw:
-                                continue
-                            clean_k = re.sub(r"\(.*?\)", "", kw).strip()
-                            if not clean_k or len(clean_k) < 2:
-                                continue
-                            if re.search(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_k):
-                                continue
-                            if clean_k.lower() in ("mężczyzna", "kobieta", "postać", "narrator", "man", "woman", "unknown", "głos", "dziewczyna", "chłopak"):
-                                continue
-                            if clean_k not in sanitized_kw:
-                                sanitized_kw.append(clean_k)
+                # 2. Priority: Signs and On-screen captions for OCR
+                for _, ev, clean_txt, ts_pref in untranslated_in_batch:
+                    vtype = detect_event_visual_type(ev, ts_pref, style_report=getattr(self, "style_report", None))
+                    if vtype.get("is_sign") or (clean_txt.startswith("[") and clean_txt.endswith("]")):
+                        sign_ts = (ev.start + ev.end) // 2
+                        raw_timestamps.append(sign_ts)
+                        if len(raw_timestamps) >= max_frames_for_batch:
+                            break
 
-                        initial_prompt_str = "、".join(sanitized_kw[:8]) if sanitized_kw else None
+                # 3. Middle / Scene transition frames
+                if N >= 8 and len(raw_timestamps) < max_frames_for_batch:
+                    step_slots = max(2, max_frames_for_batch - len(raw_timestamps) - 1)
+                    for s_i in range(1, step_slots + 1):
+                        idx_slot = min(N - 1, (s_i * N) // (step_slots + 1))
+                        raw_timestamps.append((untranslated_in_batch[idx_slot][1].start + untranslated_in_batch[idx_slot][1].end) // 2)
+                elif N >= 3 and len(raw_timestamps) < 3:
+                    raw_timestamps.append((untranslated_in_batch[N // 2][1].start + untranslated_in_batch[N // 2][1].end) // 2)
 
-                        whisper_transcriptions = self.whisper.transcribe_batch_scene(
-                            scene_wav_path=temp_audio_file,
-                            batch_start_ms=batch_start,
-                            events=events_tuples,
-                            initial_prompt=initial_prompt_str
-                        )
-                        # Standard 9.5 (Operacja 2C.3, R3.5): Pętla sanityzacji i deduplikacji czasowej ASR w Kroku 4
-                        # Standard 11.1 (LUKA-E3-01): Lokalny stan deduplikacji ASR w obrębie paczki (brak wyścigu wątków)
-                        local_asr_last_seen_end_sec: Dict[str, float] = {}
-                        local_asr_last_text = ""
-                        local_asr_consecutive_streak = 0
-                        prev_raw_jp_kanji = ""
+                # 4. End of scene / Reaction frame
+                if N >= 2 and len(raw_timestamps) < max_frames_for_batch:
+                    raw_timestamps.append((untranslated_in_batch[-1][1].start + untranslated_in_batch[-1][1].end) // 2)
 
-                        for b_id, ev in events_tuples:
-                            if getattr(ev, "is_sign", False) or str(getattr(ev, "style", "")).lower() in ("sign", "signs", "napis", "napisy") or is_sign_entity(getattr(ev, "name", "")):
-                                whisper_transcriptions[b_id] = ""
-                                continue
-
-                            raw_txt = whisper_transcriptions.get(b_id, "")
-                            raw_s = raw_txt.get("text", "") if isinstance(raw_txt, dict) else str(raw_txt or "")
-
-                            # Usuwanie powtórzonego prefiksu ASR z poprzedniej linii przy sklejeniu wypowiedzi
-                            if prev_raw_jp_kanji and len(prev_raw_jp_kanji) >= 4 and raw_s.startswith(prev_raw_jp_kanji) and len(raw_s) > len(prev_raw_jp_kanji):
-                                raw_s = raw_s[len(prev_raw_jp_kanji):].strip()
-
-                            san_txt = EpisodeProfiler.sanitize_event_asr(
-                                raw_s,
-                                is_sign=getattr(ev, "is_sign", False),
-                                style=getattr(ev, "style", None)
-                            )
-                            cur_clean_k = re.sub(r"\[.*?\]", "", san_txt).strip()
-                            if cur_clean_k:
-                                prev_raw_jp_kanji = cur_clean_k
-                            cur_start_sec = ev.start / 1000.0
-                            cur_end_sec = ev.end / 1000.0
-                            norm_jp = re.sub(r"\[.*?\]", "", san_txt).strip()
-                            norm_jp = re.sub(r"\s+", "", norm_jp)
-
-                            if norm_jp:
-                                if norm_jp == local_asr_last_text:
-                                    local_asr_consecutive_streak += 1
-                                else:
-                                    local_asr_last_text = norm_jp
-                                    local_asr_consecutive_streak = 1
-
-                                last_end = local_asr_last_seen_end_sec.get(norm_jp)
-                                if last_end is not None and (cur_start_sec - last_end) > 1.5:
-                                    san_txt = ""
-                                elif local_asr_consecutive_streak > 2:
-                                    san_txt = ""
-                                else:
-                                    local_asr_last_seen_end_sec[norm_jp] = cur_end_sec
-
-                            if isinstance(raw_txt, dict):
-                                raw_txt["text"] = san_txt
-                                whisper_transcriptions[b_id] = raw_txt
-                            else:
-                                whisper_transcriptions[b_id] = san_txt
-
-                    # Hotfix 11.1.6 (Zadanie 1.3): Deduplikacja między-mówcowa i filtr gęstości dla ASR
-                    events_meta = []
-                    for idx, (orig_idx, event, clean_en, ts_prefix) in enumerate(untranslated_in_batch):
-                        b_id = idx + 1
-                        events_meta.append({
-                            "id": b_id,
-                            "en_text": clean_en,
-                            "duration_ms": max(0, event.end - event.start),
-                            "speaker": (getattr(event, "name", "") or "").strip(),
-                        })
-                    whisper_transcriptions = WhisperDisambiguator.sanitize_aligned_whisper_transcripts(
-                        events_meta,
-                        whisper_transcriptions
-                    )
-
-                    dialogue_audio_tuples = _filter_dialogue_audio_events(
-                        events_tuples,
-                        style_report=getattr(self, "style_report", None),
-                    )
-
-                    if dialogue_audio_tuples:
-                        # 2. Local prosody analysis (RMS dBFS / whisper / shout)
-                        prosody_tags = AudioProsodyEngine.analyze_scene_prosody(
-                            wav_path=temp_audio_file,
-                            batch_start_ms=batch_start,
-                            events=dialogue_audio_tuples,
-                        )
-
-                        # 3. Local diarization and F0 pitch estimation
-                        speaker_tags = SpeakerVoiceClassifier.classify_scene_speakers(
-                            wav_path=temp_audio_file,
-                            batch_start_ms=batch_start,
-                            events=dialogue_audio_tuples,
-                        )
-                    else:
-                        prosody_tags = {}
-                        speaker_tags = {}
-            except Exception as e:
-                pbar.write(f" ├─ [Ostrzeżenie Audio/Whisper]: {e}")
-                pass
-
-        if self.flight_recorder:
-            try:
-                self.flight_recorder.log_acoustics_and_whisper(
-                    f0_metrics={"prosody_tags": prosody_tags, "speaker_tags": speaker_tags},
-                    whisper_results=whisper_transcriptions,
-                    batch_id=b_idx
-                )
-            except Exception:
-                logger.debug("Zapis zdarzenia rejestratora fazy 1 zakończony wyjątkiem", exc_info=True)
-
-        # 3. Dynamic contextual rules, user golden feedback, and deterministic glossary
-        batch_en_queries = [item[2] for item in untranslated_in_batch]
-        relevant_feedback = self.user_feedback.find_relevant_feedback(
-            batch_en_queries,
-            anime_title=anime_meta.get("title", "") if anime_meta else ""
-        )
-        user_feedback_str = self.user_feedback.format_for_prompt(relevant_feedback)
-        glossary_str = self.glossary_manager.format_for_prompt(combined_glossary)
-        batch_items_for_rules = []
-        for idx, (orig_idx, ev, clean_txt, ts_pref) in enumerate(untranslated_in_batch):
-            b_id = idx + 1
-            dur_s = max(0.05, (ev.end - ev.start) / 1000.0)
-            cps_val, _ = calculate_cps(clean_txt, ev.start, ev.end)
-            style_str = ev.style or ""
-            is_th = "italic" in style_str.lower() or _is_whole_line_italic(ev.text or "")
-            is_internal_monologue = getattr(ev, "is_internal_monologue", False) or is_th
-            if is_internal_monologue and not ("italic" in style_str.lower() or "thoughts" in style_str.lower()):
-                if is_short_spoken_reply(clean_txt):
-                    is_internal_monologue = False
-            vtype_info = detect_event_visual_type(ev, ts_pref, style_report=getattr(self, "style_report", None))
-            spk_ev_name = ev.name or ""
-            sp_style = ""
-            if episode_profile and getattr(episode_profile, "character_dossiers", None):
-                for cd in episode_profile.character_dossiers:
-                    cd_n = getattr(cd, "name", "")
-                    if cd_n and (cd_n.lower() == spk_ev_name.lower() or extract_clean_speaker_name(cd_n).lower() == extract_clean_speaker_name(spk_ev_name).lower()):
-                        sp_style = getattr(cd, "speech_style_pl", "") or getattr(cd, "idiolect_matrix", "")
+                # Sort and deduplicate timestamps (min 1500ms apart)
+                raw_timestamps = sorted(raw_timestamps)
+                deduped_ts: List[int] = []
+                for ts in raw_timestamps:
+                    if not deduped_ts or all(abs(ts - existing) >= 1500 for existing in deduped_ts):
+                        deduped_ts.append(ts)
+                    if len(deduped_ts) >= max_frames_for_batch:
                         break
-            if not sp_style and getattr(self, "series_bible", None) and hasattr(self.series_bible, "data"):
-                spk_char_data = self.series_bible.data.get("characters", {}).get(spk_ev_name, {})
-                if isinstance(spk_char_data, dict):
-                    sp_style = spk_char_data.get("speech_register", "")
 
-            audio_jp_val = (whisper_transcriptions.get(b_id, "") if whisper_transcriptions else "") if not vtype_info["is_sign"] else ""
-            jp_raw_text = str(audio_jp_val.get("text", "")).strip() if isinstance(audio_jp_val, dict) else str(audio_jp_val or "").strip()
-            prag_note = detect_japanese_pragmatic_register(jp_raw_text, clean_txt) if jp_raw_text else ""
+                for ts in deduped_ts:
+                    try:
+                        frame_path = extract_frame_at_timestamp(
+                            video_path=video_path,
+                            timestamp_ms=ts,
+                            max_width=self.max_image_width
+                        )
+                        temp_frames.append(frame_path)
+                    except Exception:
+                        logger.debug("Zapis klatki referencyjnej zakończony wyjątkiem", exc_info=True)
 
-            batch_items_for_rules.append({
-                "id": b_id,
-                "orig_idx": orig_idx,
-                "en": clean_txt,
-                "audio_jp": audio_jp_val,
-                "style": style_str,
-                "is_thought": is_th,
-                "is_internal_monologue": is_internal_monologue,
-                "duration_s": dur_s,
-                "cps": cps_val,
-                "is_sign": vtype_info["is_sign"],
-                "speaker_gender": self.character_registry.get(ev.name),
-                "speaker": ev.name or "UNKNOWN",
-                "speaker_name": ev.name or "UNKNOWN",
-                "prosody": (prosody_tags.get(b_id, "") if not vtype_info["is_sign"] else ""),
-                "speaker_voice": (speaker_tags.get(b_id, "") if not vtype_info["is_sign"] else ""),
-                "is_song": is_song_line(ev, clean_txt),
-                "speech_style_pl": sp_style,
-                "notes": prag_note or ""
-            })
-        focused_rules_str = get_focused_rules_for_batch(batch_items_for_rules, max_rules=5 if len(untranslated_in_batch) > 40 else 3)
-        focused_rules_str = _append_phase1_official_announcement_rule(focused_rules_str, batch_items_for_rules)
-        focused_rules_str = _append_phase1_nonhuman_and_unknown_voice_rule(focused_rules_str, batch_items_for_rules)
+                for fpath in temp_frames:
+                    try:
+                        with Image.open(fpath) as raw_im:
+                            image_contents.append(raw_im.convert("RGB"))
+                    except Exception:
+                        logger.debug("Wczytanie klatki obrazu zakończone wyjątkiem", exc_info=True)
 
-        # Dynamic JIT Scoping of Series Bible Context for current batch
-        scoped_series_bible_str = series_bible_str
-        if getattr(self, "series_bible", None) and hasattr(self.series_bible, "format_scoped_for_batch"):
-            batch_corpus = " ".join([item[2] for item in untranslated_in_batch if len(item) > 2])
-            lookback_txt = " ".join([h.get("en", "") for h in lookback_history]) if lookback_history else ""
-            lookahead_txt = " ".join([item[2] for item in lookahead_events if len(item) > 2]) if lookahead_events else ""
-            batch_spks = {item[1].name for item in untranslated_in_batch if len(item) > 1 and getattr(item[1], "name", None)}
-            scoped_series_bible_str = self.series_bible.format_scoped_for_batch(
-                batch_text=batch_corpus,
-                active_speakers=batch_spks,
-                lookback_text=lookback_txt,
-                lookahead_text=lookahead_txt
+            # Standard 13.x-2 (B6/G3 — Aggressive C+): 2x2 contact sheets with L#<id> badges for mixed-scene 2P lines
+            contact_sheet_manifests: List[Dict[str, Any]] = []
+            if video_path and os.path.exists(video_path) and is_contact_sheets_enabled():
+                try:
+                    cs_line_meta = self._build_2p_contact_sheet_metadata(
+                        untranslated_in_batch,
+                        episode_profile=episode_profile,
+                        lookback_history=lookback_history,
+                    )
+                    cs_targets = select_2p_contact_sheet_targets(
+                        untranslated_in_batch,
+                        line_metadata=cs_line_meta,
+                        max_targets=get_max_contact_sheets_per_batch() * 4,
+                    )
+                    if cs_targets:
+                        sheet_paths, contact_sheet_manifests = build_2x2_contact_sheets(
+                            video_path=video_path,
+                            targets=cs_targets,
+                        )
+                        if sheet_paths:
+                            temp_frames.extend(sheet_paths)
+                            for spath in sheet_paths:
+                                try:
+                                    with Image.open(spath) as s_im:
+                                        image_contents.append(s_im.convert("RGB"))
+                                except Exception:
+                                    logger.debug("Wczytanie arkusza kontaktowego 2x2 zakończone wyjątkiem", exc_info=True)
+                            logger.info(
+                                "[Wizja 2x2 B6/G3]: Dołączono %d arkuszy kontaktowych (%d klatek 2P w scenach mieszanych)",
+                                len(contact_sheet_manifests),
+                                len(cs_targets),
+                            )
+                except Exception:
+                    logger.debug("Budowa kontaktówek 2x2 B6/G3 zakończona wyjątkiem", exc_info=True)
+                    contact_sheet_manifests = []
+
+            # 2b. Extract audio slice and run LOCAL Whisper transcription + Prosody + Diarization (100% offline)
+            temp_audio_file = None
+            whisper_transcriptions: Dict[int, str] = {}
+            prosody_tags: Dict[int, str] = {}
+            speaker_tags: Dict[int, str] = {}
+            if video_path and os.path.exists(video_path):
+                try:
+                    batch_start = untranslated_in_batch[0][1].start
+                    batch_end = untranslated_in_batch[-1][1].end
+                    if 0 < (batch_end - batch_start) <= 360000:
+                        temp_audio_file = extract_audio_slice(
+                            video_path=video_path,
+                            start_ms=batch_start,
+                            end_ms=batch_end
+                        )
+                        events_tuples = [(idx + 1, item[1]) for idx, item in enumerate(untranslated_in_batch)]
+                    
+                        # 1. Local Whisper transcription with character and terminology context
+                        if self.whisper:
+                            whisper_prime_keywords = []
+                            if anime_meta:
+                                t_nat = anime_meta.get("title_native")
+                                t_rom = anime_meta.get("title_romaji")
+                                if t_nat:
+                                    whisper_prime_keywords.append(t_nat)
+                                elif t_rom:
+                                    whisper_prime_keywords.append(t_rom)
+
+                            if episode_profile:
+                                if getattr(episode_profile, "name_declensions", None):
+                                    whisper_prime_keywords.extend([nd.character_name for nd in episode_profile.name_declensions if nd.character_name][:6])
+                                if getattr(episode_profile, "characters", None):
+                                    for c in episode_profile.characters:
+                                        if getattr(c, "speaker", None):
+                                            whisper_prime_keywords.append(c.speaker)
+                                        if getattr(c, "listener", None):
+                                            whisper_prime_keywords.append(c.listener)
+
+                            # Safe keyword filtering for Japanese Whisper (no Polish characters or role labels)
+                            sanitized_kw = []
+                            for kw in whisper_prime_keywords:
+                                if not kw:
+                                    continue
+                                clean_k = re.sub(r"\(.*?\)", "", kw).strip()
+                                if not clean_k or len(clean_k) < 2:
+                                    continue
+                                if re.search(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_k):
+                                    continue
+                                if clean_k.lower() in ("mężczyzna", "kobieta", "postać", "narrator", "man", "woman", "unknown", "głos", "dziewczyna", "chłopak"):
+                                    continue
+                                if clean_k not in sanitized_kw:
+                                    sanitized_kw.append(clean_k)
+
+                            initial_prompt_str = "、".join(sanitized_kw[:8]) if sanitized_kw else None
+
+                            whisper_transcriptions = self.whisper.transcribe_batch_scene(
+                                scene_wav_path=temp_audio_file,
+                                batch_start_ms=batch_start,
+                                events=events_tuples,
+                                initial_prompt=initial_prompt_str
+                            )
+                            # Standard 9.5 (Operacja 2C.3, R3.5): Pętla sanityzacji i deduplikacji czasowej ASR w Kroku 4
+                            # Standard 11.1 (LUKA-E3-01): Lokalny stan deduplikacji ASR w obrębie paczki (brak wyścigu wątków)
+                            local_asr_last_seen_end_sec: Dict[str, float] = {}
+                            local_asr_last_text = ""
+                            local_asr_consecutive_streak = 0
+                            prev_raw_jp_kanji = ""
+
+                            for b_id, ev in events_tuples:
+                                if getattr(ev, "is_sign", False) or str(getattr(ev, "style", "")).lower() in ("sign", "signs", "napis", "napisy") or is_sign_entity(getattr(ev, "name", "")):
+                                    whisper_transcriptions[b_id] = ""
+                                    continue
+
+                                raw_txt = whisper_transcriptions.get(b_id, "")
+                                raw_s = raw_txt.get("text", "") if isinstance(raw_txt, dict) else str(raw_txt or "")
+
+                                # Usuwanie powtórzonego prefiksu ASR z poprzedniej linii przy sklejeniu wypowiedzi
+                                if prev_raw_jp_kanji and len(prev_raw_jp_kanji) >= 4 and raw_s.startswith(prev_raw_jp_kanji) and len(raw_s) > len(prev_raw_jp_kanji):
+                                    raw_s = raw_s[len(prev_raw_jp_kanji):].strip()
+
+                                san_txt = EpisodeProfiler.sanitize_event_asr(
+                                    raw_s,
+                                    is_sign=getattr(ev, "is_sign", False),
+                                    style=getattr(ev, "style", None)
+                                )
+                                cur_clean_k = re.sub(r"\[.*?\]", "", san_txt).strip()
+                                if cur_clean_k:
+                                    prev_raw_jp_kanji = cur_clean_k
+                                cur_start_sec = ev.start / 1000.0
+                                cur_end_sec = ev.end / 1000.0
+                                norm_jp = re.sub(r"\[.*?\]", "", san_txt).strip()
+                                norm_jp = re.sub(r"\s+", "", norm_jp)
+
+                                if norm_jp:
+                                    if norm_jp == local_asr_last_text:
+                                        local_asr_consecutive_streak += 1
+                                    else:
+                                        local_asr_last_text = norm_jp
+                                        local_asr_consecutive_streak = 1
+
+                                    last_end = local_asr_last_seen_end_sec.get(norm_jp)
+                                    if last_end is not None and (cur_start_sec - last_end) > 1.5:
+                                        san_txt = ""
+                                    elif local_asr_consecutive_streak > 2:
+                                        san_txt = ""
+                                    else:
+                                        local_asr_last_seen_end_sec[norm_jp] = cur_end_sec
+
+                                if isinstance(raw_txt, dict):
+                                    raw_txt["text"] = san_txt
+                                    whisper_transcriptions[b_id] = raw_txt
+                                else:
+                                    whisper_transcriptions[b_id] = san_txt
+
+                        # Hotfix 11.1.6 (Zadanie 1.3): Deduplikacja między-mówcowa i filtr gęstości dla ASR
+                        events_meta = []
+                        for idx, (orig_idx, event, clean_en, ts_prefix) in enumerate(untranslated_in_batch):
+                            b_id = idx + 1
+                            events_meta.append({
+                                "id": b_id,
+                                "en_text": clean_en,
+                                "duration_ms": max(0, event.end - event.start),
+                                "speaker": (getattr(event, "name", "") or "").strip(),
+                            })
+                        whisper_transcriptions = WhisperDisambiguator.sanitize_aligned_whisper_transcripts(
+                            events_meta,
+                            whisper_transcriptions
+                        )
+
+                        dialogue_audio_tuples = _filter_dialogue_audio_events(
+                            events_tuples,
+                            style_report=getattr(self, "style_report", None),
+                        )
+
+                        if dialogue_audio_tuples:
+                            # 2. Local prosody analysis (RMS dBFS / whisper / shout)
+                            prosody_tags = AudioProsodyEngine.analyze_scene_prosody(
+                                wav_path=temp_audio_file,
+                                batch_start_ms=batch_start,
+                                events=dialogue_audio_tuples,
+                            )
+
+                            # 3. Local diarization and F0 pitch estimation
+                            speaker_tags = SpeakerVoiceClassifier.classify_scene_speakers(
+                                wav_path=temp_audio_file,
+                                batch_start_ms=batch_start,
+                                events=dialogue_audio_tuples,
+                            )
+                        else:
+                            prosody_tags = {}
+                            speaker_tags = {}
+                except Exception as e:
+                    pbar.write(f" ├─ [Ostrzeżenie Audio/Whisper]: {e}")
+                    pass
+
+            if self.flight_recorder:
+                try:
+                    self.flight_recorder.log_acoustics_and_whisper(
+                        f0_metrics={"prosody_tags": prosody_tags, "speaker_tags": speaker_tags},
+                        whisper_results=whisper_transcriptions,
+                        batch_id=b_idx
+                    )
+                except Exception:
+                    logger.debug("Zapis zdarzenia rejestratora fazy 1 zakończony wyjątkiem", exc_info=True)
+
+            # 3. Dynamic contextual rules, user golden feedback, and deterministic glossary
+            batch_en_queries = [item[2] for item in untranslated_in_batch]
+            relevant_feedback = self.user_feedback.find_relevant_feedback(
+                batch_en_queries,
+                anime_title=anime_meta.get("title", "") if anime_meta else ""
+            )
+            user_feedback_str = self.user_feedback.format_for_prompt(relevant_feedback)
+            glossary_str = self.glossary_manager.format_for_prompt(combined_glossary)
+            batch_items_for_rules = []
+            for idx, (orig_idx, ev, clean_txt, ts_pref) in enumerate(untranslated_in_batch):
+                b_id = idx + 1
+                dur_s = max(0.05, (ev.end - ev.start) / 1000.0)
+                cps_val, _ = calculate_cps(clean_txt, ev.start, ev.end)
+                style_str = ev.style or ""
+                is_th = "italic" in style_str.lower() or _is_whole_line_italic(ev.text or "")
+                is_internal_monologue = getattr(ev, "is_internal_monologue", False) or is_th
+                if is_internal_monologue and not ("italic" in style_str.lower() or "thoughts" in style_str.lower()):
+                    if is_short_spoken_reply(clean_txt):
+                        is_internal_monologue = False
+                vtype_info = detect_event_visual_type(ev, ts_pref, style_report=getattr(self, "style_report", None))
+                spk_ev_name = ev.name or ""
+                sp_style = ""
+                if episode_profile and getattr(episode_profile, "character_dossiers", None):
+                    for cd in episode_profile.character_dossiers:
+                        cd_n = getattr(cd, "name", "")
+                        if cd_n and (cd_n.lower() == spk_ev_name.lower() or extract_clean_speaker_name(cd_n).lower() == extract_clean_speaker_name(spk_ev_name).lower()):
+                            sp_style = getattr(cd, "speech_style_pl", "") or getattr(cd, "idiolect_matrix", "")
+                            break
+                if not sp_style and getattr(self, "series_bible", None) and hasattr(self.series_bible, "data"):
+                    spk_char_data = self.series_bible.data.get("characters", {}).get(spk_ev_name, {})
+                    if isinstance(spk_char_data, dict):
+                        sp_style = spk_char_data.get("speech_register", "")
+
+                audio_jp_val = (whisper_transcriptions.get(b_id, "") if whisper_transcriptions else "") if not vtype_info["is_sign"] else ""
+                jp_raw_text = str(audio_jp_val.get("text", "")).strip() if isinstance(audio_jp_val, dict) else str(audio_jp_val or "").strip()
+                prag_note = detect_japanese_pragmatic_register(jp_raw_text, clean_txt) if jp_raw_text else ""
+
+                batch_items_for_rules.append({
+                    "id": b_id,
+                    "orig_idx": orig_idx,
+                    "en": clean_txt,
+                    "audio_jp": audio_jp_val,
+                    "style": style_str,
+                    "is_thought": is_th,
+                    "is_internal_monologue": is_internal_monologue,
+                    "duration_s": dur_s,
+                    "cps": cps_val,
+                    "is_sign": vtype_info["is_sign"],
+                    "speaker_gender": self.character_registry.get(ev.name),
+                    "speaker": ev.name or "UNKNOWN",
+                    "speaker_name": ev.name or "UNKNOWN",
+                    "prosody": (prosody_tags.get(b_id, "") if not vtype_info["is_sign"] else ""),
+                    "speaker_voice": (speaker_tags.get(b_id, "") if not vtype_info["is_sign"] else ""),
+                    "is_song": is_song_line(ev, clean_txt),
+                    "speech_style_pl": sp_style,
+                    "notes": prag_note or ""
+                })
+            focused_rules_str = get_focused_rules_for_batch(batch_items_for_rules, max_rules=5 if len(untranslated_in_batch) > 40 else 3)
+            focused_rules_str = _append_phase1_official_announcement_rule(focused_rules_str, batch_items_for_rules)
+            focused_rules_str = _append_phase1_nonhuman_and_unknown_voice_rule(focused_rules_str, batch_items_for_rules)
+
+            # Dynamic JIT Scoping of Series Bible Context for current batch
+            scoped_series_bible_str = series_bible_str
+            if getattr(self, "series_bible", None) and hasattr(self.series_bible, "format_scoped_for_batch"):
+                batch_corpus = " ".join([item[2] for item in untranslated_in_batch if len(item) > 2])
+                lookback_txt = " ".join([h.get("en", "") for h in lookback_history]) if lookback_history else ""
+                lookahead_txt = " ".join([item[2] for item in lookahead_events if len(item) > 2]) if lookahead_events else ""
+                batch_spks = {item[1].name for item in untranslated_in_batch if len(item) > 1 and getattr(item[1], "name", None)}
+                scoped_series_bible_str = self.series_bible.format_scoped_for_batch(
+                    batch_text=batch_corpus,
+                    active_speakers=batch_spks,
+                    lookback_text=lookback_txt,
+                    lookahead_text=lookahead_txt
+                )
+
+            # 3b. Text prompt with AniList knowledge, character registry, lookahead, and phonetic cues
+            prompt_text = self._prepare_batch_prompt(
+                untranslated_in_batch,
+                lookback_history,
+                lookahead_events=lookahead_events,
+                anime_context_str=anime_context_str,
+                episode_profile_str=episode_profile_str,
+                episode_profile=episode_profile,
+                whisper_transcriptions=whisper_transcriptions,
+                series_bible_str=scoped_series_bible_str,
+                prosody_tags=prosody_tags,
+                speaker_tags=speaker_tags,
+                manga_canon_str=manga_canon_str,
+                user_feedback_str=user_feedback_str,
+                glossary_str=glossary_str,
+                focused_rules_str=focused_rules_str
             )
 
-        # 3b. Text prompt with AniList knowledge, character registry, lookahead, and phonetic cues
-        prompt_text = self._prepare_batch_prompt(
-            untranslated_in_batch,
-            lookback_history,
-            lookahead_events=lookahead_events,
-            anime_context_str=anime_context_str,
-            episode_profile_str=episode_profile_str,
-            episode_profile=episode_profile,
-            whisper_transcriptions=whisper_transcriptions,
-            series_bible_str=scoped_series_bible_str,
-            prosody_tags=prosody_tags,
-            speaker_tags=speaker_tags,
-            manga_canon_str=manga_canon_str,
-            user_feedback_str=user_feedback_str,
-            glossary_str=glossary_str,
-            focused_rules_str=focused_rules_str
-        )
+            # 4. Call Gemini (Vision + Whisper text context)
+            if whisper_transcriptions:
+                jp_raw_list = [
+                    str(v.get("text", "")).strip() if isinstance(v, dict) else str(v or "").strip()
+                    for v in whisper_transcriptions.values() if v
+                ]
+                jp_raw_list = [t for t in jp_raw_list if t]
+                if jp_raw_list:
+                    romaji_samples = [to_romaji(text) for text in jp_raw_list[:2]]
+                    romaji_line = " | ".join(romaji_samples)
+                    if len(romaji_line) > 75:
+                        romaji_line = romaji_line[:72] + "..."
+                    pbar.write(f" ├─ [Odsłuch JP] \"{romaji_line}\"")
 
-        # 4. Call Gemini (Vision + Whisper text context)
-        if whisper_transcriptions:
-            jp_raw_list = [
-                str(v.get("text", "")).strip() if isinstance(v, dict) else str(v or "").strip()
-                for v in whisper_transcriptions.values() if v
-            ]
-            jp_raw_list = [t for t in jp_raw_list if t]
-            if jp_raw_list:
-                romaji_samples = [to_romaji(text) for text in jp_raw_list[:2]]
-                romaji_line = " | ".join(romaji_samples)
-                if len(romaji_line) > 75:
-                    romaji_line = romaji_line[:72] + "..."
-                pbar.write(f" ├─ [Odsłuch JP] \"{romaji_line}\"")
+            # 4. Call Gemini (Vision + Text)
+            if contact_sheet_manifests:
+                cs_index_suffix = format_contact_sheet_prompt_index(contact_sheet_manifests)
+                if cs_index_suffix:
+                    prompt_text = f"{prompt_text}\n\n{cs_index_suffix}"
 
-        # 4. Call Gemini (Vision + Text)
-        if contact_sheet_manifests:
-            cs_index_suffix = format_contact_sheet_prompt_index(contact_sheet_manifests)
-            if cs_index_suffix:
-                prompt_text = f"{prompt_text}\n\n{cs_index_suffix}"
+            contents: List[Any] = []
+            contents.append(prompt_text)
+            contents.extend(image_contents)
 
-        contents: List[Any] = []
-        contents.append(prompt_text)
-        contents.extend(image_contents)
+            pbar.set_postfix_str("Faza 1 (Wizja + Audio)...")
+            t0_phase1 = time.perf_counter()
+            batch_response = self._call_gemini_with_retry(
+                contents=contents,
+                schema_class=BatchTranslationResponse,
+                batch_idx=b_idx
+            )
+            elapsed_phase1 = round(max(0.0, time.perf_counter() - t0_phase1), 2)
 
-        pbar.set_postfix_str("Faza 1 (Wizja + Audio)...")
-        t0_phase1 = time.perf_counter()
-        batch_response = self._call_gemini_with_retry(
-            contents=contents,
-            schema_class=BatchTranslationResponse,
-            batch_idx=b_idx
-        )
-        elapsed_phase1 = round(max(0.0, time.perf_counter() - t0_phase1), 2)
+            # Ciągły audyt Context Cache (Continuous Sentinel per-batch, Filar B - Standard 11.2.10)
+            _tl = getattr(self, "_thread_local", None)
+            _last_tu = getattr(_tl, "last_batch_token_usage", None) if _tl is not None else None
+            cached_tokens = _last_tu.get("cached", 0) if _last_tu else 0
 
-        # Ciągły audyt Context Cache (Continuous Sentinel per-batch, Filar B - Standard 11.2.10)
-        _tl = getattr(self, "_thread_local", None)
-        _last_tu = getattr(_tl, "last_batch_token_usage", None) if _tl is not None else None
-        cached_tokens = _last_tu.get("cached", 0) if _last_tu else 0
-
-        # Standard 11.2.22 (Pre-HALT Telemetry Persistence): Utrwalenie rekordu F1 przed audytem budżetowym,
-        # aby pełna telemetria (prompt/cached/output/czas) zachowała się w events.jsonl również przy HALT.
-        if self.flight_recorder:
-            try:
-                raw_resp = (
-                    batch_response.model_dump(exclude_none=True)
-                    if hasattr(batch_response, "model_dump")
-                    else (batch_response.dict(exclude_none=True) if hasattr(batch_response, "dict") else str(batch_response))
-                )
-                p1_tok_usage = dict(_last_tu) if _last_tu else None
-                if contact_sheet_manifests and isinstance(p1_tok_usage, dict):
-                    p1_tok_usage["contact_sheets_count"] = len(contact_sheet_manifests)
-                    p1_tok_usage["contact_sheet_tiles_count"] = sum(
-                        len(s.get("tiles") or []) for s in contact_sheet_manifests
+            # Standard 11.2.22 (Pre-HALT Telemetry Persistence): Utrwalenie rekordu F1 przed audytem budżetowym,
+            # aby pełna telemetria (prompt/cached/output/czas) zachowała się w events.jsonl również przy HALT.
+            if self.flight_recorder:
+                try:
+                    raw_resp = (
+                        batch_response.model_dump(exclude_none=True)
+                        if hasattr(batch_response, "model_dump")
+                        else (batch_response.dict(exclude_none=True) if hasattr(batch_response, "dict") else str(batch_response))
                     )
-                rendered_chars_f1 = list(getattr(_tl, "last_f1_rendered_characters", None) or []) if _tl is not None else []
-                p1_line_ids = [int(it[0]) for it in untranslated_in_batch]
-                locked_g_cnt = len(combined_glossary) if combined_glossary else 0
-                self.flight_recorder.log_phase1_batch(
-                    batch_id=b_idx,
-                    prompt_dump=prompt_text,
-                    raw_response=raw_resp,
-                    response_time_sec=elapsed_phase1,
-                    token_usage=p1_tok_usage,
-                    focused_rules=focused_rules_str,
-                    locked_glossary_count=locked_g_cnt,
-                    rendered_characters=rendered_chars_f1,
-                    line_ids=p1_line_ids,
-                )
-            except Exception:
-                logger.debug("Rejestracja odpowiedzi modelu zakończona wyjątkiem", exc_info=True)
+                    p1_tok_usage = dict(_last_tu) if _last_tu else None
+                    if contact_sheet_manifests and isinstance(p1_tok_usage, dict):
+                        p1_tok_usage["contact_sheets_count"] = len(contact_sheet_manifests)
+                        p1_tok_usage["contact_sheet_tiles_count"] = sum(
+                            len(s.get("tiles") or []) for s in contact_sheet_manifests
+                        )
+                    rendered_chars_f1 = list(getattr(_tl, "last_f1_rendered_characters", None) or []) if _tl is not None else []
+                    p1_line_ids = [int(it[0]) for it in untranslated_in_batch]
+                    locked_g_cnt = len(combined_glossary) if combined_glossary else 0
+                    self.flight_recorder.log_phase1_batch(
+                        batch_id=b_idx,
+                        prompt_dump=prompt_text,
+                        raw_response=raw_resp,
+                        response_time_sec=elapsed_phase1,
+                        token_usage=p1_tok_usage,
+                        focused_rules=focused_rules_str,
+                        locked_glossary_count=locked_g_cnt,
+                        rendered_characters=rendered_chars_f1,
+                        line_ids=p1_line_ids,
+                    )
+                except Exception:
+                    logger.debug("Rejestracja odpowiedzi modelu zakończona wyjątkiem", exc_info=True)
 
-        # Standard 11.2.18 (Zero-Waste Self-Warming): Dokładnie 1 wywołanie API na paczkę w Fazie 1.
-        if b_idx == 0:
-            self._batch0_cache_telemetry_reported = True
-            self._audit_batch0_context_cache(cached_tokens)
-        else:
-            self._audit_batch_context_cache(b_idx=b_idx, cached_tokens=cached_tokens, phase="phase1")
+            # Standard 11.2.18 (Zero-Waste Self-Warming): Dokładnie 1 wywołanie API na paczkę w Fazie 1.
+            if b_idx == 0:
+                self._batch0_cache_telemetry_reported = True
+                self._audit_batch0_context_cache(cached_tokens)
+            else:
+                self._audit_batch_context_cache(b_idx=b_idx, cached_tokens=cached_tokens, phase="phase1")
 
-        # Update global Character Registry with thread lock and safe registration
-        with self.lock:
-            if batch_response and batch_response.characters_identified:
-                for char in batch_response.characters_identified:
-                    if char.name:
-                        self._register_character_safe(char.name, char.gender, char.role or "postać")
-        scene_desc = ""
-        if batch_response:
-            if getattr(batch_response, "scene_diagnosis", None) and batch_response.scene_diagnosis:
-                diag = batch_response.scene_diagnosis
-                parts = []
-                if getattr(diag, "dramatic_context", None) and diag.dramatic_context.strip():
-                    parts.append(f"Kontekst: {diag.dramatic_context.strip()}")
-                if getattr(diag, "dialogue_flow", None) and diag.dialogue_flow.strip():
-                    parts.append(f"Dynamika: {diag.dialogue_flow.strip()}")
-                if getattr(diag, "audio_intent_check", None) and diag.audio_intent_check.strip():
-                    parts.append(f"Intencja Audio: {diag.audio_intent_check.strip()}")
-                if getattr(diag, "dominant_tone", None) and diag.dominant_tone.strip():
-                    parts.append(f"Rejestr: {diag.dominant_tone.strip()}")
-                if getattr(diag, "power_dynamic", None) and diag.power_dynamic.strip():
-                    parts.append(f"Władza/Status: {diag.power_dynamic.strip()}")
-                if getattr(diag, "epistemic_asymmetry", None) and diag.epistemic_asymmetry.strip():
-                    parts.append(f"Teoria Umysłu: {diag.epistemic_asymmetry.strip()}")
-                if getattr(diag, "table_read_mouth_feel", None) and diag.table_read_mouth_feel.strip():
-                    parts.append(f"Próba Stolikowa: {diag.table_read_mouth_feel.strip()}")
-                scene_desc = " | ".join(parts)
-            elif getattr(batch_response, "scene_description", None):
-                scene_desc = batch_response.scene_description or ""
+            # Update global Character Registry with thread lock and safe registration
+            with self.lock:
+                if batch_response and batch_response.characters_identified:
+                    for char in batch_response.characters_identified:
+                        if char.name:
+                            self._register_character_safe(char.name, char.gender, char.role or "postać")
+            scene_desc = ""
+            if batch_response:
+                if getattr(batch_response, "scene_diagnosis", None) and batch_response.scene_diagnosis:
+                    diag = batch_response.scene_diagnosis
+                    parts = []
+                    if getattr(diag, "dramatic_context", None) and diag.dramatic_context.strip():
+                        parts.append(f"Kontekst: {diag.dramatic_context.strip()}")
+                    if getattr(diag, "dialogue_flow", None) and diag.dialogue_flow.strip():
+                        parts.append(f"Dynamika: {diag.dialogue_flow.strip()}")
+                    if getattr(diag, "audio_intent_check", None) and diag.audio_intent_check.strip():
+                        parts.append(f"Intencja Audio: {diag.audio_intent_check.strip()}")
+                    if getattr(diag, "dominant_tone", None) and diag.dominant_tone.strip():
+                        parts.append(f"Rejestr: {diag.dominant_tone.strip()}")
+                    if getattr(diag, "power_dynamic", None) and diag.power_dynamic.strip():
+                        parts.append(f"Władza/Status: {diag.power_dynamic.strip()}")
+                    if getattr(diag, "epistemic_asymmetry", None) and diag.epistemic_asymmetry.strip():
+                        parts.append(f"Teoria Umysłu: {diag.epistemic_asymmetry.strip()}")
+                    if getattr(diag, "table_read_mouth_feel", None) and diag.table_read_mouth_feel.strip():
+                        parts.append(f"Próba Stolikowa: {diag.table_read_mouth_feel.strip()}")
+                    scene_desc = " | ".join(parts)
+                elif getattr(batch_response, "scene_description", None):
+                    scene_desc = batch_response.scene_description or ""
 
-        if scene_desc:
-            pbar.write(f" ├─ [Kontekst] {scene_desc}")
+            if scene_desc:
+                pbar.write(f" ├─ [Kontekst] {scene_desc}")
 
-        # Clean up temporary frames and audio files
-        for fpath in temp_frames:
-            try:
-                os.remove(fpath)
-            except OSError:
-                pass
-        if temp_audio_file and os.path.exists(temp_audio_file):
-            try:
-                os.remove(temp_audio_file)
-            except OSError:
-                pass
+        finally:
+            # Clean up temporary frames and audio files (guaranteed on error / timeout / HALT)
+            for fpath in temp_frames:
+                if fpath and os.path.exists(fpath):
+                    try:
+                        os.remove(fpath)
+                    except OSError:
+                        pass
+            if temp_audio_file and os.path.exists(temp_audio_file):
+                try:
+                    os.remove(temp_audio_file)
+                except OSError:
+                    pass
 
         # 5. Process Phase 1 response
         pass1_items = []
