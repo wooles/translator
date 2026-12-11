@@ -823,6 +823,11 @@ class EpisodeProfiler:
                 if isinstance(seq, dict)
                 else getattr(seq, "female_only_scene", False)
             )
+            seq_is_male_only = bool(
+                seq.get("male_only_scene", False)
+                if isinstance(seq, dict)
+                else getattr(seq, "male_only_scene", False)
+            )
             added_any = False
             for canon_hit in mentioned_canons:
                 c_low = canon_hit.lower()
@@ -832,6 +837,9 @@ class EpisodeProfiler:
                 is_vocal_nearby = bool(vocal_in_window & c_aliases)
                 if seq_is_fem_only and canon_gender.get(c_low) == "MALE" and not is_vocal_nearby:
                     # Ochrona female_only_scene przed wzmianką o nieobecnym mężczyźnie w plotkach
+                    continue
+                if seq_is_male_only and canon_gender.get(c_low) == "FEMALE" and not is_vocal_nearby:
+                    # Ochrona male_only_scene przed wzmianką o nieobecnej kobiecie w plotkach
                     continue
                 chars_present.append(canon_hit)
                 present_lower.update(c_aliases)

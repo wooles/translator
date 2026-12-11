@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pysubs2
 import pytest
 
+from profiler import DramaticSequence, EpisodeProfiler
 from translator import (
     MultimodalTranslator,
     _TECHNICAL_ACTOR_SUFFIXES,
@@ -196,3 +197,62 @@ def test_13x5a_monologue_slash_i_suffix_preserves_individual_p0_gender():
     assert items[0]["speaker_gender_source"] == "p0_bible"
     assert items[1]["speaker_gender"] == "kobieta"
     assert items[1]["speaker_gender_source"] == "p0_bible"
+
+
+@pytest.mark.unit
+def test_13x5b_entity_mention_enrichment_preserves_male_only_scene_on_absent_female_mention():
+    bible = _InMemoryBible(
+        characters={
+            "SpeakerA": {"gender": "MALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+            "LordC": {"gender": "MALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+            "LadyB": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+            "SisterD": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+        }
+    )
+
+    # Sequence 1: pure male locker-room gossip mentioning absent LadyB (never speaks nearby)
+    seq_male_gossip = DramaticSequence(
+        sequence_name="BoysGossip",
+        time_range="00:00:10 - 00:00:40",
+        dramatic_summary="Two male characters talk about absent female peer.",
+        dominant_tone="casual",
+        characters_present=["SpeakerA", "LordC"],
+        female_only_scene=False,
+        male_only_scene=True,
+        topology_type="DYAD",
+    )
+    # Sequence 2: tagged male_only_scene=True, but SisterD actually speaks vocally within grace window
+    seq_male_with_vocal_female = DramaticSequence(
+        sequence_name="HallwayEntry",
+        time_range="00:01:10 - 00:01:40",
+        dramatic_summary="Male speakers joined vocally by SisterD.",
+        dominant_tone="neutral",
+        characters_present=["SpeakerA", "LordC"],
+        female_only_scene=False,
+        male_only_scene=True,
+        topology_type="POLYLOGUE",
+    )
+
+    events = [
+        _make_event(12000, 14500, "SpeakerA", "Did you hear LadyB won the regional contest?"),
+        _make_event(15000, 17500, "LordC", "Yeah, LadyB is way out of our league."),
+        # SisterD speaks vocally inside seq 2 (within boundary_grace_ms)
+        _make_event(68000, 69500, "SisterD", "Hold on, wait for me!"),
+        _make_event(72000, 74500, "SpeakerA", "Hey, SisterD just got here too."),
+    ]
+
+    enriched = EpisodeProfiler.enrich_sequences_with_entity_mentions(
+        [seq_male_gossip, seq_male_with_vocal_female],
+        events=events,
+        series_bible=bible,
+    )
+    reconciled = EpisodeProfiler.reconcile_prepass_with_p0(enriched, series_bible=bible)
+
+    # Case 1: Absent LadyB in gossip is NOT injected -> male_only_scene stays True
+    assert "LadyB" not in reconciled[0].characters_present
+    assert reconciled[0].male_only_scene is True
+    assert reconciled[0].female_only_scene is False
+
+    # Case 2: Vocally present SisterD IS injected -> male_only_scene flips to False
+    assert "SisterD" in reconciled[1].characters_present
+    assert reconciled[1].male_only_scene is False
