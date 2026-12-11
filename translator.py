@@ -8189,6 +8189,8 @@ class MultimodalTranslator:
             build_thinking_config,
             resolve_service_tier,
             apply_service_tier_to_config,
+            resolve_cache_control_mode,
+            apply_cache_control_to_config,
             extract_response_service_tier_header,
         )
         active_models = resolve_best_models(self.client)
@@ -8259,6 +8261,8 @@ class MultimodalTranslator:
                     else:
                         cfg_kwargs["system_instruction"] = self.system_prompt
                     cfg_kwargs = apply_service_tier_to_config(cfg_kwargs, active_service_tier, current_model)
+                    f1_cache_mode = resolve_cache_control_mode(env_var="GEMINI_CACHE_CONTROL_F1", default="auto")
+                    cfg_kwargs = apply_cache_control_to_config(cfg_kwargs, f1_cache_mode, current_model)
                     cfg = types.GenerateContentConfig(**cfg_kwargs)
                     return active_c.models.generate_content(
                         model=current_model,

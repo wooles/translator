@@ -25,6 +25,7 @@ from model_resolver import (
     build_thinking_config,
     resolve_service_tier,
     apply_service_tier_to_config,
+    apply_cache_control_to_config,
 )
 
 patch_google_genai_schema_sanitizer()
@@ -816,6 +817,7 @@ Zwróć wynik w formacie JSON zgodnym ze schematem EpisodeProfile."""
                     if any(k in self.model.lower() for k in ["3.7", "3.8", "flash", "pro"]) and "lite" not in self.model.lower():
                         gen_config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
                 gen_config_kwargs = apply_service_tier_to_config(gen_config_kwargs, active_service_tier, self.model)
+                gen_config_kwargs = apply_cache_control_to_config(gen_config_kwargs, "OFF", self.model)
 
                 active_client = self.client_pool.get_client() if self.client_pool else self.client
                 response = active_client.models.generate_content(

@@ -54,11 +54,85 @@ def apply_service_tier_to_config(
                     if hasattr(existing_ho, "model_copy"):
                         out["http_options"] = existing_ho.model_copy(update={"headers": merged_headers})
                     else:
-                        out["http_options"] = types.HttpOptions(headers=merged_headers)
+                        ho_kwargs: Dict[str, Any] = {"headers": merged_headers}
+                        ex_extra = getattr(existing_ho, "extra_body", None)
+                        if isinstance(ex_extra, dict) and ex_extra:
+                            ho_kwargs["extra_body"] = dict(ex_extra)
+                        out["http_options"] = types.HttpOptions(**ho_kwargs)
             else:
                 out["http_options"] = types.HttpOptions(headers={"X-Gemini-Service-Tier": "flex"})
     except Exception as exc:
         logger.debug("Pominięto wstrzyknięcie konfiguracji Flex Inference (%s): %s", model_name or "-", exc)
+    return out
+
+
+def resolve_cache_control_mode(
+    raw_mode: Optional[str] = None,
+    env_var: Optional[str] = None,
+    default: str = "auto",
+) -> str:
+    """Rozstrzyga tryb automatycznego cache Gemini 4 ('OFF' albo 'AUTO')."""
+    val: Optional[str] = raw_mode
+    if val is None:
+        env_specific = os.getenv(env_var) if env_var else None
+        if env_specific is not None and str(env_specific).strip() != "":
+            val = env_specific
+        else:
+            env_global = os.getenv("GEMINI_CACHE_CONTROL_MODE")
+            if env_global is not None and str(env_global).strip() != "":
+                val = env_global
+            else:
+                val = default
+    norm = str(val or "").strip().lower()
+    if norm in ("off", "false", "0", "disable", "disabled"):
+        return "OFF"
+    return "AUTO"
+
+
+def apply_cache_control_to_config(
+    cfg_kwargs: Dict[str, Any],
+    cache_mode: Optional[str],
+    model_name: str = "",
+) -> Dict[str, Any]:
+    """Stosuje opt-out zapisów cache (cacheControl mode off) wyłącznie dla modeli rodziny Gemini 4."""
+    out = dict(cfg_kwargs or {})
+    if resolve_cache_control_mode(cache_mode) != "OFF" or not is_gemini_4_or_hydrogen_model(model_name):
+        return out
+    try:
+        from google.genai import types
+        cfg_fields = getattr(types.GenerateContentConfig, "model_fields", {}) or {}
+        if "cache_control" in cfg_fields:
+            if hasattr(types, "CacheControl"):
+                out["cache_control"] = types.CacheControl(mode="OFF")
+            else:
+                out["cache_control"] = {"mode": "OFF"}
+        elif "http_options" in cfg_fields and hasattr(types, "HttpOptions"):
+            ho_fields = getattr(types.HttpOptions, "model_fields", {}) or {}
+            if "extra_body" in ho_fields:
+                existing_ho = out.get("http_options")
+                if existing_ho is not None:
+                    if isinstance(existing_ho, dict):
+                        merged_extra = dict(existing_ho.get("extra_body") or {})
+                        merged_extra["cacheControl"] = {"mode": "OFF"}
+                        new_ho = dict(existing_ho)
+                        new_ho["extra_body"] = merged_extra
+                        out["http_options"] = types.HttpOptions(**new_ho)
+                    else:
+                        ex_extra = getattr(existing_ho, "extra_body", None)
+                        merged_extra = dict(ex_extra) if isinstance(ex_extra, dict) else {}
+                        merged_extra["cacheControl"] = {"mode": "OFF"}
+                        if hasattr(existing_ho, "model_copy"):
+                            out["http_options"] = existing_ho.model_copy(update={"extra_body": merged_extra})
+                        else:
+                            ho_kwargs: Dict[str, Any] = {"extra_body": merged_extra}
+                            ex_hdrs = getattr(existing_ho, "headers", None)
+                            if isinstance(ex_hdrs, dict) and ex_hdrs:
+                                ho_kwargs["headers"] = dict(ex_hdrs)
+                            out["http_options"] = types.HttpOptions(**ho_kwargs)
+                else:
+                    out["http_options"] = types.HttpOptions(extra_body={"cacheControl": {"mode": "OFF"}})
+    except Exception as exc:
+        logger.debug("Pominięto wstrzyknięcie konfiguracji cacheControl (%s): %s", model_name or "-", exc)
     return out
 
 

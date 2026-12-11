@@ -26,6 +26,7 @@ from model_resolver import (
     build_thinking_config,
     resolve_service_tier,
     apply_service_tier_to_config,
+    apply_cache_control_to_config,
 )
 
 logger = logging.getLogger("sign_detector")
@@ -320,6 +321,7 @@ Zwróć wynik w formacie JSON zgodnym ze schematem DetectedSign."""
                             gen_cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
 
                     gen_cfg_kwargs = apply_service_tier_to_config(gen_cfg_kwargs, active_service_tier, model)
+                    gen_cfg_kwargs = apply_cache_control_to_config(gen_cfg_kwargs, "OFF", model)
 
                     response = client.models.generate_content(
                         model=model,
