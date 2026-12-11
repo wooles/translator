@@ -256,3 +256,152 @@ def test_13x5b_entity_mention_enrichment_preserves_male_only_scene_on_absent_fem
     # Case 2: Vocally present SisterD IS injected -> male_only_scene flips to False
     assert "SisterD" in reconciled[1].characters_present
     assert reconciled[1].male_only_scene is False
+
+
+@pytest.mark.unit
+def test_13x5c_batch_boundary_pos0_lowercase_escalates_to_f2_via_prev_batch_tail():
+    bible = _InMemoryBible(
+        characters={
+            "SpeakerA": {"gender": "MALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+            "SisterD": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+        }
+    )
+    tr = _make_stub_translator(bible)
+
+    # 1. Direct _is_speaker_change_lowercase across batch boundary with empty prev pl (parallel F1 lookback)
+    prev_tail = {
+        "speaker": "SpeakerA",
+        "en": "You little...",
+        "pl": "",
+        "style": "Default",
+        "is_thought": False,
+        "is_internal_monologue": False,
+        "start": 92000,
+        "end": 93600,
+        "start_ms": 92000,
+        "end_ms": 93600,
+    }
+    curr_pos0 = {
+        "id": 1,
+        "speaker": "SisterD",
+        "speaker_name": "SisterD",
+        "en": "Oh, you're home.",
+        "pl": "o, wróciłeś.",
+        "style": "Default",
+        "start_ms": 109640,
+        "end_ms": 111200,
+        "is_sign": False,
+        "notes": "",
+    }
+    assert MultimodalTranslator._is_speaker_change_lowercase(prev_tail, curr_pos0) is True
+
+    # Also verify anonymous pause >= 3500 ms across boundary with start/end keys (no start_ms/end_ms)
+    prev_anon = {"speaker": "", "en": "You little...", "pl": "", "style": "Default", "end": 93600}
+    curr_anon = {"speaker": "", "en": "Oh, you're home.", "pl": "o, wróciłeś.", "style": "Default", "start": 109640}
+    assert MultimodalTranslator._is_speaker_change_lowercase(prev_anon, curr_anon) is True
+
+    # 2. Negative control: same speaker continuation after comma without pause -> False
+    prev_cont = {
+        "speaker": "SpeakerA",
+        "en": "If we leave now,",
+        "pl": "",
+        "style": "Default",
+        "is_internal_monologue": False,
+        "end_ms": 10000,
+    }
+    curr_cont = {
+        "id": 1,
+        "speaker": "SpeakerA",
+        "en": "we can still catch the train.",
+        "pl": "zdążymy jeszcze na pociąg.",
+        "style": "Default",
+        "is_internal_monologue": False,
+        "start_ms": 10200,
+        "end_ms": 12000,
+        "is_sign": False,
+    }
+    assert MultimodalTranslator._is_speaker_change_lowercase(prev_cont, curr_cont) is False
+
+    # 3. _select_hydrogen_phase2_candidates on batch (> 10 lines) escalates pos==0 when prev_batch_tail is passed
+    filler_items = [
+        {
+            "id": i,
+            "speaker": "SpeakerA",
+            "speaker_name": "SpeakerA",
+            "en": f"Plain dialogue line number {i}.",
+            "pl": f"Zwykła kwestia numer {i}.",
+            "style": "Default",
+            "start_ms": 112000 + i * 2000,
+            "end_ms": 113500 + i * 2000,
+            "is_sign": False,
+            "notes": "",
+        }
+        for i in range(2, 13)
+    ]
+    pass1_items_with_tail = [dict(curr_pos0)] + [dict(x) for x in filler_items]
+    selected = tr._select_hydrogen_phase2_candidates(
+        pass1_items_with_tail,
+        total_batches=4,
+        episode_line_cap=115,
+        prev_batch_tail=prev_tail,
+    )
+    selected_ids = [it["id"] for it in selected]
+    assert 1 in selected_ids
+    assert any(r.startswith("speaker_change_lowercase:") for r in pass1_items_with_tail[0]["f2_score_reasons"])
+    sel_first = next(it for it in selected if it["id"] == 1)
+    assert "[Korekta wielkiej litery na wejściu nowego mówcy]" in sel_first["notes"]
+
+    # Negative check: same batch WITHOUT prev_batch_tail does NOT falsely trigger speaker_change_lowercase on pos==0
+    pass1_items_no_tail = [dict(curr_pos0)] + [dict(x) for x in filler_items]
+    tr._select_hydrogen_phase2_candidates(
+        pass1_items_no_tail,
+        total_batches=4,
+        episode_line_cap=115,
+    )
+    assert not any(r.startswith("speaker_change_lowercase:") for r in pass1_items_no_tail[0]["f2_score_reasons"])
+
+    # 4. Verify _process_phase1_only populates lookback_history with style, is_internal_monologue, start, end
+    ev_b0 = _make_event(92000, 93600, "SpeakerA", "You little...", style="Default")
+    ev_b1 = _make_event(109640, 111200, "SisterD", "Oh, you're home.", style="Default")
+    batch0 = [(0, ev_b0, "You little...", "")]
+    batch1 = [(1, ev_b1, "Oh, you're home.", "")]
+    tr._call_gemini_with_retry = MagicMock(
+        return_value=SimpleNamespace(
+            translations=[SimpleNamespace(id=1, polish_text="o, wróciłeś.", speaker_gender="FEMALE")],
+            characters_identified=[],
+            scene_diagnosis=None,
+            scene_description="",
+        )
+    )
+    tr._audit_batch0_context_cache = MagicMock()
+    tr._audit_batch_context_cache = MagicMock()
+    pbar = SimpleNamespace(write=lambda *a, **kw: None, set_postfix_str=lambda *a, **kw: None)
+
+    p1_b1 = tr._process_phase1_only(
+        b_idx=1,
+        batch=batch1,
+        untranslated_in_batch=batch1,
+        batches=[batch0, batch1],
+        video_path=None,
+        is_ass=True,
+        anime_meta={},
+        episode_profile=None,
+        anime_context_str="",
+        episode_profile_str="",
+        series_bible_str="",
+        manga_canon_str="",
+        combined_glossary={},
+        all_user_rules=[],
+        history=[],
+        pbar=pbar,
+        translated_results={},
+    )
+    lb = p1_b1["lookback_history"]
+    assert len(lb) == 1
+    assert lb[-1]["style"] == "Default"
+    assert lb[-1]["is_internal_monologue"] is False
+    assert lb[-1]["start"] == 92000
+    assert lb[-1]["end"] == 93600
+    assert lb[-1]["start_ms"] == 92000
+    assert lb[-1]["end_ms"] == 93600
+    assert MultimodalTranslator._is_speaker_change_lowercase(lb[-1], p1_b1["pass1_items"][0]) is True

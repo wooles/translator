@@ -9351,7 +9351,11 @@ class MultimodalTranslator:
                     "en": prev_clean_en,
                     "pl": prev_pl,
                     "speaker": spk,
+                    "style": getattr(prev_event, "style", "") or "",
                     "is_thought": is_th,
+                    "is_internal_monologue": is_th,
+                    "start": int(getattr(prev_event, "start", 0) or 0),
+                    "end": int(getattr(prev_event, "end", 0) or 0),
                     "start_ms": int(getattr(prev_event, "start", 0) or 0),
                     "end_ms": int(getattr(prev_event, "end", 0) or 0)
                 })
@@ -11059,6 +11063,8 @@ class MultimodalTranslator:
             if "is_internal_monologue" in it:
                 if bool(it.get("is_internal_monologue")):
                     return True
+            elif bool(it.get("is_thought")):
+                return True
             ev_obj = it.get("event")
             if ev_obj is not None and bool(getattr(ev_obj, "is_internal_monologue", False)):
                 return True
@@ -11083,8 +11089,20 @@ class MultimodalTranslator:
         if not (clean_text and clean_text[0].islower()):
             return False
 
-        if prev_item.get("end_ms") is not None and curr_item.get("start_ms") is not None:
-            signed_gap_ms: Optional[int] = int(curr_item["start_ms"]) - int(prev_item["end_ms"])
+        def _resolve_time_ms(it: Dict[str, Any], primary_key: str, fallback_key: str) -> Optional[int]:
+            val = it.get(primary_key)
+            if val is None:
+                val = it.get(fallback_key)
+            if val is None:
+                ev_obj = it.get("event")
+                if ev_obj is not None:
+                    val = getattr(ev_obj, fallback_key, None)
+            return int(val) if val is not None else None
+
+        prev_end_ms = _resolve_time_ms(prev_item, "end_ms", "end")
+        curr_start_ms = _resolve_time_ms(curr_item, "start_ms", "start")
+        if prev_end_ms is not None and curr_start_ms is not None:
+            signed_gap_ms: Optional[int] = curr_start_ms - prev_end_ms
         elif curr_item.get("time_gap_ms") is not None:
             signed_gap_ms = int(curr_item["time_gap_ms"])
         else:
@@ -11109,7 +11127,8 @@ class MultimodalTranslator:
             return "flashback" in st
 
         prev_pl_raw = str(prev_item.get("pl") or prev_item.get("polish_text") or "")
-        prev_pl_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", prev_pl_raw).replace(r"\N", " ").strip().rstrip(" \"'”»)]")
+        prev_text_for_end = prev_pl_raw if prev_pl_raw.strip() else str(prev_item.get("en") or prev_item.get("en_text") or prev_item.get("source_en") or "")
+        prev_pl_vis = re.sub(r"\{[^}]*\}|</?[^>]+>", "", prev_text_for_end).replace(r"\N", " ").strip().rstrip(" \"'”»)]")
         is_b2_ellipsis_gap = bool(
             prev_pl_vis.endswith(("...", "…"))
             and signed_gap_ms is not None
@@ -11130,12 +11149,12 @@ class MultimodalTranslator:
                 (not prev_is_mono)
                 and curr_is_mono
                 and is_k13_new_sentence
-                and (_is_full_sentence_end(prev_pl_raw) or flashback_shift)
+                and (_is_full_sentence_end(prev_text_for_end) or flashback_shift)
             )
             or (
                 flashback_shift
                 and is_k13_new_sentence
-                and (_is_full_sentence_end(prev_pl_raw) or flashback_shift)
+                and (_is_full_sentence_end(prev_text_for_end) or flashback_shift)
             )
         )
 
@@ -11235,7 +11254,8 @@ class MultimodalTranslator:
         self,
         pass1_items: List[Dict[str, Any]],
         total_batches: int = 6,
-        episode_line_cap: int = 115
+        episode_line_cap: int = 115,
+        prev_batch_tail: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Standard 11.2.23 (Calibrated Selective Risk-Weighted Phase 2 & DEF-03):
@@ -11282,7 +11302,7 @@ class MultimodalTranslator:
             eff_batch_cap = len(pass1_items)
             chosen = []
             for pos, it in enumerate(pass1_items):
-                prev_it = pass1_items[pos - 1] if pos > 0 else None
+                prev_it = pass1_items[pos - 1] if pos > 0 else prev_batch_tail
                 is_spk_ch = self._is_speaker_change_lowercase(prev_it, it)
                 base_sc, is_crit, reasons = detailed_scores[pos]
                 is_high_cps, cps_bonus = self._compute_obs40_cps_bonus(it, reasons, p90_weight)
@@ -11313,7 +11333,7 @@ class MultimodalTranslator:
             reasons_by_pos: Dict[int, List[str]] = {}
             spk_ch_positions: set = set()
             for pos, it in enumerate(pass1_items):
-                prev_it = pass1_items[pos - 1] if pos > 0 else None
+                prev_it = pass1_items[pos - 1] if pos > 0 else prev_batch_tail
                 sc, is_crit, reasons = detailed_scores[pos]
                 row_reasons = list(reasons)
                 sc = _apply_l1_p90_topup(sc, row_reasons, pos)
@@ -11617,13 +11637,26 @@ class MultimodalTranslator:
         episode_remaining = adaptive_cap_cons
         selected_stream: List[Tuple[int, Dict[str, Any], Dict[str, Any]]] = []
 
-        for b_idx in sorted_bidxs:
+        for i_b, b_idx in enumerate(sorted_bidxs):
             p1_data = phase1_outputs[b_idx]
             p1_items = p1_data.get("pass1_items") or []
+            prev_tail = None
+            if i_b > 0:
+                prev_items = phase1_outputs[sorted_bidxs[i_b - 1]].get("pass1_items") or []
+                if prev_items:
+                    prev_tail = prev_items[-1]
+            if prev_tail is None:
+                lb_hist = p1_data.get("lookback_history") or []
+                prev_tail = lb_hist[-1] if lb_hist else None
+            _sel_kwargs_cons: Dict[str, Any] = {
+                "total_batches": total_batches_f2,
+                "episode_line_cap": adaptive_cap_cons,
+            }
+            if prev_tail is not None:
+                _sel_kwargs_cons["prev_batch_tail"] = prev_tail
             cands = self._select_hydrogen_phase2_candidates(
                 p1_items,
-                total_batches=total_batches_f2,
-                episode_line_cap=adaptive_cap_cons,
+                **_sel_kwargs_cons,
             )
             if episode_remaining <= 0:
                 cands = []
@@ -11921,15 +11954,19 @@ class MultimodalTranslator:
                 refined_lines = list(preverified_refined_lines or [])
                 verifier_batch_items = refined_lines
             else:
-                verifier_batch_items = (
-                    self._select_hydrogen_phase2_candidates(
+                if is_h_lean_f2:
+                    _sel_kwargs_f2: Dict[str, Any] = {
+                        "total_batches": total_batches_f2,
+                        "episode_line_cap": adaptive_cap_f2,
+                    }
+                    if lookback_history:
+                        _sel_kwargs_f2["prev_batch_tail"] = lookback_history[-1]
+                    verifier_batch_items = self._select_hydrogen_phase2_candidates(
                         pass1_items,
-                        total_batches=total_batches_f2,
-                        episode_line_cap=adaptive_cap_f2,
+                        **_sel_kwargs_f2,
                     )
-                    if is_h_lean_f2
-                    else pass1_items
-                )
+                else:
+                    verifier_batch_items = pass1_items
 
                 if not verifier_batch_items:
                     if pbar and hasattr(pbar, "write"):
