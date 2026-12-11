@@ -84,6 +84,14 @@ from avt_linter import (
 )
 from romaji_helper import to_romaji
 from style_matrix import is_structural_all_caps_sign
+from contact_sheet_builder import (
+    ContactSheetTarget,
+    build_2x2_contact_sheets,
+    format_contact_sheet_prompt_index,
+    get_max_contact_sheets_per_batch,
+    is_contact_sheets_enabled,
+    select_2p_contact_sheet_targets,
+)
 from series_memory import (
     SeriesBible, extract_clean_speaker_name, INHERENT_FEMALE_NOUNS, INHERENT_MALE_NOUNS,
     SECONDARY_LEXICAL_MALE_NOUNS,
@@ -9166,6 +9174,117 @@ class MultimodalTranslator:
         s_dir = getattr(self.series_bible, "storage_dir", None) if getattr(self, "series_bible", None) else None
         return _resolve_bible_path(title_or_path, storage_dir=s_dir)
 
+    def _build_2p_contact_sheet_metadata(
+        self,
+        batch_events: List[Tuple[int, Any, str, str]],
+        episode_profile: Optional[Any] = None,
+        lookback_history: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Standard 13.x-2 (B6/G3 — Aggressive C+): Builds per-line metadata for 2x2 contact sheet
+        selection using the 13.x-4b enriched DramaticSequences and local candidate helpers.
+        """
+        eff_ep_prof = episode_profile if episode_profile is not None else getattr(self, "_active_episode_profile", None)
+        sb_inst = getattr(self, "series_bible", None)
+        char_reg = getattr(self, "character_registry", None)
+        style_rep = getattr(self, "style_report", None)
+
+        metadata_list: List[Dict[str, Any]] = []
+        for pos, (orig_idx, ev, clean_txt, ts_pref) in enumerate(batch_events):
+            vtype = detect_event_visual_type(ev, ts_pref, style_report=style_rep)
+            is_sign = bool(vtype.get("is_sign"))
+            is_song = bool(is_song_line(ev, clean_txt))
+            st_low = str(getattr(ev, "style", "") or "").lower()
+            raw_spk = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+            clean_spk = extract_clean_speaker_name(raw_spk).strip() if raw_spk else ""
+            is_mono = bool(
+                getattr(ev, "is_internal_monologue", False)
+                or getattr(ev, "italic", 0) in (1, -1)
+                or any(k in st_low for k in ("italic", "thought", "internal"))
+                or raw_spk.lower().endswith(("/i", "\\i"))
+            )
+
+            active_seq = _get_active_dramatic_sequence(eff_ep_prof, ev)
+            is_mixed_scene = False
+            if active_seq is not None:
+                seq_fo = bool(
+                    active_seq.get("female_only_scene", False)
+                    if isinstance(active_seq, dict)
+                    else getattr(active_seq, "female_only_scene", False)
+                )
+                seq_mo = bool(
+                    active_seq.get("male_only_scene", False)
+                    if isinstance(active_seq, dict)
+                    else getattr(active_seq, "male_only_scene", False)
+                )
+                if not seq_fo and not seq_mo:
+                    seq_chars = (
+                        active_seq.get("characters_present")
+                        if isinstance(active_seq, dict)
+                        else getattr(active_seq, "characters_present", None)
+                    ) or []
+                    seq_genders = {
+                        _resolve_k15_participant_gender(
+                            str(cp),
+                            series_bible=sb_inst,
+                            episode_profile=eff_ep_prof,
+                            character_registry=char_reg,
+                        )
+                        for cp in seq_chars
+                        if str(cp or "").strip()
+                    }
+                    is_mixed_scene = ("MASCULINE" in seq_genders and "FEMININE" in seq_genders)
+            else:
+                local_cands = _collect_local_addressee_candidates(
+                    batch_events=batch_events,
+                    curr_pos=pos,
+                    curr_speaker=clean_spk,
+                    series_bible=sb_inst,
+                    episode_profile=eff_ep_prof,
+                    character_registry=char_reg,
+                    active_seq=None,
+                )
+                loc_genders = {c.get("gender") for c in local_cands if c.get("gender") in ("MASCULINE", "FEMININE")}
+                if clean_spk:
+                    spk_g = _resolve_k15_participant_gender(
+                        clean_spk,
+                        series_bible=sb_inst,
+                        episode_profile=eff_ep_prof,
+                        character_registry=char_reg,
+                    )
+                    if spk_g in ("MASCULINE", "FEMININE"):
+                        loc_genders.add(spk_g)
+                is_mixed_scene = ("MASCULINE" in loc_genders and "FEMININE" in loc_genders)
+
+            is_2p_line = _has_en_2p_or_imperative(clean_txt)
+            is_generic_2p = is_generic_impersonal_you(clean_txt)
+            raw_tgt = getattr(ev, "target_actor", None) or getattr(ev, "target_speaker", None)
+            try:
+                raw_conf = float(getattr(ev, "target_confidence", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                raw_conf = 0.0
+            has_confident_tgt = bool(
+                raw_tgt
+                and str(raw_tgt).strip().lower() not in ("unspecified", "none", "unknown")
+                and raw_conf >= 0.90
+            )
+            is_uncertain_2p = not has_confident_tgt
+
+            metadata_list.append(
+                {
+                    "orig_idx": orig_idx,
+                    "is_sign": is_sign,
+                    "is_song": is_song,
+                    "is_internal_monologue": is_mono,
+                    "is_mixed_scene": is_mixed_scene,
+                    "is_2p_line": is_2p_line,
+                    "is_generic_2p": is_generic_2p,
+                    "is_uncertain_2p": is_uncertain_2p,
+                    "speaker": clean_spk or raw_spk,
+                }
+            )
+        return metadata_list
+
     def _process_phase1_only(
         self,
         b_idx: int,
@@ -9312,6 +9431,42 @@ class MultimodalTranslator:
                     image_contents.append(img)
                 except Exception:
                     logger.debug("Wczytanie klatki obrazu zakończone wyjątkiem", exc_info=True)
+
+        # Standard 13.x-2 (B6/G3 — Aggressive C+): 2x2 contact sheets with L#<id> badges for mixed-scene 2P lines
+        contact_sheet_manifests: List[Dict[str, Any]] = []
+        if video_path and os.path.exists(video_path) and is_contact_sheets_enabled():
+            try:
+                cs_line_meta = self._build_2p_contact_sheet_metadata(
+                    untranslated_in_batch,
+                    episode_profile=episode_profile,
+                    lookback_history=lookback_history,
+                )
+                cs_targets = select_2p_contact_sheet_targets(
+                    untranslated_in_batch,
+                    line_metadata=cs_line_meta,
+                    max_targets=get_max_contact_sheets_per_batch() * 4,
+                )
+                if cs_targets:
+                    sheet_paths, contact_sheet_manifests = build_2x2_contact_sheets(
+                        video_path=video_path,
+                        targets=cs_targets,
+                    )
+                    if sheet_paths:
+                        temp_frames.extend(sheet_paths)
+                        for spath in sheet_paths:
+                            try:
+                                with Image.open(spath) as s_im:
+                                    image_contents.append(s_im.convert("RGB"))
+                            except Exception:
+                                logger.debug("Wczytanie arkusza kontaktowego 2x2 zakończone wyjątkiem", exc_info=True)
+                        logger.info(
+                            "[Wizja 2x2 B6/G3]: Dołączono %d arkuszy kontaktowych (%d klatek 2P w scenach mieszanych)",
+                            len(contact_sheet_manifests),
+                            len(cs_targets),
+                        )
+            except Exception:
+                logger.debug("Budowa kontaktówek 2x2 B6/G3 zakończona wyjątkiem", exc_info=True)
+                contact_sheet_manifests = []
 
         # 2b. Extract audio slice and run LOCAL Whisper transcription + Prosody + Diarization (100% offline)
         temp_audio_file = None
@@ -9586,6 +9741,11 @@ class MultimodalTranslator:
                 pbar.write(f" ├─ [Odsłuch JP] \"{romaji_line}\"")
 
         # 4. Call Gemini (Vision + Text)
+        if contact_sheet_manifests:
+            cs_index_suffix = format_contact_sheet_prompt_index(contact_sheet_manifests)
+            if cs_index_suffix:
+                prompt_text = f"{prompt_text}\n\n{cs_index_suffix}"
+
         contents: List[Any] = []
         contents.append(prompt_text)
         contents.extend(image_contents)
@@ -9614,6 +9774,11 @@ class MultimodalTranslator:
                     else (batch_response.dict(exclude_none=True) if hasattr(batch_response, "dict") else str(batch_response))
                 )
                 p1_tok_usage = dict(_last_tu) if _last_tu else None
+                if contact_sheet_manifests and isinstance(p1_tok_usage, dict):
+                    p1_tok_usage["contact_sheets_count"] = len(contact_sheet_manifests)
+                    p1_tok_usage["contact_sheet_tiles_count"] = sum(
+                        len(s.get("tiles") or []) for s in contact_sheet_manifests
+                    )
                 rendered_chars_f1 = list(getattr(_tl, "last_f1_rendered_characters", None) or []) if _tl is not None else []
                 p1_line_ids = [int(it[0]) for it in untranslated_in_batch]
                 locked_g_cnt = len(combined_glossary) if combined_glossary else 0
