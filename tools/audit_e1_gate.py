@@ -356,6 +356,112 @@ _SEQ_TIME_RANGE_RE = re.compile(r"^\s*(\d{1,2}):(\d{2}):(\d{2})\s*[-–]\s*(\d{1
 _NON_VIRILE_1P_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyśmy|łybyśmy)\b", re.IGNORECASE)
 _NON_VIRILE_2P_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łyście|łybyście)\b", re.IGNORECASE)
 _VIRILE_PL_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:liśmy|libyśmy|liście|libyście)\b", re.IGNORECASE)
+_TEL_SPEAKER_GENDER_RE = re.compile(
+    r"M[ÓO]WCA\s*:[^|\]]*\((MASCULINE|FEMININE|MALE|FEMALE)\)",
+    re.IGNORECASE,
+)
+_FORCED_FEM_GROUP_TEL_RE = re.compile(
+    r"Adresat:\s*Grupa\s+Kobiet|Grupa_2os_lm:\s*NON_VIRILE",
+    re.IGNORECASE,
+)
+_PARTICIPANT_SUFFIX_RE = re.compile(
+    r"\s*[/\\]\s*(?:i|italics?|thoughts?|internal|flashback|vo|offscreen)\s*$",
+    re.IGNORECASE,
+)
+_PARTICIPANT_AGE_PREFIXES = frozenset(
+    {
+        "young", "old", "child", "little", "kid", "teen", "adult",
+        "elder", "baby", "past", "future", "mini", "chibi",
+        "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
+    }
+)
+_PARTICIPANT_KIN_HEADS = frozenset(
+    {
+        "haha", "chichi", "mother", "father", "mom", "dad", "sister", "brother",
+        "son", "daughter", "wife", "husband", "matka", "ojciec", "siostra", "brat",
+    }
+)
+_PARTICIPANT_POISON_ALIASES = frozenset(
+    {
+        "no", "wa", "ga", "wo", "ni", "de", "to", "the", "of", "a", "an", "in", "on", "at",
+        "right", "left", "person", "people", "player", "players", "teammate", "teammates",
+        "man", "woman", "boy", "girl", "voice", "unknown", "narrator", "speaker",
+        "other", "all", "everyone", "crowd",
+    }
+) | _PARTICIPANT_AGE_PREFIXES | _PARTICIPANT_KIN_HEADS
+
+
+def _normalize_participant_name(raw_name: str) -> str:
+    s = str(raw_name or "").strip()
+    if not s:
+        return ""
+    s = _PARTICIPANT_SUFFIX_RE.sub("", s).strip()
+    return re.sub(r"\s+", " ", s).lower()
+
+
+def _is_same_participant(
+    speaker_name: str,
+    candidate_name: str,
+    bible_records: Dict[str, Any],
+) -> bool:
+    """Deterministically checks whether speaker_name and candidate_name refer to the same character."""
+    spk_low = _normalize_participant_name(speaker_name)
+    cand_low = _normalize_participant_name(candidate_name)
+    if not spk_low or not cand_low:
+        return False
+    if spk_low == cand_low:
+        return True
+    if not bible_records:
+        return False
+
+    explicit_owners: Dict[str, set] = {}
+    first_tok_owners: Dict[str, set] = {}
+
+    for raw_k, rec in bible_records.items():
+        if not isinstance(rec, dict):
+            continue
+        k_low = _normalize_participant_name(str(raw_k))
+        if not k_low:
+            continue
+        k_toks = k_low.split()
+        is_age_var = len(k_toks) >= 2 and k_toks[0] in _PARTICIPANT_AGE_PREFIXES
+        is_kin_rel = (
+            len(k_toks) >= 2
+            and k_toks[-1] in _PARTICIPANT_KIN_HEADS
+            and ("no" in k_toks[1:-1] or k_toks[0].endswith(("'s", "s'")))
+        )
+        if not (len(k_toks) == 1 and k_low in _PARTICIPANT_POISON_ALIASES):
+            explicit_owners.setdefault(k_low, set()).add(k_low)
+        if not is_age_var and not is_kin_rel:
+            if len(k_toks) >= 2:
+                first_tok = k_toks[0]
+                if len(first_tok) >= 2 and first_tok not in _PARTICIPANT_POISON_ALIASES:
+                    first_tok_owners.setdefault(first_tok, set()).add(k_low)
+            for al in rec.get("aliases") or []:
+                al_low = _normalize_participant_name(str(al))
+                if not al_low or len(al_low) < 2:
+                    continue
+                al_toks = al_low.split()
+                if len(al_toks) == 1 and al_low in _PARTICIPANT_POISON_ALIASES:
+                    continue
+                explicit_owners.setdefault(al_low, set()).add(k_low)
+
+    def _owners_for(norm_name: str) -> set:
+        toks = norm_name.split()
+        if len(toks) == 1 and norm_name in _PARTICIPANT_POISON_ALIASES:
+            return set()
+        owners = set(explicit_owners.get(norm_name) or ())
+        if not owners:
+            ft = first_tok_owners.get(norm_name)
+            if ft and len(ft) == 1:
+                owners = set(ft)
+        return owners
+
+    spk_owners = _owners_for(spk_low)
+    cand_owners = _owners_for(cand_low)
+    if not spk_owners or not cand_owners:
+        return False
+    return bool(spk_owners & cand_owners)
 
 _HONORIFIC_LEAK_RE = re.compile(
     r"(?:^|[\s„\"'(])([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}-(?:kun|chan|san|sama))\b",
@@ -1698,45 +1804,96 @@ def evaluate_episode_e1(
                             }
                         )
 
-            # Rule 2 (12.3.1a): PLURAL_VIRILITY_CONFLICT (AMBER-SPOT)
+            # Rule 2 (12.3.1a / 12.3.2 #3): PLURAL_VIRILITY_CONFLICT (AMBER-SPOT)
             if active_seq is not None and pl_clean_no_quotes:
+                def _lookup_seq_char_gender(raw_c: str) -> Optional[str]:
+                    for _ck in dict.fromkeys((raw_c, _normalize_participant_name(raw_c))):
+                        if not _ck:
+                            continue
+                        _g = (
+                            bible_genders.get(_ck, (None, None))[1]
+                            or bible_alias_p0_gender.get(_ck)
+                            or profiler_genders.get(_ck, (None, None))[1]
+                        )
+                        if _g:
+                            return _g
+                    return None
+
                 seq_fo = active_seq.get("female_only_scene")
                 chars_pres = [str(c).strip().lower() for c in (active_seq.get("characters_present") or []) if str(c).strip()]
-                seq_has_male = any(
-                    (
-                        bible_genders.get(c, (None, None))[1]
-                        or bible_alias_p0_gender.get(c)
-                        or profiler_genders.get(c, (None, None))[1]
-                    ) == "MALE"
-                    for c in chars_pres
-                )
+                seq_has_male = any(_lookup_seq_char_gender(c) == "MALE" for c in chars_pres)
                 m_tel_spk = re.search(r"M[ÓO]WCA\s*:\s*([^(\]|]+)", tel_curr, re.IGNORECASE)
                 tel_spk_low = m_tel_spk.group(1).strip().lower() if m_tel_spk else ""
                 has_named_speaker = bool(tel_spk_low and tel_spk_low not in _GENERIC_TELEMETRY_SPEAKERS) or (
                     bool(actor_low)
                     and actor_low not in _GENERIC_CONTINUITY_ACTORS
-                    and (actor_low in bible_genders or actor_low in profiler_genders)
+                    and (
+                        actor_low in bible_genders
+                        or actor_low in bible_alias_p0_gender
+                        or actor_low in profiler_genders
+                        or len(bible_alias_gender_set.get(actor_low) or ()) == 1
+                    )
                 )
                 if seq_fo is False and seq_has_male and has_named_speaker:
                     is_flashback_line = ("flashback" in st_low_curr) or (
                         "flashback" in str((le_entry or {}).get("style") or "").lower()
                     )
                     if not is_flashback_line:
+                        unique_chars_pres = list(dict.fromkeys(chars_pres))
                         verified_female_count = sum(
                             1
-                            for c in dict.fromkeys(chars_pres)
-                            if (
-                                bible_genders.get(c, (None, None))[1]
-                                or bible_alias_p0_gender.get(c)
-                                or profiler_genders.get(c, (None, None))[1]
-                            ) == "FEMALE"
+                            for c in unique_chars_pres
+                            if _lookup_seq_char_gender(c) == "FEMALE"
                         )
                         m_2p_nv = _NON_VIRILE_2P_PL_VERB_RE.search(pl_clean_no_quotes)
                         m_1p_nv = _NON_VIRILE_1P_PL_VERB_RE.search(pl_clean_no_quotes)
                         m_nv = None
                         if m_2p_nv is not None:
-                            m_nv = m_2p_nv
-                        elif m_1p_nv is not None and verified_female_count < 3:
+                            speaker_gender: Optional[str] = None
+                            m_spk_g = _TEL_SPEAKER_GENDER_RE.search(tel_curr)
+                            if m_spk_g:
+                                _g_tok = m_spk_g.group(1).lower()
+                                if _g_tok in ("masculine", "male"):
+                                    speaker_gender = "MALE"
+                                elif _g_tok in ("feminine", "female"):
+                                    speaker_gender = "FEMALE"
+                            if speaker_gender is None:
+                                for _spk_key in (actor_low, tel_spk_low):
+                                    _spk_norm = _normalize_participant_name(_spk_key)
+                                    if not _spk_norm:
+                                        continue
+                                    _g_found = _lookup_seq_char_gender(_spk_norm)
+                                    if not _g_found:
+                                        _gset = bible_alias_gender_set.get(_spk_norm)
+                                        if _gset and len(_gset) == 1:
+                                            _g_found = next(iter(_gset))
+                                    if _g_found and _g_found.lower() in ("male", "female"):
+                                        speaker_gender = _g_found.upper()
+                                        break
+                            spk_names = [s for s in (actor, tel_spk_low) if s and s.strip()]
+                            other_chars = [
+                                c
+                                for c in unique_chars_pres
+                                if not any(_is_same_participant(spk_n, c, bible_records) for spk_n in spk_names)
+                            ]
+                            non_speaker_males = sum(
+                                1 for c in other_chars if _lookup_seq_char_gender(c) == "MALE"
+                            )
+                            non_speaker_verified_females = sum(
+                                1 for c in other_chars if _lookup_seq_char_gender(c) == "FEMALE"
+                            )
+                            has_forced_fem_group_tel = bool(_FORCED_FEM_GROUP_TEL_RE.search(tel_curr))
+                            if non_speaker_males == 0:
+                                m_nv = None
+                            elif (
+                                speaker_gender == "MALE"
+                                and non_speaker_verified_females >= 3
+                                and not has_forced_fem_group_tel
+                            ):
+                                m_nv = None
+                            else:
+                                m_nv = m_2p_nv
+                        if m_nv is None and m_1p_nv is not None and verified_female_count < 3:
                             m_nv = m_1p_nv
                         if m_nv is not None:
                             amber_flags.append(
