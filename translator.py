@@ -46,7 +46,7 @@ import sqlite3
 import unicodedata
 import copy
 import concurrent.futures
-from typing import List, Optional, Dict, Any, Tuple, Union
+from typing import List, Optional, Dict, Any, Tuple, Union, Set
 from pathlib import Path
 from PIL import Image
 from pydantic import BaseModel, Field, ConfigDict
@@ -986,15 +986,24 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
     style_lower = (event.style or "").lower()
     name_lower = (event.name or "").lower()
     ts_lower = (ts_prefix or "").lower()
+    raw_ass_text = (getattr(event, "text", None) or "").strip()
+    raw_ass_lower = raw_ass_text.lower()
     text_raw = (event.plaintext or event.text or "").strip()
 
     # Structural uppercase / ALL-CAPS sign (Standard 9.0)
     clean_t = re.sub(r"\{[^}]*\}", "", text_raw).strip()
     has_letters = bool(re.search(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_t))
     has_lowercase = bool(re.search(r"[a-ząćęłńóśźż]", clean_t))
-    has_geom_tag = bool(re.search(r"\\(?:pos|an[789]|frz|clip|org|move)\b", text_raw))
+    has_geom_tag = bool(re.search(r"\\(?:pos|an[789]|frz|clip|org|move)\b", raw_ass_text or text_raw))
     is_overlap_style = bool(re.search(r"\boverlap\b", style_lower))
-    is_dialogue_style = style_lower in ("default", "dialogue", "main", "alt", "normal", "speech", "overlap") or is_overlap_style
+    is_italic_dialogue_style = bool(
+        re.search(r"\b(italics?|flashback|thoughts?|internal|monologues?)\b", style_lower)
+    )
+    is_dialogue_style = (
+        style_lower in ("default", "dialogue", "main", "alt", "normal", "speech", "overlap")
+        or is_overlap_style
+        or is_italic_dialogue_style
+    )
     is_short_spoken_call = (getattr(event, "duration", 0) <= 2500 or (event.end - event.start) <= 2500) and not has_geom_tag
     if has_letters and not has_lowercase:
         if is_dialogue_style and is_short_spoken_call:
@@ -1005,7 +1014,7 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
 
     style_is_sub = bool(re.search(r"\bsubtitles?\b", style_lower))
     if not style_is_sub and (
-        re.search(r"\b(sign|signs|caption|captions|title|titles|poster|board|typesetting|card|napis|napisy|tytuł|tytuły|szyld|szyldy)\b", style_lower)
+        re.search(r"\b(sign|signs|caption|captions|title|titles|eptitle|poster|board|typesetting|card|napis|napisy|tytuł|tytuły|szyld|szyldy)\b", style_lower)
         or style_lower.startswith("caption")
         or "on-screen" in style_lower
         or style_lower == "ts"
@@ -1013,11 +1022,11 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
         is_sign = True
         details.append(f"styl='{event.style}'")
 
-    if not style_is_sub and re.search(r"\b(sign|signs|title|titles|poster|board|typesetting|napis)\b", name_lower):
+    if not style_is_sub and re.search(r"\b(sign|signs|title|titles|eptitle|poster|board|typesetting|napis)\b", name_lower):
         is_sign = True
         details.append(f"aktor='{event.name}'")
 
-    if name_lower.strip() in ("sign", "signs", "txt", "title", "board", "screen"):
+    if name_lower.strip() in ("sign", "signs", "txt", "title", "eptitle", "board", "screen"):
         is_sign = True
         details.append(f"aktor='{event.name}' (sign)")
 
@@ -1025,13 +1034,23 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
         is_sign = True
         details.append("plansza tytułowa odcinka/rozdziału")
 
-    if r"\frz" in ts_lower or r"\org" in ts_lower or r"\clip" in ts_lower or r"\p1" in ts_lower or is_ass_vector_drawing(text_raw) or bool(re.search(r"\\p[1-9]\d*(?=[\\}])", ts_lower)):
+    if (
+        r"\frz" in ts_lower
+        or r"\org" in ts_lower
+        or r"\clip" in ts_lower
+        or r"\p1" in ts_lower
+        or r"\frz" in raw_ass_lower
+        or r"\org" in raw_ass_lower
+        or r"\clip" in raw_ass_lower
+        or is_ass_vector_drawing(raw_ass_text)
+        or bool(re.search(r"\\p[1-9]\d*(?=[\\}])", ts_lower))
+    ):
         is_sign = True
         details.append("obrócony/wklejony graficznie w perspektywę kadrów")
 
-    if (r"\pos" in ts_lower or r"\move" in ts_lower or r"\pos" in text_raw.lower() or r"\move" in text_raw.lower()) and not is_sign:
+    if (r"\pos" in ts_lower or r"\move" in ts_lower or r"\pos" in raw_ass_lower or r"\move" in raw_ass_lower) and not is_sign:
         # Standard 9.5 (2C.2): \pos lub \move bez osobowego aktora = bezwarunkowo is_sign = True
-        if not name_lower or name_lower.strip() in ("sign", "signs", "txt", "title", "board", "screen") or is_generic_actor_or_category(name_lower):
+        if not name_lower or name_lower.strip() in ("sign", "signs", "txt", "title", "eptitle", "board", "screen") or is_generic_actor_or_category(name_lower):
             is_sign = True
             details.append("pozycjonowany napis ekranowy (\\pos/\\move)")
         elif r"\c&h" in ts_lower or r"\1c&h" in ts_lower or r"\3c&h" in ts_lower:
@@ -1041,7 +1060,11 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
             is_top = True
             details.append("dialog pozycjonowany (\\pos)")
 
-    if any(an in ts_lower for an in [r"\an7", r"\an8", r"\an9", r"\an4", r"\an5", r"\an6"]) or "top" in style_lower or is_overlap_style:
+    if (
+        any((an in ts_lower or an in raw_ass_lower) for an in [r"\an7", r"\an8", r"\an9", r"\an4", r"\an5", r"\an6"])
+        or "top" in style_lower
+        or is_overlap_style
+    ):
         if not is_sign:
             is_top = True
             details.append("dialog górny / postać w tle (\\an8/Top)")
@@ -1836,6 +1859,28 @@ def _uppercase_preserving_ass_tags(text: str) -> str:
         lambda m: m.group(1) if m.group(1) else m.group(2).upper(),
         text,
     )
+
+
+def _restore_all_caps_signs_after_eqg(
+    events: List[Any],
+    all_caps_event_ids: Optional[Set[int]] = None,
+) -> int:
+    """Restores uppercase lettering on protected sign events after EpisodeQualityGate while keeping ASS tags and vector drawings intact."""
+    restored = 0
+    for ev in events or []:
+        txt = getattr(ev, "text", "")
+        if not txt or is_ass_vector_drawing(txt):
+            continue
+        is_protected = bool(getattr(ev, "_all_caps_sign_preserve", False)) or (
+            all_caps_event_ids is not None and id(ev) in all_caps_event_ids
+        )
+        if not is_protected:
+            continue
+        up_text = _uppercase_preserving_ass_tags(txt)
+        if up_text != txt:
+            ev.text = up_text
+            restored += 1
+    return restored
 
 
 _PAIR_CONTINUATION_CONJUNCTION_RE = re.compile(
@@ -12952,8 +12997,10 @@ class MultimodalTranslator:
                     orig_en=getattr(orig_event, "plaintext", None) or orig_event.text or "",
                     ts_prefix=ts_prefix_applied or ts_prefix or "",
                 )
+            is_all_caps_sign_event = False
             if is_sign_flag and (master_id in all_caps_sign_masters or orig_idx in all_caps_sign_masters):
                 clean_translated_text = _uppercase_preserving_ass_tags(clean_translated_text)
+                is_all_caps_sign_event = True
             elif not is_sign_flag:
                 clean_translated_text = _expand_spoken_numeric_abbreviations(clean_translated_text, is_sign=False)
                 curr_track = _classify_dialogue_track(
@@ -13003,6 +13050,8 @@ class MultimodalTranslator:
             spk = translated_speakers.get(master_id)
             is_offs = getattr(orig_event, "is_offscreen", False) or "offscreen" in str(getattr(orig_event, "style", "")).lower()
             new_event = synchronize_ass_event_metadata_and_styles(new_event, speaker_name=spk, is_offscreen=is_offs)
+            if is_all_caps_sign_event:
+                setattr(new_event, "_all_caps_sign_preserve", True)
             new_event.source_en = getattr(orig_event, "plaintext", None) or orig_event.text
             final_subs.events.append(new_event)
 
@@ -13061,6 +13110,9 @@ class MultimodalTranslator:
         try:
             from avt_linter import EpisodeQualityGate
             pre_eqg_texts = [ev.text for ev in final_subs.events]
+            all_caps_event_ids = {
+                id(ev) for ev in final_subs.events if getattr(ev, "_all_caps_sign_preserve", False)
+            }
             _vector_snapshots_by_idx: Dict[int, Tuple[str, int, int]] = {}
             for _v_idx, _v_ev in enumerate(final_subs.events):
                 _v_raw = getattr(_v_ev, "_vector_drawing_verbatim", None)
@@ -13102,6 +13154,8 @@ class MultimodalTranslator:
                     _v_verb = _vector_snapshots_by_idx.get(_v_idx)
                 if _v_verb is not None:
                     _v_ev.text, _v_ev.start, _v_ev.end = _v_verb
+            # Standard 12.3.2 #4a: restore uppercase lettering on protected sign events after EQG
+            _restore_all_caps_signs_after_eqg(final_subs.events, all_caps_event_ids=all_caps_event_ids)
             eqg_diffs = [
                 {
                     "ass_idx": i + 1,

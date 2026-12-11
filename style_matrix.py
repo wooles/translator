@@ -12,6 +12,11 @@ from enum import Enum
 from typing import Dict, List, Optional, Set, Tuple
 import pysubs2
 
+_SONG_STYLE_RE = re.compile(
+    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*)(?:$|[\s_\-\(\)\[\]])|(?:opening|ending|song|lyrics?|insert|karaoke)",
+    re.IGNORECASE,
+)
+
 
 class EventRole(str, Enum):
     DIALOGUE_BOTTOM = "DIALOGUE_BOTTOM"  # Standard spoken dialogue at bottom of screen
@@ -64,23 +69,34 @@ class StyleProfile:
         if any(w in name_lower for w in ["credit", "staff", "editor", "tl_note", "tlnote", "note"]):
             return EventRole.STAFF_METADATA
 
-        # 2. Songs / OP / ED
-        if any(w in name_lower for w in ["op", "ed", "song", "lyrics", "insert"]):
+        # 2. Songs / OP / ED (boundary-safe so "top italics" never matches "op")
+        if _SONG_STYLE_RE.search(name_lower):
             return EventRole.SONG_LYRICS
 
         # 3. Explicit Subtitle / Dialogue naming
         # Crucial safeguard: "subtitle" or "dialogue" must NEVER be classified as sign, even if it contains "title"!
-        is_explicit_dialogue = bool(re.search(r"\b(subtitles?|dialogue|def|default|main|speech|alt|overlap)\b", name_lower))
+        is_sub_or_dialogue = bool(re.search(r"\b(subtitles?|dialogue)\b", name_lower))
+        is_explicit_dialogue = bool(
+            re.search(
+                r"\b(subtitles?|dialogue|def|default|main|speech|alt|overlap|italics?|flashback|thoughts?|internal|monologues?)\b",
+                name_lower,
+            )
+        )
 
-        # 4. Signs / Typeset / Captions
+        # 4. Signs / Typeset / Captions / Titles
         is_explicit_sign = (
-            bool(re.search(r"\b(sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?)\b", name_lower))
+            bool(
+                re.search(
+                    r"\b(sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?|title|titles|eptitle)\b",
+                    name_lower,
+                )
+            )
             or name_lower.startswith("caption")
             or "on-screen" in name_lower
             or name_lower == "ts"
         )
 
-        if is_explicit_sign and not is_explicit_dialogue:
+        if is_explicit_sign and not is_sub_or_dialogue:
             return EventRole.SIGN_LOCATIONAL
 
         # 5. Geometric fallback
@@ -188,12 +204,17 @@ class StyleMatrixReport:
         # 3. Explicit caption styles with \\pos (e.g. Caption-14, Caption-15, signs)
         is_sub = bool(re.search(r"\bsubtitles?\b", style_lower))
         is_caption_style = (
-            bool(re.search(r"\b(sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?)\b", style_lower))
+            bool(
+                re.search(
+                    r"\b(sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?|title|titles|eptitle)\b",
+                    style_lower,
+                )
+            )
             or style_lower.startswith("caption")
             or "on-screen" in style_lower
             or style_lower == "ts"
         )
-        is_caption_actor = bool(re.search(r"\b(sign|signs|caption|board|napis)\b", actor_lower))
+        is_caption_actor = bool(re.search(r"\b(sign|signs|caption|board|napis|title|titles|eptitle)\b", actor_lower))
 
         if (is_caption_style or is_caption_actor) and not is_sub:
             if has_pos or has_move:
@@ -219,13 +240,20 @@ class StyleMatrixReport:
             return EventRole.SIGN_OVERLAY, "Plansza tytułowa odcinka/rozdziału"
 
         # 6. Songs
-        if (profile and profile.default_role == EventRole.SONG_LYRICS) or any(w in style_lower for w in ["op", "ed", "song"]):
+        if (profile and profile.default_role == EventRole.SONG_LYRICS) or _SONG_STYLE_RE.search(style_lower):
             return EventRole.SONG_LYRICS, f"Piosenka / Utwór muzyczny (styl='{style_name}')"
 
         # 7. Alignment check for top dialogue
         if r"\an8" in text_raw or (profile and profile.alignment in (7, 8, 9)):
-            if is_sub or "dialogue" in style_lower or "main" in style_lower or bool(re.search(r"\boverlap\b", style_lower)) or (profile is not None and profile.default_role == EventRole.DIALOGUE_TOP):
-                return EventRole.DIALOGUE_TOP, "Dialog nałożony na górze ekranu (\\an8 / styl top)"
+            is_dialogue_top_style = bool(
+                is_sub
+                or re.search(
+                    r"\b(dialogue|main|def|default|speech|alt|overlap|italics?|flashback|thoughts?|internal|monologues?)\b",
+                    style_lower,
+                )
+            )
+            if is_dialogue_top_style and not is_caption_style and not is_caption_actor:
+                return EventRole.DIALOGUE_TOP, "Dialog nałożony na górze ekranu (\\an8 / styl dialogowy)"
             return EventRole.SIGN_OVERLAY, f"Napis górny (styl='{style_name}')"
 
         return EventRole.DIALOGUE_BOTTOM, "Standardowy dialog dolny"
