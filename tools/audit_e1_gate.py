@@ -224,6 +224,88 @@ _ADDRESSEE_GENDER_RE = re.compile(r"Adresat:\s*([^|\]]+?)\((FEMININE|MASCULINE)\
 _COLLECTIVE_ADDRESSEE_WORD_RE = re.compile(r"\b(?:grupa|dwie|dwaj|para|wszyscy)\b", re.IGNORECASE)
 _MASC_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łeś|łbyś)\b", re.IGNORECASE)
 _FEM_2P_VERB_RE = re.compile(r"\b[a-ząćęłńóśźż]+(?:łaś|łabyś)\b", re.IGNORECASE)
+_SUBJUNCTIVE_2P_MASC_RE = re.compile(
+    r"\b(?:gdybyś|żebyś|abyś|obyś|jakbyś)\s+"
+    r"(?:(?:nie|się|go|ją|je|mu|jej|mi|ci|nam|wam|ich|tu|tam|tak|już|wcale|kiedyś|jeszcze)\s+){0,2}"
+    r"([a-ząćęłńóśźż]{3,}(?:ił|ył|ał|ął|ół|edł|adł|iósł|ózł))\b",
+    re.IGNORECASE,
+)
+_SUBJUNCTIVE_2P_FEM_RE = re.compile(
+    r"\b(?:gdybyś|żebyś|abyś|obyś|jakbyś)\s+"
+    r"(?:(?:nie|się|go|ją|je|mu|jej|mi|ci|nam|wam|ich|tu|tam|tak|już|wcale|kiedyś|jeszcze)\s+){0,2}"
+    r"([a-ząćęłńóśźż]{3,}(?:iła|yła|ała|ęła|óła|edła|adła|iosła|ozła))\b",
+    re.IGNORECASE,
+)
+_FORMAL_PAN_PANI_REL_RE = re.compile(
+    r"(?:pan/pani|panie\s+\w|pani\s+\w|pani\s*/\s*panienk|pan\s*/\s*oficjalnie|"
+    r"wasz[aey]\s+(?:wysokość|ekscelencj|mość|królewsk))",
+    re.IGNORECASE,
+)
+_INFORMAL_TY_REL_RE = re.compile(
+    r"(?:zwrot:\s*['\"]?ty\b|\(na\s+ty\)|\bpo\s+imieniu\b|['\"]ty\s*/|\bty\s*\(bezpośrednio\))",
+    re.IGNORECASE,
+)
+_PL_FORMAL_TV_RE = re.compile(
+    r"\b(?:pan|pani|pana|panią|panu|panie|pańsk\w*|proszę\s+[a-ząćęłńóśźż]+ć|wasz[aey]\s+(?:wysokość|ekscelencj|mość))\b",
+    re.IGNORECASE,
+)
+_PL_INFORMAL_TV_RE = re.compile(
+    r"\b(?:ty|cię|ci|tobą|tobie|twój|twoj[aąeiu]\w*|wiesz|masz|jesteś|powinnaś|powinieneś|"
+    r"możesz|chcesz|musisz|zapominaj|zapomnij|pamiętaj|słuchaj|spójrz|zobacz|powiedz|zrób|"
+    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
+    re.IGNORECASE,
+)
+_EN_GENERIC_YOU_TV_RE = re.compile(
+    r"\b(?:if\s+you(?:'re|\s+are)?\s+going\s+to|once\s+you\s+get|you\s+naturally\s+get|"
+    r"when\s+you(?:'re|\s+are)\s+(?:a|an|in|at)|you\s+never\s+know|you\s+can\s+never\s+tell|"
+    r"the\s+more\s+you\b|as\s+long\s+as\s+you\b)\b",
+    re.IGNORECASE,
+)
+_EN_2P_YOU_COVERAGE_RE = re.compile(
+    r"\b(?:you|your|yours|yourself|yourselves|you['’](?:re|ve|d|ll))\b",
+    re.IGNORECASE,
+)
+_EN_2P_OR_IMP_TV_RE = re.compile(
+    r"\b(?:you|your|yours|yourself|yourselves|you['’](?:re|ve|d|ll)|don['’]t\s+forget|remember|listen|look|wait|stop|please)\b",
+    re.IGNORECASE,
+)
+_PL_1P_GENDERED_VERB_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łem|łam|łbym|łabym|liśmy|łyśmy|libyśmy|łybyśmy))\b",
+    re.IGNORECASE,
+)
+
+
+def _detect_2p_sg_gendered_form(pl_clean_no_quotes: str) -> Optional[Tuple[str, str]]:
+    """Detects a 2nd-person singular gendered Polish verb form (past/conditional or subjunctive)."""
+    if not pl_clean_no_quotes:
+        return None
+    m_m = _MASC_2P_VERB_RE.search(pl_clean_no_quotes)
+    if m_m:
+        return m_m.group(0), "MASCULINE"
+    m_f = _FEM_2P_VERB_RE.search(pl_clean_no_quotes)
+    if m_f:
+        return m_f.group(0), "FEMININE"
+    m_sm = _SUBJUNCTIVE_2P_MASC_RE.search(pl_clean_no_quotes)
+    if m_sm:
+        return m_sm.group(0), "MASCULINE"
+    m_sf = _SUBJUNCTIVE_2P_FEM_RE.search(pl_clean_no_quotes)
+    if m_sf:
+        return m_sf.group(0), "FEMININE"
+    return None
+
+
+def _has_1p_gendered_verb(pl_clean_no_quotes: str) -> bool:
+    """Returns True if line contains an unambiguous 1st-person gendered Polish verb form."""
+    if not pl_clean_no_quotes:
+        return False
+    for m in _PL_1P_GENDERED_VERB_RE.finditer(pl_clean_no_quotes):
+        w_low = m.group(1).lower()
+        if w_low in _PRESENT_LAM_EXCEPTIONS or w_low in _MASC_NOUN_LEM_EXCEPTIONS:
+            continue
+        if w_low.endswith("łem") and _INST_PREP_BEFORE_LEM_NOUN_RE.search(pl_clean_no_quotes[: m.start()]):
+            continue
+        return True
+    return False
 _PLURAL_2P_DYAD_VERB_RE = re.compile(r"\b(?:jesteście|[a-ząćęłńóśźż]+(?:liście|łyście|libyście|łybyście))\b", re.IGNORECASE)
 _PL_2P_PAST_COND_RE = re.compile(r"\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}(?:liście|łyście|libyście|łybyście))\b", re.IGNORECASE)
 _PL_2P_PRON_RE = re.compile(
@@ -842,6 +924,7 @@ def evaluate_episode_e1(
     bible_records: Dict[str, Dict[str, Any]] = {}
     bible_alias_p0_gender: Dict[str, str] = {}
     bible_alias_gender_set: Dict[str, set] = {}
+    raw_bible_relations: Dict[str, Any] = {}
     dramatic_sequences: List[Dict[str, Any]] = []
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
@@ -979,6 +1062,9 @@ def evaluate_episode_e1(
                                         _e1_non_var_p0_al[al_str] = gen
                 for _nv_al, _nv_g in _e1_non_var_p0_al.items():
                     bible_alias_p0_gender[_nv_al] = _nv_g
+            rels_raw = payload.get("relations") or {}
+            if isinstance(rels_raw, dict):
+                raw_bible_relations.update(rels_raw)
         elif stage == "scene_discourse":
             sd_sum = payload.get("episode_scene_genders_summary") or {}
             if "anonymous_ratio" in sd_sum and sd_sum["anonymous_ratio"] is not None:
@@ -1416,6 +1502,50 @@ def evaluate_episode_e1(
 
     aligned_le_map = _align_line_evolutions(pl_dialogues, line_evolutions)
 
+    # 13.x-4a: Parse series_bible.relations for formal T-V detection and TV_hint_cov
+    formal_tv_pairs: Dict[Tuple[str, str], str] = {}
+    formal_tv_senders: set = set()
+    informal_tv_senders: set = set()
+    speakers_with_relations: set = set()
+    for rel_key, rel_val in raw_bible_relations.items():
+        parts_rel = re.split(r"\s*(?:->|→)\s*", str(rel_key or ""), maxsplit=1)
+        if len(parts_rel) != 2:
+            continue
+        r_spk = _normalize_participant_name(parts_rel[0])
+        r_tgt = _normalize_participant_name(parts_rel[1])
+        if not r_spk or not r_tgt:
+            continue
+        if isinstance(rel_val, dict):
+            rel_txt = " ".join(str(v) for v in rel_val.values() if v)
+        else:
+            rel_txt = str(rel_val or "")
+        speakers_with_relations.add(r_spk)
+        is_inf_rel = bool(_INFORMAL_TY_REL_RE.search(rel_txt))
+        is_form_rel = bool(_FORMAL_PAN_PANI_REL_RE.search(rel_txt)) and not is_inf_rel
+        if is_form_rel:
+            formal_tv_pairs[(r_spk, r_tgt)] = rel_txt
+            formal_tv_senders.add(r_spk)
+        else:
+            informal_tv_senders.add(r_spk)
+    formal_only_speakers: set = {
+        s
+        for s in formal_tv_senders
+        if s not in informal_tv_senders
+        and not any(_is_same_participant(s, inf_s, bible_records) for inf_s in informal_tv_senders)
+    }
+
+    # 13.x-4a: Coverage counters for [INFO] COVERAGE_SUMMARY
+    cov_1p_covered = 0
+    cov_1p_total = 0
+    cov_2p_sg_covered = 0
+    cov_2p_sg_total = 0
+    cov_2p_en_blind = 0
+    cov_2p_en_total = 0
+    cov_2p_blind_conf0 = 0
+    cov_2p_blind_obs13c_suppressed = 0
+    cov_tv_hint_present = 0
+    cov_tv_eligible_2p = 0
+
     # K15 passive observation counter for HEALTH_SUMMARY [INFO]
     k15_guarded_count = 0
     for le_k15 in line_evolutions.values():
@@ -1742,11 +1872,42 @@ def evaluate_episode_e1(
             tel_curr = str((le_entry.get("telemetry_tag") if le_entry else "") or "")
             tel_curr_up = tel_curr.upper()
             active_seq = _match_dramatic_sequence(int(ev.start), dramatic_sequences)
+            le_lid_cov = int(le_entry.get("line_id")) if (le_entry and le_entry.get("line_id") is not None) else lid
+            sd_curr_cov = sd_turn_by_lid.get(le_lid_cov) or sd_turn_by_lid.get(lid)
 
-            # Rule 1 (12.3.1a): GENDER_2P_MISMATCH (AMBER-SPOT)
+            def _lookup_seq_char_gender(raw_c: str) -> Optional[str]:
+                for _ck in dict.fromkeys((raw_c, _normalize_participant_name(raw_c))):
+                    if not _ck:
+                        continue
+                    _g = (
+                        bible_genders.get(_ck, (None, None))[1]
+                        or bible_alias_p0_gender.get(_ck)
+                        or profiler_genders.get(_ck, (None, None))[1]
+                    )
+                    if _g:
+                        return _g
+                return None
+
+            # 13.x-4a: 1P_gender_cov (all dialogue lines including italics monologues)
+            if pl_clean_no_quotes and _has_1p_gendered_verb(pl_clean_no_quotes):
+                cov_1p_total += 1
+                has_1p_tel = bool(_TEL_SPEAKER_GENDER_RE.search(tel_curr))
+                has_1p_p0 = bool(
+                    actor_low
+                    and (
+                        actor_low in bible_genders
+                        or actor_low in bible_alias_p0_gender
+                    )
+                )
+                if has_1p_tel or has_1p_p0:
+                    cov_1p_covered += 1
+
+            # Rule 1 (12.3.1a / 13.x-4a): GENDER_2P_MISMATCH (AMBER-SPOT)
             flagged_gender_2p = False
+            m_adr = _ADDRESSEE_GENDER_RE.search(tel_curr)
+            adr_name_verified: Optional[str] = None
+            has_verified_addressee_2p = False
             if not is_curr_mono and pl_clean_no_quotes:
-                m_adr = _ADDRESSEE_GENDER_RE.search(tel_curr)
                 if m_adr:
                     adr_name = m_adr.group(1).strip()
                     adr_gen = m_adr.group(2).strip().upper()
@@ -1763,27 +1924,29 @@ def evaluate_episode_e1(
                     else:
                         is_ambiguous_alias = len(bible_alias_gender_set.get(adr_low, set())) > 1
                     if not is_ambiguous_alias and not _COLLECTIVE_ADDRESSEE_WORD_RE.search(adr_name):
-                        if adr_gen == "FEMININE" and _MASC_2P_VERB_RE.search(pl_clean_no_quotes):
-                            m_v = _MASC_2P_VERB_RE.search(pl_clean_no_quotes)
+                        has_verified_addressee_2p = True
+                        adr_name_verified = adr_name
+                        m_masc_2p = _MASC_2P_VERB_RE.search(pl_clean_no_quotes) or _SUBJUNCTIVE_2P_MASC_RE.search(pl_clean_no_quotes)
+                        m_fem_2p = _FEM_2P_VERB_RE.search(pl_clean_no_quotes) or _SUBJUNCTIVE_2P_FEM_RE.search(pl_clean_no_quotes)
+                        if adr_gen == "FEMININE" and m_masc_2p:
                             amber_flags.append(
                                 {
                                     "code": "GENDER_2P_MISMATCH",
                                     "line_id": lid,
                                     "ass_idx": ass_idx,
-                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:FEMININE): {m_v.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
-                                    "detail": f"Feminine addressee '{adr_name}' addressed with masculine 2P form '{m_v.group(0)}' in ASS#{ass_idx}.",
+                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:FEMININE): {m_masc_2p.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": f"Feminine addressee '{adr_name}' addressed with masculine 2P form '{m_masc_2p.group(0)}' in ASS#{ass_idx}.",
                                 }
                             )
                             flagged_gender_2p = True
-                        elif adr_gen == "MASCULINE" and _FEM_2P_VERB_RE.search(pl_clean_no_quotes):
-                            m_v = _FEM_2P_VERB_RE.search(pl_clean_no_quotes)
+                        elif adr_gen == "MASCULINE" and m_fem_2p:
                             amber_flags.append(
                                 {
                                     "code": "GENDER_2P_MISMATCH",
                                     "line_id": lid,
                                     "ass_idx": ass_idx,
-                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:MASCULINE): {m_v.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
-                                    "detail": f"Masculine addressee '{adr_name}' addressed with feminine 2P form '{m_v.group(0)}' in ASS#{ass_idx}.",
+                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:MASCULINE): {m_fem_2p.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": f"Masculine addressee '{adr_name}' addressed with feminine 2P form '{m_fem_2p.group(0)}' in ASS#{ass_idx}.",
                                 }
                             )
                             flagged_gender_2p = True
@@ -1804,20 +1967,202 @@ def evaluate_episode_e1(
                             }
                         )
 
+            # 13.x-4a: 2P coverage metrics + UNVERIFIED_2P_GENDER + TV_REGISTER_DRIFT (non-monologue dialogue)
+            if not is_curr_mono:
+                en_cov_clean = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
+                has_any_adresat_tag = bool(re.search(r"\bAdresat\s*:", tel_curr, re.IGNORECASE))
+                has_en_2p_you = bool(_EN_2P_YOU_COVERAGE_RE.search(en_cov_clean))
+                if has_en_2p_you:
+                    cov_2p_en_total += 1
+                    if not has_any_adresat_tag:
+                        cov_2p_en_blind += 1
+                        _nm_cov = (le_entry.get("notes_meta") or {}) if le_entry else {}
+                        if bool(_nm_cov.get("obs13c_suppressed")):
+                            cov_2p_blind_obs13c_suppressed += 1
+                        else:
+                            _o13_c = _nm_cov.get("obs13c_target_conf")
+                            _sd_c = float(sd_curr_cov.get("conf", 0.0) or 0.0) if sd_curr_cov is not None else None
+                            if (
+                                (_o13_c is not None and float(_o13_c or 0.0) == 0.0)
+                                or (_sd_c is not None and _sd_c == 0.0)
+                                or (_o13_c is None and _sd_c is None)
+                            ):
+                                cov_2p_blind_conf0 += 1
+
+                    _act_norm_rel = _normalize_participant_name(actor)
+                    _actor_has_rel = bool(
+                        _act_norm_rel
+                        and (
+                            _act_norm_rel in speakers_with_relations
+                            or any(_is_same_participant(actor, rs, bible_records) for rs in speakers_with_relations)
+                        )
+                    )
+                    if _actor_has_rel:
+                        cov_tv_eligible_2p += 1
+                        _a3_val = str(((le_entry.get("notes_meta") or {}).get("a3_tv_hint") if le_entry else "") or "").strip()
+                        if _a3_val:
+                            cov_tv_hint_present += 1
+
+                hit_2p_sg = _detect_2p_sg_gendered_form(pl_clean_no_quotes) if pl_clean_no_quotes else None
+                if hit_2p_sg is not None:
+                    cov_2p_sg_total += 1
+                    if has_verified_addressee_2p:
+                        cov_2p_sg_covered += 1
+
+                # New Rule (13.x-4a): UNVERIFIED_2P_GENDER (AMBER-SPOT)
+                if (
+                    hit_2p_sg is not None
+                    and not flagged_gender_2p
+                    and not has_verified_addressee_2p
+                    and active_seq is not None
+                    and not bool(active_seq.get("female_only_scene"))
+                    and not bool(active_seq.get("male_only_scene"))
+                    and str(active_seq.get("topology_type") or "").upper() != "DYAD"
+                ):
+                    m_tel_spk_u = re.search(r"M[ÓO]WCA\s*:\s*([^(\]|]+)", tel_curr, re.IGNORECASE)
+                    tel_spk_low_u = m_tel_spk_u.group(1).strip().lower() if m_tel_spk_u else ""
+                    spk_names_u = [s for s in (actor, tel_spk_low_u) if s and s.strip()]
+                    seq_chars_u = list(
+                        dict.fromkeys(
+                            str(c).strip().lower()
+                            for c in (active_seq.get("characters_present") or [])
+                            if str(c).strip()
+                        )
+                    )
+                    other_chars_u = [
+                        c
+                        for c in seq_chars_u
+                        if not any(_is_same_participant(spk_n, c, bible_records) for spk_n in spk_names_u)
+                    ]
+                    other_males_u = sum(1 for c in other_chars_u if _lookup_seq_char_gender(c) == "MALE")
+                    other_females_u = sum(1 for c in other_chars_u if _lookup_seq_char_gender(c) == "FEMALE")
+                    if other_males_u >= 1 and other_females_u >= 1:
+                        matched_phrase_2p, verb_gender_2p = hit_2p_sg
+                        sd_consistent_2p = False
+                        sd_contradicts_2p = False
+                        if sd_curr_cov is not None:
+                            sd_tgt_u = str(sd_curr_cov.get("target") or "").strip()
+                            sd_conf_u = float(sd_curr_cov.get("conf", 0.0) or 0.0)
+                            sd_g_u_low = str(sd_curr_cov.get("gender") or "").strip().lower()
+                            sd_g_u = (
+                                "MALE"
+                                if sd_g_u_low in ("male", "masculine")
+                                else ("FEMALE" if sd_g_u_low in ("female", "feminine") else "")
+                            )
+                            if (
+                                sd_tgt_u
+                                and sd_tgt_u.lower() not in ("unspecified", "none", "unknown")
+                                and sd_conf_u >= 0.80
+                                and sd_g_u
+                            ):
+                                sd_consistent_2p = (
+                                    (sd_g_u == "MALE" and verb_gender_2p == "MASCULINE")
+                                    or (sd_g_u == "FEMALE" and verb_gender_2p == "FEMININE")
+                                )
+                                sd_contradicts_2p = not sd_consistent_2p
+
+                        # Local spoken-window dyad consistency guard (15s window within same sequence):
+                        # If all other vocal speakers actually speaking nearby share a single verified gender
+                        # matching the Polish 2P verb and sd_slot does not contradict it, suppress FP.
+                        local_dyad_consistent = False
+                        if not sd_consistent_2p and not sd_contradicts_2p:
+                            local_other_genders: set = set()
+                            for n_idx_u, n_ev_u in enumerate(pl_dialogues):
+                                if n_idx_u == lid:
+                                    continue
+                                if int(n_ev_u.end) < int(ev.start) - 15000:
+                                    continue
+                                if int(n_ev_u.start) > int(ev.end) + 15000:
+                                    continue
+                                n_le_u = aligned_le_map.get(n_idx_u) or line_evolutions.get(n_idx_u)
+                                if _is_sign_or_song_event(n_ev_u, n_le_u) or _is_credits_or_staff_event(n_ev_u, n_le_u):
+                                    continue
+                                n_st_u = (getattr(n_ev_u, "style", "") or "").lower()
+                                n_mono_u = bool(
+                                    (n_le_u.get("is_internal_monologue") if n_le_u else False)
+                                    or any(k in n_st_u for k in ("italic", "thought", "internal"))
+                                    or getattr(n_ev_u, "italic", 0) in (1, -1)
+                                )
+                                if n_mono_u:
+                                    continue
+                                if _match_dramatic_sequence(int(n_ev_u.start), dramatic_sequences) is not active_seq:
+                                    continue
+                                n_act_u = str((n_le_u.get("actor") if n_le_u else None) or getattr(n_ev_u, "name", "") or "").strip()
+                                if not n_act_u or n_act_u.lower() in _GENERIC_CONTINUITY_ACTORS:
+                                    continue
+                                if any(_is_same_participant(spk_n, n_act_u, bible_records) for spk_n in spk_names_u):
+                                    continue
+                                n_g_u = _lookup_seq_char_gender(n_act_u.lower())
+                                if n_g_u in ("MALE", "FEMALE"):
+                                    local_other_genders.add(n_g_u)
+                            if len(local_other_genders) == 1:
+                                sole_local_g = next(iter(local_other_genders))
+                                local_dyad_consistent = (
+                                    (sole_local_g == "MALE" and verb_gender_2p == "MASCULINE")
+                                    or (sole_local_g == "FEMALE" and verb_gender_2p == "FEMININE")
+                                )
+
+                        if not sd_consistent_2p and not local_dyad_consistent:
+                            amber_flags.append(
+                                {
+                                    "code": "UNVERIFIED_2P_GENDER",
+                                    "line_id": lid,
+                                    "ass_idx": ass_idx,
+                                    "snippet": f"ASS#{ass_idx} ({actor}, brak Adresat w mieszanej scenie): {matched_phrase_2p!r} ({verb_gender_2p}) in {_snippet(pl_clean_no_quotes, 65)}",
+                                    "detail": (
+                                        f"Unverified 2nd-person singular gendered form '{matched_phrase_2p}' ({verb_gender_2p}) "
+                                        f"without verified Adresat in mixed-audience scene in ASS#{ass_idx}."
+                                    ),
+                                }
+                            )
+
+                # New Rule (13.x-4a): TV_REGISTER_DRIFT (AMBER-SPOT)
+                if pl_clean_no_quotes and not _PL_FORMAL_TV_RE.search(pl_clean_no_quotes):
+                    m_inf_tv = _PL_INFORMAL_TV_RE.search(pl_clean_no_quotes)
+                    if m_inf_tv:
+                        is_generic_you_tv = (not has_verified_addressee_2p) and bool(
+                            _EN_GENERIC_YOU_TV_RE.search(en_cov_clean)
+                        )
+                        if not is_generic_you_tv:
+                            tv_drift_reason: Optional[str] = None
+                            a3_hint_curr = str(((le_entry.get("notes_meta") or {}).get("a3_tv_hint") if le_entry else "") or "")
+                            a3_hint_low = a3_hint_curr.lower()
+                            if "pan/pani" in a3_hint_low and "na ty" not in a3_hint_low:
+                                tv_drift_reason = "a3_formal"
+                            elif adr_name_verified:
+                                act_n_tv = _normalize_participant_name(actor)
+                                adr_n_tv = _normalize_participant_name(adr_name_verified)
+                                if (act_n_tv, adr_n_tv) in formal_tv_pairs or any(
+                                    _is_same_participant(actor, fs, bible_records)
+                                    and _is_same_participant(adr_name_verified, ft, bible_records)
+                                    for (fs, ft) in formal_tv_pairs
+                                ):
+                                    tv_drift_reason = "formal_pair"
+                            elif not has_any_adresat_tag and actor:
+                                act_n_tv = _normalize_participant_name(actor)
+                                is_sole_formal = (act_n_tv in formal_only_speakers) or any(
+                                    _is_same_participant(actor, fs, bible_records)
+                                    for fs in formal_only_speakers
+                                )
+                                if is_sole_formal and _EN_2P_OR_IMP_TV_RE.search(en_cov_clean):
+                                    tv_drift_reason = "sole_formal_speaker"
+
+                            if tv_drift_reason is not None:
+                                amber_flags.append(
+                                    {
+                                        "code": "TV_REGISTER_DRIFT",
+                                        "line_id": lid,
+                                        "ass_idx": ass_idx,
+                                        "snippet": f"ASS#{ass_idx} ({actor}, formalny rejestr pan/pani): {m_inf_tv.group(0)!r} in {_snippet(pl_clean_no_quotes, 65)}",
+                                        "detail": (
+                                            f"Formal pan/pani register drifted to informal '{m_inf_tv.group(0)}' "
+                                            f"({tv_drift_reason}) in ASS#{ass_idx}."
+                                        ),
+                                    }
+                                )
+
             # Rule 2 (12.3.1a / 12.3.2 #3): PLURAL_VIRILITY_CONFLICT (AMBER-SPOT)
             if active_seq is not None and pl_clean_no_quotes:
-                def _lookup_seq_char_gender(raw_c: str) -> Optional[str]:
-                    for _ck in dict.fromkeys((raw_c, _normalize_participant_name(raw_c))):
-                        if not _ck:
-                            continue
-                        _g = (
-                            bible_genders.get(_ck, (None, None))[1]
-                            or bible_alias_p0_gender.get(_ck)
-                            or profiler_genders.get(_ck, (None, None))[1]
-                        )
-                        if _g:
-                            return _g
-                    return None
 
                 seq_fo = active_seq.get("female_only_scene")
                 chars_pres = [str(c).strip().lower() for c in (active_seq.get("characters_present") or []) if str(c).strip()]
@@ -2076,6 +2421,38 @@ def evaluate_episode_e1(
         "line": health_line,
     }
 
+    # 13.x-4a: COVERAGE_SUMMARY (INFO only — never affects red_flags/amber_flags/status/exit_code)
+    def _fmt_cov(num: int, den: int) -> Tuple[Optional[float], str]:
+        if den <= 0:
+            return None, "0/0 (n/a)"
+        pct = round(100.0 * num / den, 1)
+        return pct, f"{num}/{den} ({pct:.1f}%)"
+
+    cov_1p_pct, cov_1p_str = _fmt_cov(cov_1p_covered, cov_1p_total)
+    cov_2p_sg_pct, cov_2p_sg_str = _fmt_cov(cov_2p_sg_covered, cov_2p_sg_total)
+    cov_2p_blind_pct, cov_2p_blind_str = _fmt_cov(cov_2p_en_blind, cov_2p_en_total)
+    cov_tv_pct, cov_tv_str = _fmt_cov(cov_tv_hint_present, cov_tv_eligible_2p)
+    coverage_line = (
+        f"[INFO] COVERAGE_SUMMARY: 1P_gender_cov={cov_1p_str} | "
+        f"2P_gender_cov={cov_2p_sg_str} | "
+        f"2P_blind={cov_2p_blind_str} | "
+        f"TV_hint_cov={cov_tv_str}"
+    )
+    coverage_summary = {
+        "level": "INFO",
+        "1P_gender_cov": {"covered": cov_1p_covered, "total": cov_1p_total, "pct": cov_1p_pct},
+        "2P_gender_cov": {"covered": cov_2p_sg_covered, "total": cov_2p_sg_total, "pct": cov_2p_sg_pct},
+        "2P_blind_lines": {
+            "blind": cov_2p_en_blind,
+            "total": cov_2p_en_total,
+            "pct": cov_2p_blind_pct,
+            "conf0": cov_2p_blind_conf0,
+            "obs13c_suppressed": cov_2p_blind_obs13c_suppressed,
+        },
+        "TV_hint_cov": {"covered": cov_tv_hint_present, "total": cov_tv_eligible_2p, "pct": cov_tv_pct},
+        "line": coverage_line,
+    }
+
     metrics = {
         "pl_dialogue_count": len(pl_dialogues),
         "en_dialogue_count": len(en_dialogues),
@@ -2088,6 +2465,7 @@ def evaluate_episode_e1(
         "max_cps": round(max_cps, 2),
         "max_cpl": max_cpl,
         "health_summary": health_summary,
+        "coverage_summary": coverage_summary,
     }
     summary = (
         f"E1 GATE: {status} (exit_code={exit_code}) | "
@@ -2102,6 +2480,7 @@ def evaluate_episode_e1(
         "amber_flags": amber_flags,
         "metrics": metrics,
         "health_summary": health_summary,
+        "coverage_summary": coverage_summary,
         "summary": summary,
     }
 
@@ -2122,6 +2501,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         hs = result.get("health_summary") or {}
         if hs.get("line"):
             print(hs["line"])
+        cs = result.get("coverage_summary") or {}
+        if cs.get("line"):
+            print(cs["line"])
         for flag in result["red_flags"]:
             print(f"[RED] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
         for flag in result["amber_flags"]:
