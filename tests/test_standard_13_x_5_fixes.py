@@ -12,10 +12,12 @@ import pysubs2
 import pytest
 
 from profiler import DramaticSequence, EpisodeProfiler
+from scene_discourse import SceneDiscourseGraph
 from translator import (
     MultimodalTranslator,
     _TECHNICAL_ACTOR_SUFFIXES,
     _classify_collective_speaker_actor,
+    _restore_verified_p0_female_over_bro_heuristic,
 )
 
 
@@ -405,3 +407,91 @@ def test_13x5c_batch_boundary_pos0_lowercase_escalates_to_f2_via_prev_batch_tail
     assert lb[-1]["start_ms"] == 92000
     assert lb[-1]["end_ms"] == 93600
     assert MultimodalTranslator._is_speaker_change_lowercase(lb[-1], p1_b1["pass1_items"][0]) is True
+
+
+@pytest.mark.unit
+def test_13x5d_verified_p0_female_protected_against_bro_aniki_override():
+    bible = _InMemoryBible(
+        characters={
+            "SisterD": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+            "UnverifiedGirl": {"gender": "FEMALE", "priority": "P2", "has_verified_gender": False, "aliases": []},
+            "SpeakerA": {"gender": "MALE", "priority": "P0", "has_verified_gender": True, "aliases": []},
+        }
+    )
+
+    # 1. Real SceneDiscourseGraph.arbitrate_event_telemetry overwrites SisterD -> MALE due to "Bro"
+    ev_sis = _make_event(1000, 3000, "SisterD", "Big Bro! Welcome home!")
+    raw_telem = SceneDiscourseGraph.arbitrate_event_telemetry(
+        event=ev_sis,
+        series_bible=bible,
+        raw_actor="SisterD",
+        is_sign=False,
+    )
+    assert raw_telem["grammatical_gender"] == "MASCULINE"  # confirms legacy DEF-02 heuristic fires
+
+    restored = _restore_verified_p0_female_over_bro_heuristic(raw_telem, "SisterD", ev_sis, bible)
+    assert restored["grammatical_gender"] == "FEMININE"
+    assert restored["speaker_gender"] == "FEMALE"
+
+    # 2. Unverified female character keeps MASCULINE
+    ev_unver = _make_event(4000, 6000, "UnverifiedGirl", "Hey Bro, wait up!")
+    raw_unver = SceneDiscourseGraph.arbitrate_event_telemetry(
+        event=ev_unver,
+        series_bible=bible,
+        raw_actor="UnverifiedGirl",
+        is_sign=False,
+    )
+    out_unver = _restore_verified_p0_female_over_bro_heuristic(raw_unver, "UnverifiedGirl", ev_unver, bible)
+    assert out_unver["grammatical_gender"] == "MASCULINE"
+
+    # 3. Verified MALE character keeps MASCULINE
+    ev_male = _make_event(7000, 9000, "SpeakerA", "Aniki, over here!")
+    raw_male = SceneDiscourseGraph.arbitrate_event_telemetry(
+        event=ev_male,
+        series_bible=bible,
+        raw_actor="SpeakerA",
+        is_sign=False,
+    )
+    out_male = _restore_verified_p0_female_over_bro_heuristic(raw_male, "SpeakerA", ev_male, bible)
+    assert out_male["grammatical_gender"] == "MASCULINE"
+
+    # 4. End-to-end F1 prompt & F2 pass1_items for SisterD saying "Big Bro! Welcome home!"
+    tr = _make_stub_translator(bible)
+    batch = [(0, ev_sis, "Big Bro! Welcome home!", "")]
+    prompt = tr._prepare_batch_prompt(batch, [])
+    assert "Mówca: SisterD (FEMININE)" in prompt
+    assert "Mówca: SisterD (MASCULINE)" not in prompt
+
+    tr._call_gemini_with_retry = MagicMock(
+        return_value=SimpleNamespace(
+            translations=[SimpleNamespace(id=1, polish_text="Braciszku! Witaj w domu!", speaker_gender="FEMALE")],
+            characters_identified=[],
+            scene_diagnosis=None,
+            scene_description="",
+        )
+    )
+    tr._audit_batch0_context_cache = MagicMock()
+    tr._audit_batch_context_cache = MagicMock()
+    pbar = SimpleNamespace(write=lambda *a, **kw: None, set_postfix_str=lambda *a, **kw: None)
+
+    p1 = tr._process_phase1_only(
+        b_idx=0,
+        batch=batch,
+        untranslated_in_batch=batch,
+        batches=[batch],
+        video_path=None,
+        is_ass=True,
+        anime_meta={},
+        episode_profile=None,
+        anime_context_str="",
+        episode_profile_str="",
+        series_bible_str="",
+        manga_canon_str="",
+        combined_glossary={},
+        all_user_rules=[],
+        history=[],
+        pbar=pbar,
+        translated_results={},
+    )
+    assert p1["pass1_items"][0]["speaker_gender"] == "kobieta"
+    assert p1["pass1_items"][0]["speaker_gender_source"] == "p0_bible"

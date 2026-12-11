@@ -2847,6 +2847,86 @@ def _classify_collective_speaker_actor(
     return None
 
 
+_BRO_ANIKI_HEURISTIC_RE = re.compile(r"\b(?:aniki|bro)\b", re.IGNORECASE)
+_MASC_1P_PAST_VERB_RE = re.compile(
+    r"\b(?:myślałem|miałem|zebrałem|usłyszałem|rozejrzałem|zaszedłem|poszedłem|"
+    r"zrobiłem|widziałem|chciałem|wiedziałem|mówiłem|czekałem|szedłem|brałem|bylem|byłem)\b",
+    re.IGNORECASE,
+)
+
+
+def _restore_verified_p0_female_over_bro_heuristic(
+    disc_telem: Dict[str, Any],
+    raw_actor: Optional[str],
+    event: Any,
+    series_bible: Any,
+) -> Dict[str, Any]:
+    """
+    Standard 13.x-5d: Protects a verified P0/P1 FEMALE speaker in SeriesBible against
+    being overwritten to MALE/MASCULINE by the legacy bro/aniki heuristic inside
+    DEF-02-locked SceneDiscourseGraph.arbitrate_event_telemetry (0 B diff in scene_discourse.py).
+    """
+    if not isinstance(disc_telem, dict) or not raw_actor or series_bible is None:
+        return disc_telem
+    gram_g = str(disc_telem.get("grammatical_gender") or "").strip().upper()
+    spk_g = str(disc_telem.get("speaker_gender") or "").strip().upper()
+    if gram_g != "MASCULINE" and spk_g != "MALE":
+        return disc_telem
+
+    if _classify_collective_speaker_actor(raw_actor, series_bible=series_bible) is not None:
+        return disc_telem
+
+    clean_spk = extract_clean_speaker_name(str(raw_actor)).strip()
+    if not clean_spk:
+        return disc_telem
+
+    rec = None
+    if hasattr(series_bible, "resolve_character_record"):
+        rec = series_bible.resolve_character_record(clean_spk)
+    if rec is None and hasattr(series_bible, "get_character"):
+        rec = series_bible.get_character(clean_spk)
+    if rec is None:
+        chars_map = getattr(series_bible, "characters", None)
+        if chars_map is None and getattr(series_bible, "data", None):
+            chars_map = series_bible.data.get("characters", {})
+        if isinstance(chars_map, dict):
+            c_low = clean_spk.lower()
+            rec = chars_map.get(clean_spk)
+            if rec is None:
+                for ck, cv in chars_map.items():
+                    if str(ck or "").strip().lower() == c_low:
+                        rec = cv
+                        break
+                    if isinstance(cv, dict) and c_low in [
+                        str(a or "").strip().lower() for a in (cv.get("aliases") or [])
+                    ]:
+                        rec = cv
+                        break
+
+    if rec is None:
+        return disc_telem
+
+    if isinstance(rec, dict):
+        rec_g = str(rec.get("gender") or rec.get("grammatical_gender") or "").strip().upper()
+        rec_prio = str(rec.get("priority") or "").strip().upper()
+        rec_verified = bool(rec.get("has_verified_gender", False)) or rec_prio in ("P0", "P1")
+    else:
+        rec_g = str(getattr(rec, "gender", None) or getattr(rec, "grammatical_gender", None) or "").strip().upper()
+        rec_prio = str(getattr(rec, "priority", "") or "").strip().upper()
+        rec_verified = bool(getattr(rec, "has_verified_gender", False)) or rec_prio in ("P0", "P1")
+
+    if not (rec_verified and rec_g in ("FEMALE", "FEMININE", "KOBIETA")):
+        return disc_telem
+
+    raw_ev_txt = str(getattr(event, "text", "") or "")
+    plain_ev_txt = str(getattr(event, "plaintext", "") or "")
+    ev_txt_clean = re.sub(r"\{[^}]*\}", " ", f"{raw_ev_txt} {plain_ev_txt}").replace(r"\N", " ").strip()
+    if ev_txt_clean and _BRO_ANIKI_HEURISTIC_RE.search(ev_txt_clean) and not _MASC_1P_PAST_VERB_RE.search(ev_txt_clean):
+        disc_telem["grammatical_gender"] = "FEMININE"
+        disc_telem["speaker_gender"] = "FEMALE"
+    return disc_telem
+
+
 def _append_phase2_numeric_hygiene_rule(
     focused_rules_str: str,
     batch_items: List[Dict[str, Any]],
@@ -8164,6 +8244,12 @@ class MultimodalTranslator:
                     is_sign=vtype["is_sign"],
                     actor_gender_consensus=getattr(self, "actor_gender_consensus", None)
                 )
+                disc_telem = _restore_verified_p0_female_over_bro_heuristic(
+                    disc_telem=disc_telem,
+                    raw_actor=event.name,
+                    event=event,
+                    series_bible=getattr(self, "series_bible", None),
+                )
                 collective_virility = _classify_collective_speaker_actor(
                     event.name,
                     series_bible=getattr(self, "series_bible", None),
@@ -9999,6 +10085,12 @@ class MultimodalTranslator:
                 is_sign=vtype.get("is_sign", False),
                 is_internal_monologue=is_internal_monologue,
                 actor_gender_consensus=getattr(self, "actor_gender_consensus", None)
+            )
+            disc_telem = _restore_verified_p0_female_over_bro_heuristic(
+                disc_telem=disc_telem,
+                raw_actor=effective_raw_actor,
+                event=event,
+                series_bible=sb_inst,
             )
             collective_virility_f2 = _classify_collective_speaker_actor(
                 getattr(event, "name", None) or effective_raw_actor,
