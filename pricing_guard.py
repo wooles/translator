@@ -7,12 +7,17 @@ and provides transparent cost summaries and budget safety checks.
 
 import os
 import logging
+from datetime import date
 from typing import Dict, Any, Tuple, Optional
 
 logger = logging.getLogger("pricing_guard")
 
 # Base USD/PLN exchange rate (supports .env override)
 DEFAULT_USD_PLN = float(os.getenv("USD_PLN_RATE", os.getenv("USD_PLN", "4.00")))
+
+# Gemini 4 automatic cache writes become billable at 1.25x base input starting 2027-01-12
+GEMINI_4_PAID_CACHE_WRITES_EFFECTIVE_DATE = date(2027, 1, 12)
+GEMINI_4_CACHE_WRITE_MULTIPLIER = 1.25
 
 # Official Google API rates per 1M (1,000,000) tokens in USD (supports .env override)
 GOOGLE_API_RATES: Dict[str, Dict[str, float]] = {
@@ -23,6 +28,7 @@ GOOGLE_API_RATES: Dict[str, Dict[str, float]] = {
         "output": float(os.getenv("RATE_HYDROGEN_OUT", "7.50")),           # Output token rate including thinking_level traces
         "storage_per_hour": 0.00,                                          # Implicit caching has 0.00 USD storage fee
         "cache_discount_pct": 95,
+        "cache_write_multiplier": GEMINI_4_CACHE_WRITE_MULTIPLIER,
         "is_free_tier": False
     },
     "flash_lite": {
@@ -314,16 +320,33 @@ class PricingGuard:
             }
 
     @classmethod
+    def is_gemini4_paid_cache_writes_active(cls, as_of_date: Optional[date] = None) -> bool:
+        """Returns True when Gemini 4 paid cache writes (1.25x) are effective."""
+        if as_of_date is not None:
+            return as_of_date >= GEMINI_4_PAID_CACHE_WRITES_EFFECTIVE_DATE
+        env_val = os.getenv("GEMINI4_PAID_CACHE_WRITES")
+        if env_val is not None and str(env_val).strip() != "":
+            norm = str(env_val).strip().lower()
+            if norm in ("1", "true", "yes"):
+                return True
+            if norm in ("0", "false", "no"):
+                return False
+        return date.today() >= GEMINI_4_PAID_CACHE_WRITES_EFFECTIVE_DATE
+
+    @classmethod
     def calculate_actual_cost_breakdown(
         cls,
         f1_stats: Dict[str, Any],
         f2_stats: Optional[Dict[str, Any]] = None,
         usd_pln: float = DEFAULT_USD_PLN,
-        vat_rate: float = 0.23
-    ) -> Dict[str, float]:
+        vat_rate: float = 0.23,
+        as_of_date: Optional[date] = None,
+    ) -> Dict[str, Any]:
         """
         Calculates exact actual session cost breakdown (net, gross with VAT, standard rate without cache, and savings).
         """
+        paid_writes_active = cls.is_gemini4_paid_cache_writes_active(as_of_date=as_of_date)
+
         def _resolve_model_rate(model_name: Any) -> Dict[str, float]:
             m_low = str(model_name or "flash").lower()
             if "hydrogen" in m_low:
@@ -334,7 +357,11 @@ class PricingGuard:
                 return GOOGLE_API_RATES["flash_lite"]
             return GOOGLE_API_RATES["flash"]
 
-        def _calc_phase_cost_usd(stats: Dict[str, Any], rate: Dict[str, float]) -> Tuple[float, float]:
+        def _calc_phase_cost_usd(
+            stats: Dict[str, Any],
+            rate: Dict[str, float],
+            model_name: Any = "",
+        ) -> Tuple[float, float]:
             prompt = max(0, int(stats.get("prompt", 0) or 0))
             cached = min(prompt, max(0, int(stats.get("cached", 0) or 0)))
             out = max(0, int(stats.get("output", 0) or 0))
@@ -353,9 +380,62 @@ class PricingGuard:
             std_uncached = max(0, (prompt - cached) - flex_uncached)
             std_output = max(0, out - flex_output)
 
+            m_low = str(model_name or "").lower()
+            is_gemini4 = any(tok in m_low for tok in ("hydrogen", "gemini-4"))
+            cache_ctrl_mode = str(stats.get("cache_control_mode") or "").strip().upper()
+            phase_paid_writes = bool(paid_writes_active and is_gemini4 and cache_ctrl_mode != "OFF")
+
+            if phase_paid_writes:
+                write_mult = float(rate.get("cache_write_multiplier", GEMINI_4_CACHE_WRITE_MULTIPLIER))
+                env_cw_rate = os.getenv("RATE_HYDROGEN_CACHE_WRITE") if "hydrogen" in m_low else None
+                if env_cw_rate is not None and str(env_cw_rate).strip() != "":
+                    try:
+                        write_rate = float(env_cw_rate)
+                    except ValueError:
+                        write_rate = rate["input_uncached"] * write_mult
+                else:
+                    write_rate = rate["input_uncached"] * write_mult
+
+                has_explicit_cw = any(
+                    k in stats and stats[k] is not None
+                    for k in ("cache_write", "cache_write_tokens", "cache_write_token_count")
+                )
+                if has_explicit_cw:
+                    total_uncached = max(0, prompt - cached)
+                    cw_raw = next(
+                        stats[k]
+                        for k in ("cache_write", "cache_write_tokens", "cache_write_token_count")
+                        if k in stats and stats[k] is not None
+                    )
+                    cw_total = min(total_uncached, max(0, int(cw_raw)))
+                    if any(k in stats and stats[k] is not None for k in ("flex_cache_write", "flex_cache_write_tokens")):
+                        flex_cw_raw = next(
+                            stats[k]
+                            for k in ("flex_cache_write", "flex_cache_write_tokens")
+                            if k in stats and stats[k] is not None
+                        )
+                        flex_cw = min(cw_total, flex_uncached, max(0, int(flex_cw_raw)))
+                    elif str(stats.get("service_tier") or "").strip().lower() == "flex":
+                        flex_cw = min(cw_total, flex_uncached)
+                    elif std_uncached == 0:
+                        flex_cw = min(cw_total, flex_uncached)
+                    else:
+                        flex_cw = max(0, min(flex_uncached, cw_total - std_uncached))
+                    std_cw = min(std_uncached, max(0, cw_total - flex_cw))
+                    std_plain_uncached = max(0, std_uncached - std_cw)
+                    flex_plain_uncached = max(0, flex_uncached - flex_cw)
+                    uncached_input_usd = (
+                        ((std_plain_uncached + 0.5 * flex_plain_uncached) / 1_000_000) * rate["input_uncached"]
+                        + ((std_cw + 0.5 * flex_cw) / 1_000_000) * write_rate
+                    )
+                else:
+                    uncached_input_usd = ((std_uncached + 0.5 * flex_uncached) / 1_000_000) * write_rate
+            else:
+                uncached_input_usd = ((std_uncached + 0.5 * flex_uncached) / 1_000_000) * rate["input_uncached"]
+
             actual_usd = (
                 ((std_cached + 0.5 * flex_cached) / 1_000_000) * rate["input_cached"] +
-                ((std_uncached + 0.5 * flex_uncached) / 1_000_000) * rate["input_uncached"] +
+                uncached_input_usd +
                 ((std_output + 0.5 * flex_output) / 1_000_000) * rate["output"]
             )
             standard_baseline_usd = (
@@ -365,16 +445,18 @@ class PricingGuard:
             return actual_usd, standard_baseline_usd
 
         # Phase 1
-        rate1 = _resolve_model_rate(f1_stats.get("model", "flash"))
-        cost1_usd, cost1_without_cache_usd = _calc_phase_cost_usd(f1_stats, rate1)
+        f1_model_name = f1_stats.get("model", "flash")
+        rate1 = _resolve_model_rate(f1_model_name)
+        cost1_usd, cost1_without_cache_usd = _calc_phase_cost_usd(f1_stats, rate1, model_name=f1_model_name)
 
         cost2_usd = 0.0
         cost2_without_cache_usd = 0.0
 
         # Phase 2 (if active)
         if f2_stats:
-            rate2 = _resolve_model_rate(f2_stats.get("model") or f1_stats.get("model", "flash"))
-            cost2_usd, cost2_without_cache_usd = _calc_phase_cost_usd(f2_stats, rate2)
+            f2_model_name = f2_stats.get("model") or f1_model_name
+            rate2 = _resolve_model_rate(f2_model_name)
+            cost2_usd, cost2_without_cache_usd = _calc_phase_cost_usd(f2_stats, rate2, model_name=f2_model_name)
 
         total_net_usd = cost1_usd + cost2_usd
         total_without_cache_usd = cost1_without_cache_usd + cost2_without_cache_usd
@@ -407,7 +489,9 @@ class PricingGuard:
             "savings_pln": savings_pln,
             "savings_ratio": savings_ratio,
             "governance_ceiling_pln": ceiling_pln,
-            "vat_rate": vat_rate
+            "vat_rate": vat_rate,
+            "paid_cache_writes_active": paid_writes_active,
+            "cache_write_multiplier": GEMINI_4_CACHE_WRITE_MULTIPLIER if paid_writes_active else 1.0,
         }
 
     @classmethod
@@ -415,12 +499,18 @@ class PricingGuard:
         cls,
         f1_stats: Dict[str, Any],
         f2_stats: Optional[Dict[str, Any]] = None,
-        usd_pln: float = DEFAULT_USD_PLN
+        usd_pln: float = DEFAULT_USD_PLN,
+        as_of_date: Optional[date] = None,
     ) -> float:
         """
         Calculates exact actual session cost based on usage_metadata captured from Google API.
         """
-        breakdown = cls.calculate_actual_cost_breakdown(f1_stats, f2_stats, usd_pln=usd_pln)
+        breakdown = cls.calculate_actual_cost_breakdown(
+            f1_stats,
+            f2_stats,
+            usd_pln=usd_pln,
+            as_of_date=as_of_date,
+        )
         return breakdown["net_pln"]
 
     @classmethod

@@ -1054,6 +1054,8 @@ class DialogueVerifier:
         from model_resolver import (
             resolve_service_tier,
             apply_service_tier_to_config,
+            resolve_cache_control_mode,
+            apply_cache_control_to_config,
             extract_response_service_tier_header,
         )
         attempt = 0
@@ -1081,8 +1083,9 @@ class DialogueVerifier:
                 import concurrent.futures
 
                 last_used_client = None
+                f2_cache_mode = "AUTO"
                 def _single_generate():
-                    nonlocal cached_name, last_used_client
+                    nonlocal cached_name, last_used_client, f2_cache_mode
                     from client_factory import global_rate_limiter
                     global_rate_limiter.acquire()
                     if hasattr(self, "client_pool") and self.client_pool:
@@ -1121,6 +1124,8 @@ class DialogueVerifier:
                         if "cached_content" not in cfg_kwargs and "system_instruction" not in cfg_kwargs:
                             cfg_kwargs["system_instruction"] = self.system_prompt
                     cfg_kwargs = apply_service_tier_to_config(cfg_kwargs, active_service_tier, self.model)
+                    f2_cache_mode = resolve_cache_control_mode(env_var="GEMINI_CACHE_CONTROL_F2", default="auto")
+                    cfg_kwargs = apply_cache_control_to_config(cfg_kwargs, f2_cache_mode, self.model)
                     cfg = types.GenerateContentConfig(**cfg_kwargs)
                     return active_c.models.generate_content(
                         model=self.model,
@@ -1144,6 +1149,10 @@ class DialogueVerifier:
                     um = response.usage_metadata
                     p_cnt = getattr(um, "prompt_token_count", 0) or 0
                     c_cnt = getattr(um, "cached_content_token_count", 0) or 0
+                    cw_raw = getattr(um, "cache_write_token_count", None)
+                    if not isinstance(cw_raw, (int, float)) or isinstance(cw_raw, bool):
+                        cw_raw = getattr(um, "cache_creation_input_tokens", None)
+                    cw_cnt = int(cw_raw) if (isinstance(cw_raw, (int, float)) and not isinstance(cw_raw, bool) and cw_raw > 0) else 0
                     cands = getattr(um, "candidates_token_count", 0) or 0
                     thoughts = getattr(um, "thoughts_token_count", 0) or 0
                     out_cnt = cands + thoughts
@@ -1151,10 +1160,14 @@ class DialogueVerifier:
                         self.current_episode_tokens["prompt"] = self.current_episode_tokens.get("prompt", 0) + p_cnt
                         self.current_episode_tokens["cached"] = self.current_episode_tokens.get("cached", 0) + c_cnt
                         self.current_episode_tokens["output"] = self.current_episode_tokens.get("output", 0) + out_cnt
+                        if cw_cnt > 0:
+                            self.current_episode_tokens["cache_write"] = self.current_episode_tokens.get("cache_write", 0) + cw_cnt
                         if effective_tier == "flex":
                             self.current_episode_tokens["flex_prompt"] = self.current_episode_tokens.get("flex_prompt", 0) + p_cnt
                             self.current_episode_tokens["flex_cached"] = self.current_episode_tokens.get("flex_cached", 0) + c_cnt
                             self.current_episode_tokens["flex_output"] = self.current_episode_tokens.get("flex_output", 0) + out_cnt
+                            if cw_cnt > 0:
+                                self.current_episode_tokens["flex_cache_write"] = self.current_episode_tokens.get("flex_cache_write", 0) + cw_cnt
                         self.current_episode_tokens["model"] = self.model
 
                     _tl.last_batch_token_usage = {
@@ -1163,7 +1176,13 @@ class DialogueVerifier:
                         "output": out_cnt,
                         "model": self.model
                     }
+                    if cw_cnt > 0:
+                        _tl.last_batch_token_usage["cache_write"] = cw_cnt
                 _tl.last_batch_token_usage["service_tier"] = active_service_tier
+                if f2_cache_mode == "OFF":
+                    with self.lock:
+                        self.current_episode_tokens["cache_control_mode"] = "OFF"
+                    _tl.last_batch_token_usage["cache_control_mode"] = "OFF"
                 if resp_tier_hdr:
                     _tl.last_batch_token_usage["response_service_tier_header"] = resp_tier_hdr
 
