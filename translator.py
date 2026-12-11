@@ -2755,7 +2755,7 @@ def _attach_phase2_readonly_neighbor_context(
 
 
 _TECHNICAL_ACTOR_SUFFIXES = frozenset({
-    "id", "voice", "offscreen", "phone", "radio", "flashback",
+    "i", "o", "os", "id", "voice", "offscreen", "phone", "radio", "flashback",
     "mono", "thought", "past", "young", "sfx", "sign", "text",
     "narration", "inner", "internal",
 })
