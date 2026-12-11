@@ -17,6 +17,76 @@ _SONG_STYLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Standard 13.x-4c: Structural ALL CAPS sign invariant (excludes single-letter pronoun 'I' and 1-letter dialogue)
+_SINGLE_PRONOUN_I_RE = re.compile(r"^[«„\"\'(\[\s]*I[—–\-….,!?;:\"\')\]\s]*$")
+_SIGN_OR_TECH_STYLE_RE = re.compile(
+    r"\b(?:sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?|title|titles|eptitle|card)\b",
+    re.IGNORECASE,
+)
+_SIGN_OR_TECH_ACTOR_RE = re.compile(
+    r"^(?:sign|signs|txt|text|title|titles|eptitle|board|screen|caption|captions|napis|szyld|credits|staff)$",
+    re.IGNORECASE,
+)
+_DIALOGUE_STYLE_FOR_ALLCAPS_RE = re.compile(
+    r"\b(?:default|dialogue|subtitles?|main|alt|normal|speech|overlap|italics?|flashback|thoughts?|internal|monologues?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_structural_all_caps_sign(
+    clean_text: str,
+    style_name: str = "",
+    actor_name: str = "",
+    has_geom_tag: bool = False,
+) -> bool:
+    """
+    Canonical structural detector for ALL CAPS on-screen signs (Standard 13.x-4c).
+    Excludes single-letter English pronoun I with punctuation and 1-letter utterances
+    in dialogue styles or with named personal actors when no hard spatial sign tags are present.
+    """
+    text_no_tags = re.sub(r"\{[^}]*\}", "", str(clean_text or ""))
+    text_no_tags = text_no_tags.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+    if not text_no_tags:
+        return False
+
+    letters = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", text_no_tags)
+    if not letters or re.search(r"[a-ząćęłńóśźż]", text_no_tags):
+        return False
+
+    style_low = (style_name or "").strip().lower()
+    actor_clean = (actor_name or "").strip()
+    is_sub = bool(re.search(r"\bsubtitles?\b", style_low))
+    is_explicit_sign_style = (not is_sub) and (
+        bool(_SIGN_OR_TECH_STYLE_RE.search(style_low))
+        or style_low.startswith("caption")
+        or "on-screen" in style_low
+        or style_low == "ts"
+    )
+    is_explicit_sign_actor = bool(actor_clean) and bool(_SIGN_OR_TECH_ACTOR_RE.match(actor_clean))
+    is_named_dialogue_actor = bool(actor_clean) and not is_explicit_sign_actor
+    is_dialogue_style = bool(_DIALOGUE_STYLE_FOR_ALLCAPS_RE.search(style_low))
+
+    # Rule 1: Exclude single-letter English pronoun I with trailing/leading punctuation
+    if (
+        _SINGLE_PRONOUN_I_RE.match(text_no_tags)
+        and not is_explicit_sign_style
+        and not is_explicit_sign_actor
+        and not has_geom_tag
+    ):
+        return False
+
+    # Rule 2: Require >= 2 uppercase letters for named dialogue actors or dialogue styles without sign geometry
+    if (
+        len(letters) < 2
+        and (is_named_dialogue_actor or is_dialogue_style)
+        and not is_explicit_sign_style
+        and not is_explicit_sign_actor
+        and not has_geom_tag
+    ):
+        return False
+
+    return True
+
 
 class EventRole(str, Enum):
     DIALOGUE_BOTTOM = "DIALOGUE_BOTTOM"  # Standard spoken dialogue at bottom of screen
@@ -170,9 +240,13 @@ class StyleMatrixReport:
 
         # 0. Credits / fansub staff metadata (must precede ALL-CAPS rule A-3)
         clean_t = re.sub(r"\{[^}]*\}", "", text_raw).strip()
-        has_letters = bool(re.search(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_t))
-        has_lowercase = bool(re.search(r"[a-ząćęłńóśźż]", clean_t))
-        is_all_caps = has_letters and not has_lowercase
+        has_hard_sign_geom = bool(has_pos or has_move or has_clip or has_p1 or has_frz)
+        is_all_caps = is_structural_all_caps_sign(
+            clean_t,
+            style_name=style_name,
+            actor_name=ev.name or "",
+            has_geom_tag=has_hard_sign_geom,
+        )
         is_credits_context = (
             (profile is not None and profile.default_role == EventRole.STAFF_METADATA)
             or any(k in style_lower for k in ("sign", "top", "credits", "staff"))

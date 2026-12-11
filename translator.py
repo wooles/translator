@@ -83,6 +83,7 @@ from avt_linter import (
     harmonize_2nd_person_singular_to_plural_pronouns
 )
 from romaji_helper import to_romaji
+from style_matrix import is_structural_all_caps_sign
 from series_memory import (
     SeriesBible, extract_clean_speaker_name, INHERENT_FEMALE_NOUNS, INHERENT_MALE_NOUNS,
     SECONDARY_LEXICAL_MALE_NOUNS,
@@ -990,10 +991,8 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
     raw_ass_lower = raw_ass_text.lower()
     text_raw = (event.plaintext or event.text or "").strip()
 
-    # Structural uppercase / ALL-CAPS sign (Standard 9.0)
+    # Structural uppercase / ALL-CAPS sign (Standard 9.0 / 13.x-4c)
     clean_t = re.sub(r"\{[^}]*\}", "", text_raw).strip()
-    has_letters = bool(re.search(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_t))
-    has_lowercase = bool(re.search(r"[a-ząćęłńóśźż]", clean_t))
     has_geom_tag = bool(re.search(r"\\(?:pos|an[789]|frz|clip|org|move)\b", raw_ass_text or text_raw))
     is_overlap_style = bool(re.search(r"\boverlap\b", style_lower))
     is_italic_dialogue_style = bool(
@@ -1005,7 +1004,13 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
         or is_italic_dialogue_style
     )
     is_short_spoken_call = (getattr(event, "duration", 0) <= 2500 or (event.end - event.start) <= 2500) and not has_geom_tag
-    if has_letters and not has_lowercase:
+    is_struct_all_caps = is_structural_all_caps_sign(
+        clean_t,
+        style_name=event.style or "",
+        actor_name=event.name or "",
+        has_geom_tag=has_geom_tag,
+    )
+    if is_struct_all_caps:
         if is_dialogue_style and is_short_spoken_call:
             pass
         else:
@@ -3324,8 +3329,12 @@ def _deduplicate_episode_signs(
         is_sign_evt = bool(vtype_ev.get("is_sign", False)) and not is_song_line(ev, clean)
         if is_sign_evt:
             clean_key = clean.strip()
-            has_letters = bool(re.search(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_key))
-            is_all_caps = has_letters and not bool(re.search(r"[a-ząćęłńóśźż]", clean_key))
+            is_all_caps = is_structural_all_caps_sign(
+                clean_key,
+                style_name=getattr(ev, "style", "") or "",
+                actor_name=getattr(ev, "name", "") or "",
+                has_geom_tag=bool(re.search(r"\\(?:pos|move|clip|iclip|org|frz|p[1-9])", ts_prefix or "")),
+            )
             if is_all_caps:
                 all_caps_sign_orig_indices.add(orig_idx)
             sign_key = (clean_key, is_all_caps)
