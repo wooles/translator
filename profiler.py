@@ -585,6 +585,266 @@ class EpisodeProfiler:
                 return ""
             return text
 
+    @classmethod
+    def enrich_sequences_with_entity_mentions(
+        cls,
+        dramatic_sequences: List[Any],
+        events: List[Any],
+        series_bible: Optional[Any] = None,
+        boundary_grace_ms: int = 25000,
+    ) -> List[Any]:
+        """
+        Standard 13.x-4b (Entity-Mention Cast Enrichment, wyłącznie w RAM):
+        Uzupełnia dramatic_sequences[i].characters_present o zweryfikowane antroponimy
+        z SeriesBible wspomniane w tekście EN w obrębie sekwencji.
+        Chroni flagę female_only_scene przed fałszywym unieważnieniem przez wzmiankę
+        o nieobecnym mężczyźnie (mówca nie wystąpił głosowo w oknie boundary_grace_ms).
+        """
+        if not dramatic_sequences or not events or not series_bible:
+            return dramatic_sequences or []
+
+        from series_memory import (
+            extract_clean_speaker_name,
+            is_generic_actor_or_category,
+            is_poisoned_single_word_alias,
+            _extract_age_variant_base,
+            _is_possessive_kinship_label,
+        )
+
+        chars_map = getattr(series_bible, "characters", None)
+        if not isinstance(chars_map, dict):
+            sb_data = getattr(series_bible, "data", None)
+            chars_map = sb_data.get("characters", {}) if isinstance(sb_data, dict) else {}
+        if not isinstance(chars_map, dict) or not chars_map:
+            return dramatic_sequences
+
+        mention_token_to_canon: Dict[str, str] = {}
+        ambiguous_tokens: Set[str] = set()
+        canon_gender: Dict[str, str] = {}
+        canon_aliases_lower: Dict[str, Set[str]] = {}
+
+        for raw_key, rec in chars_map.items():
+            if not raw_key or "->" in str(raw_key):
+                continue
+            if not isinstance(rec, dict) and not hasattr(rec, "gender"):
+                continue
+
+            cat_raw = (
+                (rec.get("category") or rec.get("entity_category"))
+                if isinstance(rec, dict)
+                else (getattr(rec, "category", None) or getattr(rec, "entity_category", None))
+            )
+            if cat_raw is not None:
+                cat_str = str(getattr(cat_raw, "value", cat_raw) or "").strip().upper()
+                if cat_str and cat_str != "ANTHROPONYM":
+                    continue
+
+            g_raw = (rec.get("gender") if isinstance(rec, dict) else getattr(rec, "gender", None)) or ""
+            g_up = str(g_raw).strip().upper()
+            if g_up not in ("MALE", "FEMALE"):
+                continue
+
+            has_v = bool(
+                rec.get("has_verified_gender", False)
+                if isinstance(rec, dict)
+                else getattr(rec, "has_verified_gender", False)
+            )
+            prio = str(
+                (rec.get("priority") if isinstance(rec, dict) else getattr(rec, "priority", "")) or ""
+            ).strip().upper()
+            try:
+                conf_v = float(
+                    (rec.get("confidence", 0.0) if isinstance(rec, dict) else getattr(rec, "confidence", 0.0)) or 0.0
+                )
+            except (TypeError, ValueError):
+                conf_v = 0.0
+            if not (has_v or prio in ("P0", "P1") or conf_v >= 0.90):
+                continue
+
+            canon = extract_clean_speaker_name(str(raw_key)).strip()
+            if not canon or len(canon) < 3 or is_generic_actor_or_category(canon):
+                continue
+            if _extract_age_variant_base(canon) is not None or _is_possessive_kinship_label(canon):
+                continue
+            if len(canon.split()) == 1 and is_poisoned_single_word_alias(canon):
+                continue
+
+            canon_low = canon.lower()
+            canon_gender[canon_low] = g_up
+            al_set = canon_aliases_lower.setdefault(canon_low, set())
+            al_set.add(canon_low)
+            al_set.add(str(raw_key).strip().lower())
+
+            cand_tokens = [canon]
+            raw_aliases = (
+                rec.get("aliases") if isinstance(rec, dict) else getattr(rec, "aliases", None)
+            ) or []
+            for al in raw_aliases:
+                al_clean = extract_clean_speaker_name(str(al or "")).strip()
+                if not al_clean or len(al_clean) < 3 or is_generic_actor_or_category(al_clean):
+                    continue
+                if _extract_age_variant_base(al_clean) is not None or _is_possessive_kinship_label(al_clean):
+                    continue
+                if len(al_clean.split()) == 1 and is_poisoned_single_word_alias(al_clean):
+                    continue
+                cand_tokens.append(al_clean)
+                al_set.add(al_clean.lower())
+
+            for tok in cand_tokens:
+                tok_low = tok.lower()
+                existing = mention_token_to_canon.get(tok_low)
+                if existing is not None and existing.lower() != canon_low:
+                    ambiguous_tokens.add(tok_low)
+                else:
+                    mention_token_to_canon[tok_low] = canon
+
+        for amb in ambiguous_tokens:
+            mention_token_to_canon.pop(amb, None)
+
+        if not mention_token_to_canon:
+            return dramatic_sequences
+
+        sorted_tokens = sorted(mention_token_to_canon.keys(), key=len, reverse=True)
+        mention_re = re.compile(
+            r"(?<!\w)(" + "|".join(re.escape(t) for t in sorted_tokens) + r")(?!\w)",
+            re.IGNORECASE,
+        )
+        skip_styles = (
+            "sign", "title", "caption", "typeset", "credit", "staff",
+            "karaoke", "romaji", "lyric", "song",
+        )
+        vector_pat = re.compile(r"\{[^}]*\\p[1-9]\d*(?=[\\}])")
+
+        def _parse_tr_ms(tr_str: str) -> Optional[Tuple[int, int]]:
+            if not tr_str or ("-" not in tr_str and "–" not in tr_str):
+                return None
+            parts = re.split(r"[-–]", tr_str)
+            if len(parts) != 2:
+                return None
+
+            def _t_ms(tp: str) -> Optional[int]:
+                sp = tp.strip().split(":")
+                try:
+                    if len(sp) == 2:
+                        return int(float(sp[0])) * 60000 + int(float(sp[1])) * 1000
+                    if len(sp) == 3:
+                        return int(float(sp[0])) * 3600000 + int(float(sp[1])) * 60000 + int(float(sp[2])) * 1000
+                except (TypeError, ValueError):
+                    return None
+                return None
+
+            s_v = _t_ms(parts[0])
+            e_v = _t_ms(parts[1])
+            if s_v is not None and e_v is not None and e_v >= s_v:
+                return s_v, e_v
+            return None
+
+        parsed_events: List[Tuple[int, int, str, str, bool]] = []
+        for item in events:
+            ev = item[1] if isinstance(item, (tuple, list)) and len(item) >= 2 else item
+            if ev is None or getattr(ev, "is_comment", False):
+                continue
+            st_low = str(getattr(ev, "style", "") or "").strip().lower()
+            if any(k in st_low for k in skip_styles) or st_low in ("op", "ed"):
+                continue
+            raw_txt = str(getattr(ev, "text", "") or "")
+            if vector_pat.search(raw_txt) or "♪" in raw_txt or "♫" in raw_txt:
+                continue
+            plain_raw = str(getattr(ev, "plaintext", None) or raw_txt or "")
+            clean_en = re.sub(r"\{[^}]*\}", "", plain_raw).replace(r"\N", " ").replace("\n", " ").strip()
+            if not clean_en or "♪" in clean_en or "♫" in clean_en:
+                continue
+            ev_s = int(getattr(ev, "start", 0) or 0)
+            ev_e = int(getattr(ev, "end", ev_s) or ev_s)
+            raw_act = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+            is_mono = bool(
+                getattr(ev, "is_internal_monologue", False)
+                or getattr(ev, "italic", 0) in (1, -1)
+                or any(k in st_low for k in ("italic", "thought", "internal"))
+                or raw_act.lower().endswith(("/i", "\\i"))
+            )
+            clean_act = extract_clean_speaker_name(raw_act).strip() if raw_act else ""
+            if is_generic_actor_or_category(clean_act):
+                clean_act = ""
+            parsed_events.append((ev_s, ev_e, clean_act, clean_en, is_mono))
+
+        grace_ms = max(0, int(boundary_grace_ms or 0))
+        for seq in dramatic_sequences:
+            tr_val = seq.get("time_range", "") if isinstance(seq, dict) else getattr(seq, "time_range", "")
+            rng = _parse_tr_ms(str(tr_val or ""))
+            if rng is None:
+                continue
+            seq_s, seq_e = rng
+
+            chars_present_raw = (
+                seq.get("characters_present", [])
+                if isinstance(seq, dict)
+                else getattr(seq, "characters_present", None)
+            )
+            chars_present = list(chars_present_raw or [])
+            present_lower: Set[str] = set()
+            for cp in chars_present:
+                cp_s = str(cp or "").strip()
+                if not cp_s:
+                    continue
+                cp_low = cp_s.lower()
+                cp_clean = extract_clean_speaker_name(cp_s).strip().lower()
+                present_lower.add(cp_low)
+                if cp_clean:
+                    present_lower.add(cp_clean)
+                mapped_cp = mention_token_to_canon.get(cp_clean or cp_low)
+                if mapped_cp:
+                    present_lower.update(canon_aliases_lower.get(mapped_cp.lower(), set()))
+
+            vocal_in_window: Set[str] = set()
+            mentioned_canons: List[str] = []
+            seen_mentioned: Set[str] = set()
+
+            for ev_s, ev_e, clean_act, clean_en, is_mono in parsed_events:
+                if (not is_mono) and clean_act and (ev_e >= seq_s - grace_ms) and (ev_s <= seq_e):
+                    act_low = clean_act.lower()
+                    vocal_in_window.add(act_low)
+                    mapped_act = mention_token_to_canon.get(act_low)
+                    if mapped_act:
+                        vocal_in_window.update(canon_aliases_lower.get(mapped_act.lower(), set()))
+
+                if seq_s <= ev_s <= seq_e:
+                    for m_tok in mention_re.finditer(clean_en):
+                        canon_hit = mention_token_to_canon.get(m_tok.group(1).lower())
+                        if canon_hit and canon_hit.lower() not in seen_mentioned:
+                            seen_mentioned.add(canon_hit.lower())
+                            mentioned_canons.append(canon_hit)
+
+            if not mentioned_canons:
+                continue
+
+            seq_is_fem_only = bool(
+                seq.get("female_only_scene", False)
+                if isinstance(seq, dict)
+                else getattr(seq, "female_only_scene", False)
+            )
+            added_any = False
+            for canon_hit in mentioned_canons:
+                c_low = canon_hit.lower()
+                c_aliases = canon_aliases_lower.get(c_low, {c_low})
+                if present_lower & c_aliases:
+                    continue
+                is_vocal_nearby = bool(vocal_in_window & c_aliases)
+                if seq_is_fem_only and canon_gender.get(c_low) == "MALE" and not is_vocal_nearby:
+                    # Ochrona female_only_scene przed wzmianką o nieobecnym mężczyźnie w plotkach
+                    continue
+                chars_present.append(canon_hit)
+                present_lower.update(c_aliases)
+                added_any = True
+
+            if added_any:
+                if isinstance(seq, dict):
+                    seq["characters_present"] = chars_present
+                else:
+                    setattr(seq, "characters_present", chars_present)
+
+        return dramatic_sequences
+
     @staticmethod
     def reconcile_prepass_with_p0(
         dramatic_sequences: List[Any],
