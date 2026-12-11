@@ -3568,6 +3568,281 @@ def _propagate_turn_addressee_number(
     return result
 
 
+_YOU_ALL_RIGHT_IDIOM_RE = re.compile(r"\byou\s+all\s+right\b", re.IGNORECASE)
+
+_OTHER_EN_PLURAL_OR_DUAL_RE = re.compile(
+    r"\b(?:"
+    r"you\s+guys|you\s+all|y['’]all|you\s+lot|all\s+of\s+you|"
+    r"everyone|everybody|listen\s+up|"
+    r"you\s+two|both\s+of\s+you|two\s+of\s+you|the\s+two\s+of\s+you|"
+    r"your\s+(?:mothers|families|parents|lives|heads|homes|weapons|wives|husbands|"
+    r"children|kids|comrades|brothers|sisters|futures|men|troops)"
+    r")\b|"
+    r"(?:^|[,\s–—\-])(?:guys|folks|people|soldiers|warriors|knights|comrades|friends|ladies|gentlemen)(?:[,.!?…\s–—]|$)",
+    re.IGNORECASE,
+)
+
+
+def _is_spurious_plural_you_all_right(en_text: str, jp_audio: Any = "") -> bool:
+    """
+    Detects when an English line triggers a false plural match solely via the singular idiom
+    'you all right' without any other English plural/dual cue or Japanese plural/dual audio marker.
+    """
+    if not en_text or not isinstance(en_text, str):
+        return False
+    clean_en = re.sub(r"\{[^}]*\}", "", en_text)
+    clean_en = clean_en.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    clean_en = re.sub(r"\s+", " ", clean_en).strip()
+    if not clean_en or not _YOU_ALL_RIGHT_IDIOM_RE.search(clean_en):
+        return False
+
+    masked_en = _YOU_ALL_RIGHT_IDIOM_RE.sub("you alright", clean_en)
+    if _OTHER_EN_PLURAL_OR_DUAL_RE.search(masked_en):
+        return False
+
+    jp_str = str(jp_audio.get("text", "") if isinstance(jp_audio, dict) else (jp_audio or "")).strip()
+    if jp_str:
+        jp_low = jp_str.lower()
+        for marker in WhisperDisambiguator.PLURAL_MARKERS:
+            if WhisperDisambiguator._match_jp_token(marker, jp_low):
+                return False
+        for marker in WhisperDisambiguator.DUAL_MARKERS:
+            if WhisperDisambiguator._match_jp_token(marker, jp_low):
+                return False
+
+    return True
+
+
+def _repair_false_plural_you_all_right_topology(
+    all_events: List[Any],
+    discourse_turns: Optional[List[Any]] = None,
+    series_bible: Any = None,
+    whisper_by_idx: Optional[Dict[int, Any]] = None,
+    scene_boundaries: Optional[List[int]] = None,
+) -> int:
+    """
+    Post-topology guard repairing spurious plural splits caused by the English idiom
+    'you all right' while keeping scene_discourse.py untouched. Resets addressee_number
+    to singular and restores the preceding vocative or dyadic addressee when valid.
+    """
+    if not all_events:
+        return 0
+
+    from series_memory import extract_clean_speaker_name, is_generic_actor_or_category
+
+    cuts_list = [int(c) for c in (scene_boundaries or []) if c is not None]
+
+    def _has_scene_cut_between(prev_end_ms: int, curr_start_ms: int) -> bool:
+        for b_cut in cuts_list:
+            if prev_end_ms < b_cut < curr_start_ms:
+                return True
+        return False
+
+    def _is_ignorable_event(ev_obj: Any) -> bool:
+        if ev_obj is None:
+            return True
+        if getattr(ev_obj, "is_sign", False):
+            return True
+        raw_t = str(getattr(ev_obj, "text", "") or "")
+        if is_ass_vector_drawing(raw_t) or is_song_line(ev_obj, raw_t):
+            return True
+        raw_n = str(getattr(ev_obj, "name", None) or getattr(ev_obj, "actor", None) or "").strip()
+        raw_n_low = raw_n.lower()
+        if raw_n_low in ("sign", "signs", "title", "txt", "szyld", "napis", "caption", "board", "screen"):
+            return True
+        if raw_n_low.endswith(("/i", "\\i")):
+            return True
+        st_l = str(getattr(ev_obj, "style", "") or "").lower()
+        if any(k in st_l for k in ("italic", "thought", "internal", "sign", "title", "caption", "credit", "staff")):
+            return True
+        if bool(getattr(ev_obj, "is_internal_monologue", False)) or getattr(ev_obj, "italic", 0) in (1, -1):
+            return True
+        return False
+
+    def _norm_gender_mf(raw_g: Any) -> Optional[str]:
+        if not raw_g:
+            return None
+        gl = str(raw_g).strip().lower()
+        if gl in ("female", "feminine", "kobieta"):
+            return "FEMALE"
+        if gl in ("male", "masculine", "mężczyzna", "mezczyzna"):
+            return "MALE"
+        return None
+
+    # Map event id -> list of owning SpeakerTurn / SubTurn containers from discourse_turns
+    turns_by_ev_id: Dict[int, List[Any]] = {}
+    for dt in (discourse_turns or []):
+        for te in (getattr(dt, "events", None) or []):
+            turns_by_ev_id.setdefault(id(te), []).append(dt)
+        for sub in (getattr(dt, "sub_turns", None) or []):
+            if sub is dt:
+                continue
+            for te in (getattr(sub, "events", None) or []):
+                turns_by_ev_id.setdefault(id(te), []).append(sub)
+
+    def _collect_event_turns(ev_obj: Any) -> List[Any]:
+        seen_ids: Set[int] = set()
+        out_turns: List[Any] = []
+        for cand in [getattr(ev_obj, "sub_turn", None), getattr(ev_obj, "speaker_turn", None)] + turns_by_ev_id.get(id(ev_obj), []):
+            if cand is not None and id(cand) not in seen_ids:
+                seen_ids.add(id(cand))
+                out_turns.append(cand)
+        return out_turns
+
+    def _get_jp_for_idx(ev_idx: int, ev_obj: Any) -> str:
+        if not isinstance(whisper_by_idx, dict):
+            return ""
+        raw_val: Any = ""
+        if ev_idx in whisper_by_idx:
+            raw_val = whisper_by_idx[ev_idx]
+        else:
+            oid = getattr(ev_obj, "_orig_idx", None)
+            if oid is not None and oid in whisper_by_idx:
+                raw_val = whisper_by_idx[oid]
+        return str(raw_val.get("text", "") if isinstance(raw_val, dict) else (raw_val or ""))
+
+    def _can_reset_turn_singular(turn_obj: Any, current_ev: Any) -> bool:
+        t_evs = list(getattr(turn_obj, "events", None) or [])
+        if len(t_evs) <= 1:
+            return True
+        for te in t_evs:
+            if te is current_ev:
+                continue
+            if getattr(te, "addressee_number", None) == "PLURAL" or bool(getattr(te, "is_plural", False)):
+                te_en = str(getattr(te, "plaintext", None) or getattr(te, "text", "") or "")
+                if not _is_spurious_plural_you_all_right(te_en, ""):
+                    return False
+        return True
+
+    repaired_count = 0
+
+    for idx, ev in enumerate(all_events):
+        if ev is None:
+            continue
+        ev_turns = _collect_event_turns(ev)
+        ev_is_pl = (
+            getattr(ev, "addressee_number", None) == "PLURAL"
+            or bool(getattr(ev, "is_plural", False))
+            or any(getattr(t_obj, "addressee_number", None) == "PLURAL" for t_obj in ev_turns)
+        )
+        if not ev_is_pl:
+            continue
+
+        en_raw = str(getattr(ev, "plaintext", None) or getattr(ev, "text", "") or "")
+        jp_raw = _get_jp_for_idx(idx, ev)
+        if not _is_spurious_plural_you_all_right(en_raw, jp_raw):
+            continue
+
+        # 1. Wyzeruj falszywy plural na zdarzeniu i powiazanych turach
+        setattr(ev, "addressee_number", "SINGULAR")
+        setattr(ev, "is_plural", False)
+        for t_obj in ev_turns:
+            if _can_reset_turn_singular(t_obj, ev):
+                setattr(t_obj, "addressee_number", "SINGULAR")
+
+        # 2. Przywroc utraconego pojedynczego adresata
+        curr_tgt = str(getattr(ev, "target_speaker", None) or "").strip()
+        curr_conf = float(getattr(ev, "target_confidence", 0.0) or 0.0)
+        needs_target_restore = (
+            not curr_tgt
+            or curr_tgt.lower() in ("unspecified", "none")
+            or curr_conf < 0.80
+        )
+
+        if needs_target_restore:
+            curr_spk_raw = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+            curr_spk = extract_clean_speaker_name(curr_spk_raw).strip().lower()
+            ev_start = int(getattr(ev, "start", 0) or 0)
+            restored = False
+
+            # Priorytet 1: ten sam mowca w oknie <= 4500 ms (np. bezposrednio po wolaczu)
+            if curr_spk:
+                for prev_idx in range(idx - 1, -1, -1):
+                    prev_ev = all_events[prev_idx]
+                    if _is_ignorable_event(prev_ev):
+                        continue
+                    prev_end = int(getattr(prev_ev, "end", 0) or 0)
+                    gap_ms = ev_start - prev_end
+                    if gap_ms > 4500:
+                        break
+                    if gap_ms < 0:
+                        continue
+                    if _has_scene_cut_between(prev_end, ev_start):
+                        break
+                    prev_spk_raw = str(getattr(prev_ev, "name", None) or getattr(prev_ev, "actor", None) or "").strip()
+                    prev_spk = extract_clean_speaker_name(prev_spk_raw).strip().lower()
+                    if prev_spk != curr_spk:
+                        continue
+                    prev_tgt = str(getattr(prev_ev, "target_speaker", None) or getattr(prev_ev, "target_actor", None) or "").strip()
+                    prev_conf = float(getattr(prev_ev, "target_confidence", 0.0) or 0.0)
+                    prev_num = getattr(prev_ev, "addressee_number", "SINGULAR") or "SINGULAR"
+                    if (
+                        prev_tgt
+                        and prev_tgt.lower() not in ("unspecified", "none")
+                        and prev_conf >= 0.80
+                        and prev_num == "SINGULAR"
+                    ):
+                        restored_gender = getattr(prev_ev, "target_gender", None)
+                        restored_conf = float(getattr(prev_ev, "target_confidence", 0.95) or 0.95)
+                        restored_lock = bool(getattr(prev_ev, "vocative_lock", False))
+                        setattr(ev, "target_speaker", prev_tgt)
+                        setattr(ev, "target_actor", prev_tgt)
+                        setattr(ev, "target_gender", restored_gender)
+                        setattr(ev, "target_confidence", restored_conf)
+                        setattr(ev, "vocative_lock", restored_lock)
+                        for t_obj in ev_turns:
+                            if len(getattr(t_obj, "events", None) or []) <= 1:
+                                setattr(t_obj, "target_speaker", prev_tgt)
+                                setattr(t_obj, "target_gender", restored_gender)
+                                setattr(t_obj, "target_confidence", restored_conf)
+                                setattr(t_obj, "vocative_lock", restored_lock)
+                        restored = True
+                        break
+
+            # Priorytet 2: dyadyczna odpowiedz na innego mowce w oknie <= 3500 ms
+            if not restored:
+                for prev_idx in range(idx - 1, -1, -1):
+                    other_ev = all_events[prev_idx]
+                    if _is_ignorable_event(other_ev):
+                        continue
+                    other_end = int(getattr(other_ev, "end", 0) or 0)
+                    gap_ms = ev_start - other_end
+                    if gap_ms > 3500:
+                        break
+                    if gap_ms < 0:
+                        continue
+                    if _has_scene_cut_between(other_end, ev_start):
+                        break
+                    other_raw = str(getattr(other_ev, "name", None) or getattr(other_ev, "actor", None) or "").strip()
+                    other_clean = extract_clean_speaker_name(other_raw).strip()
+                    other_spk = other_clean.lower()
+                    if not other_spk or other_spk == curr_spk or is_generic_actor_or_category(other_clean):
+                        continue
+                    other_gender = _norm_gender_mf(getattr(other_ev, "speaker_gender", None))
+                    if not other_gender and series_bible is not None and hasattr(series_bible, "get_character_gender"):
+                        other_gender = _norm_gender_mf(series_bible.get_character_gender(other_clean))
+                    setattr(ev, "target_speaker", other_clean)
+                    setattr(ev, "target_actor", other_clean)
+                    if other_gender in ("MALE", "FEMALE"):
+                        setattr(ev, "target_gender", other_gender)
+                    setattr(ev, "target_confidence", 0.90)
+                    for t_obj in ev_turns:
+                        if len(getattr(t_obj, "events", None) or []) <= 1:
+                            setattr(t_obj, "target_speaker", other_clean)
+                            if other_gender in ("MALE", "FEMALE"):
+                                setattr(t_obj, "target_gender", other_gender)
+                            setattr(t_obj, "target_confidence", 0.90)
+                    break
+
+        repaired_count += 1
+
+    if repaired_count > 0:
+        logger.info(
+            f"[B5 Guard]: Skorygowano {repaired_count} falszywych flag liczby mnogiej na idiom 'you all right'."
+        )
+    return repaired_count
+
+
 def _should_capitalize_after_sentence_end(
     curr_text: str,
     curr_speaker: str,
@@ -11890,6 +12165,18 @@ class MultimodalTranslator:
             all_events,
             series_bible=self.series_bible,
             scene_boundaries=getattr(self, "scene_cuts_ms", None)
+        )
+        _b5_whisper_by_idx = {
+            ev_i: episode_whisper_transcriptions.get(raw_entries[ev_i][0], "")
+            for ev_i in range(len(raw_entries))
+            if episode_whisper_transcriptions and raw_entries[ev_i][0] in episode_whisper_transcriptions
+        }
+        _repair_false_plural_you_all_right_topology(
+            all_events,
+            discourse_turns=discourse_turns,
+            series_bible=self.series_bible,
+            whisper_by_idx=_b5_whisper_by_idx,
+            scene_boundaries=getattr(self, "scene_cuts_ms", None),
         )
         if self.flight_recorder:
             try:
