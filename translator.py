@@ -564,6 +564,144 @@ def enforce_locked_glossary_terms(
 
     return updated_pl
 
+
+def _enforce_locked_glossary_with_cps_guard(
+    en_text: str,
+    candidate_pl: str,
+    glossary_entries: List[Dict[str, Any]],
+    phase1_pl: Optional[str] = None,
+    start_ms: Optional[int] = None,
+    end_ms: Optional[int] = None,
+    max_cps: float = 22.0,
+) -> Tuple[str, Optional[str]]:
+    """
+    Applies enforce_locked_glossary_terms with a reading-speed ceiling guard (default 22.0 CPS)
+    so successful editorial condensations stay intact when re-enforcing a long glossary term
+    would exceed max_cps and worsen CPS.
+    """
+    enf_pl = enforce_locked_glossary_terms(
+        en_text=en_text,
+        candidate_pl=candidate_pl,
+        glossary_entries=glossary_entries,
+        phase1_pl=phase1_pl,
+    )
+    if enf_pl == candidate_pl:
+        return candidate_pl, None
+
+    if start_ms is not None and end_ms is not None:
+        from avt_formatter import calculate_cps
+        cps_cand = calculate_cps(candidate_pl, int(start_ms), int(end_ms))[0]
+        cps_enf = calculate_cps(enf_pl, int(start_ms), int(end_ms))[0]
+        if cps_enf > max_cps and cps_cand < cps_enf:
+            return candidate_pl, "post_f2:locked_glossary_cps_bypass"
+
+    return enf_pl, "post_f2:locked_glossary_enforce"
+
+
+_INFLECTED_JP_HONORIFIC_RE = re.compile(
+    r"\b([A-ZĄĆĘŁŃÓŚŹŻ][A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]{1,})-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)(owi|iem|em|ie|a|u|y|ę|ą|e)?\b",
+    re.IGNORECASE,
+)
+
+_HONORIFIC_SUFFIX_TO_CASE: Dict[str, str] = {
+    "a": "D",
+    "owi": "C",
+    "u": "C",
+    "em": "N",
+    "iem": "N",
+    "ie": "Ms",
+    "e": "Ms",
+    "y": "D",
+    "ę": "B",
+    "ą": "N",
+}
+
+_HONORIFIC_DIRTY_RE = re.compile(
+    r"-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)",
+    re.IGNORECASE,
+)
+
+
+def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None) -> str:
+    """
+    Removes bare and Polish-declined Japanese honorific suffixes (-chan/-kun/-san/-sama/-senpai/...)
+    while preserving target grammatical inflection via SeriesBible paradigms or deterministic
+    Polish morphological fallback. Skips inline ASS override blocks {...}.
+    """
+    if not text or "-" not in text:
+        return text
+
+    decl_map: Dict[str, Any] = {}
+    if series_bible is not None:
+        raw_data = getattr(series_bible, "data", None)
+        if isinstance(raw_data, dict) and isinstance(raw_data.get("declensions"), dict):
+            decl_map = raw_data["declensions"]
+
+    def _lookup_bible_form(stem: str, target_case: str) -> Optional[str]:
+        if not decl_map or not target_case:
+            return None
+        stem_low = stem.lower()
+        cand_rec = decl_map.get(stem)
+        if not isinstance(cand_rec, dict):
+            for dk, dv in decl_map.items():
+                if str(dk).strip().lower() == stem_low and isinstance(dv, dict):
+                    cand_rec = dv
+                    break
+        if not isinstance(cand_rec, dict):
+            return None
+        form = cand_rec.get(target_case)
+        if not isinstance(form, str):
+            return None
+        form_s = form.strip()
+        if not form_s or _HONORIFIC_DIRTY_RE.search(form_s):
+            return None
+        if stem.isupper():
+            return form_s.upper()
+        if stem[0].isupper() and form_s[0].islower():
+            return form_s[0].upper() + form_s[1:]
+        return form_s
+
+    def _replace_match(m: re.Match) -> str:
+        stem = m.group(1)
+        ending = m.group(2)
+        if not ending:
+            return stem
+
+        end_low = ending.lower()
+        target_case = _HONORIFIC_SUFFIX_TO_CASE.get(end_low, "")
+        bible_form = _lookup_bible_form(stem, target_case)
+        if bible_form:
+            return bible_form
+
+        stem_low = stem.lower()
+        # Indeclinable Japanese vocalic endings (-u, -i, -e, -o, -y) remain unchanged
+        if stem_low.endswith(("u", "i", "e", "o", "y")):
+            return stem
+
+        # Feminine names ending in -a
+        if stem_low.endswith("a") and len(stem) >= 3:
+            root = stem[:-1]
+            if end_low in ("a", "y"):
+                suf = "i" if root.lower().endswith(("k", "g")) else "y"
+                return root + (suf.upper() if stem.isupper() else suf)
+            if end_low == "ę":
+                return root + ("Ę" if stem.isupper() else "ę")
+            if end_low == "ą":
+                return root + ("Ą" if stem.isupper() else "ą")
+            return stem
+
+        # Consonant-final stems: transfer Polish inflectional ending onto stem
+        transfer_end = end_low
+        if transfer_end == "iem" and not stem_low.endswith(("k", "g")):
+            transfer_end = "em"
+        return stem + (transfer_end.upper() if stem.isupper() else transfer_end)
+
+    parts = re.split(r"(\{[^}]*\})", text)
+    for i in range(0, len(parts), 2):
+        if parts[i] and "-" in parts[i]:
+            parts[i] = _INFLECTED_JP_HONORIFIC_RE.sub(_replace_match, parts[i])
+    return "".join(parts)
+
 def synchronize_ass_event_metadata_and_styles(
     event: pysubs2.SSAEvent,
     speaker_name: Optional[str] = None,
@@ -855,7 +993,8 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
     has_letters = bool(re.search(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", clean_t))
     has_lowercase = bool(re.search(r"[a-ząćęłńóśźż]", clean_t))
     has_geom_tag = bool(re.search(r"\\(?:pos|an[789]|frz|clip|org|move)\b", text_raw))
-    is_dialogue_style = style_lower in ("default", "dialogue", "main", "alt", "normal", "speech")
+    is_overlap_style = bool(re.search(r"\boverlap\b", style_lower))
+    is_dialogue_style = style_lower in ("default", "dialogue", "main", "alt", "normal", "speech", "overlap") or is_overlap_style
     is_short_spoken_call = (getattr(event, "duration", 0) <= 2500 or (event.end - event.start) <= 2500) and not has_geom_tag
     if has_letters and not has_lowercase:
         if is_dialogue_style and is_short_spoken_call:
@@ -886,7 +1025,7 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
         is_sign = True
         details.append("plansza tytułowa odcinka/rozdziału")
 
-    if r"\frz" in ts_lower or r"\org" in ts_lower or r"\clip" in ts_lower or r"\p1" in ts_lower:
+    if r"\frz" in ts_lower or r"\org" in ts_lower or r"\clip" in ts_lower or r"\p1" in ts_lower or is_ass_vector_drawing(text_raw) or bool(re.search(r"\\p[1-9]\d*(?=[\\}])", ts_lower)):
         is_sign = True
         details.append("obrócony/wklejony graficznie w perspektywę kadrów")
 
@@ -902,7 +1041,7 @@ def detect_event_visual_type(event: pysubs2.SSAEvent, ts_prefix: str = "", style
             is_top = True
             details.append("dialog pozycjonowany (\\pos)")
 
-    if any(an in ts_lower for an in [r"\an7", r"\an8", r"\an9", r"\an4", r"\an5", r"\an6"]) or "top" in style_lower:
+    if any(an in ts_lower for an in [r"\an7", r"\an8", r"\an9", r"\an4", r"\an5", r"\an6"]) or "top" in style_lower or is_overlap_style:
         if not is_sign:
             is_top = True
             details.append("dialog górny / postać w tle (\\an8/Top)")
@@ -10741,14 +10880,21 @@ class MultimodalTranslator:
                     r_en = orig_item.get("en", "") or ""
                     p1_pl = orig_item.get("pl", "") or ""
                     r_pl = refined_dict.get(r_line.id, p1_pl) or ""
-                    _enf_pl = enforce_locked_glossary_terms(
+                    r_start_ms = orig_item.get("start_ms")
+                    r_end_ms = orig_item.get("end_ms")
+                    if (r_start_ms is None or r_end_ms is None) and orig_item.get("event") is not None:
+                        r_start_ms = getattr(orig_item["event"], "start", r_start_ms)
+                        r_end_ms = getattr(orig_item["event"], "end", r_end_ms)
+                    _enf_pl, _enf_tag = _enforce_locked_glossary_with_cps_guard(
                         en_text=r_en,
                         candidate_pl=r_pl,
                         glossary_entries=active_gloss_entries,
-                        phase1_pl=p1_pl
+                        phase1_pl=p1_pl,
+                        start_ms=r_start_ms,
+                        end_ms=r_end_ms,
                     )
-                    if _enf_pl != r_pl:
-                        post_f2_fixes_map.setdefault(r_line.id, []).append("post_f2:locked_glossary_enforce")
+                    if _enf_tag:
+                        post_f2_fixes_map.setdefault(r_line.id, []).append(_enf_tag)
                     refined_dict[r_line.id] = _enf_pl
 
                 _pre_a1_guard = {r.id: refined_dict.get(r.id) for r in refined_lines}
@@ -12749,12 +12895,10 @@ class MultimodalTranslator:
                 continue
 
             if not self.keep_honorifics and not is_sign_flag:
-                # Strip Japanese honorific suffixes (-senpai, -kun, -chan, -san, -sama, -sensei)
-                clean_translated_text = re.sub(
-                    r"([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)\b",
-                    r"\1",
+                # Strip bare and Polish-inflected Japanese honorific suffixes
+                clean_translated_text = _strip_inflected_jp_honorifics(
                     clean_translated_text,
-                    flags=re.IGNORECASE
+                    series_bible=getattr(self, "series_bible", None),
                 )
 
             # Typesetting Proximity 2.0: Anchor signs/titles to the detected visual quadrant or fallback to top

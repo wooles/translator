@@ -740,6 +740,8 @@ def evaluate_episode_e1(
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
     cli_keep_honorifics: Optional[bool] = None
+    bible_summary_slug: str = ""
+    meta_clean_slug: str = ""
     g2_srt_dups_merged: int = 0
     f0_by_batch_local: Dict[Tuple[Any, str], float] = {}
     line_evolutions: Dict[int, Dict[str, Any]] = {}
@@ -821,9 +823,24 @@ def evaluate_episode_e1(
                     seq_copy = dict(seq)
                     seq_copy["_range_ms"] = rng
                     dramatic_sequences.append(seq_copy)
+        elif stage == "metadata":
+            _cs = str(payload.get("clean_slug") or payload.get("slug") or "").strip()
+            if _cs and not meta_clean_slug:
+                meta_clean_slug = _cs
         elif stage == "series_bible":
+            _bsum = payload.get("bible_summary") or {}
+            if isinstance(_bsum, dict):
+                _bslug = str(_bsum.get("slug") or "").strip()
+                if _bslug and not bible_summary_slug:
+                    bible_summary_slug = _bslug
             reg = payload.get("character_registry") or {}
             if isinstance(reg, dict):
+                _e1_age_pfx = frozenset({
+                    "young", "old", "child", "little", "kid", "teen", "adult",
+                    "elder", "baby", "past", "future", "mini", "chibi",
+                    "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
+                })
+                _e1_non_var_p0_al: Dict[str, str] = {}
                 for char_name, char_data in reg.items():
                     if not isinstance(char_data, dict):
                         continue
@@ -831,19 +848,31 @@ def evaluate_episode_e1(
                     gen = str(char_data.get("gender") or "").strip().upper()
                     bible_records[cname.lower()] = char_data
                     is_p0_rec = (char_data.get("priority") == "P0") or bool(char_data.get("has_verified_gender"))
+                    _c_toks = cname.split()
+                    _is_age_var_c = (len(_c_toks) >= 2 and _c_toks[0].lower() in _e1_age_pfx)
                     if cname and gen in ("MALE", "FEMALE"):
                         bible_genders[cname.lower()] = (cname, gen)
                         bible_alias_gender_set.setdefault(cname.lower(), set()).add(gen)
                         for al in char_data.get("aliases") or []:
                             al_str = str(al).strip().lower()
                             if al_str:
+                                if _is_age_var_c and al_str != cname.lower():
+                                    continue
                                 bible_alias_gender_set.setdefault(al_str, set()).add(gen)
                         if is_p0_rec:
                             bible_alias_p0_gender[cname.lower()] = gen
+                            if not _is_age_var_c:
+                                _e1_non_var_p0_al[cname.lower()] = gen
                             for al in char_data.get("aliases") or []:
                                 al_str = str(al).strip().lower()
                                 if al_str:
+                                    if _is_age_var_c and al_str != cname.lower():
+                                        continue
                                     bible_alias_p0_gender[al_str] = gen
+                                    if not _is_age_var_c:
+                                        _e1_non_var_p0_al[al_str] = gen
+                for _nv_al, _nv_g in _e1_non_var_p0_al.items():
+                    bible_alias_p0_gender[_nv_al] = _nv_g
         elif stage == "scene_discourse":
             sd_sum = payload.get("episode_scene_genders_summary") or {}
             if "anonymous_ratio" in sd_sum and sd_sum["anonymous_ratio"] is not None:
@@ -991,11 +1020,16 @@ def evaluate_episode_e1(
     # G4: Apply local series_memory_overrides/<slug>.json if present for this episode/series
     applied_override_path: Optional[str] = None
     _cand_slugs: List[str] = []
+    for _raw_sl in (bible_summary_slug, meta_clean_slug):
+        if _raw_sl:
+            _clean_sl = re.sub(r"[^A-Za-z0-9]+", "_", _raw_sl).strip("_")
+            if _clean_sl and _clean_sl not in _cand_slugs:
+                _cand_slugs.append(_clean_sl)
     if cli_init_subs_file:
         subs_parent_name = Path(cli_init_subs_file).parent.name
         if subs_parent_name:
             slug_p = re.sub(r"[^A-Za-z0-9]+", "_", subs_parent_name).strip("_")
-            if slug_p:
+            if slug_p and slug_p not in _cand_slugs:
                 _cand_slugs.append(slug_p)
     for _dir_cand in (ev_p.parent.name, ev_p.parent.parent.name):
         if _dir_cand:
@@ -1015,6 +1049,8 @@ def evaluate_episode_e1(
         if _d not in _cand_ov_dirs:
             _cand_ov_dirs.append(_d)
     _norm_cands = [re.sub(r"[^a-z0-9]", "", s.lower()) for s in _cand_slugs if s]
+    g4_explicit_override_keys: set = set()
+    g4_and_age_synced_genders: Dict[str, str] = {}
     for _ov_dir in _cand_ov_dirs:
         if not _ov_dir.is_dir():
             continue
@@ -1025,11 +1061,19 @@ def evaluate_episode_e1(
                 _hit_ov = _p
                 break
         if _hit_ov is None and _norm_cands:
+            _tv_hit: Optional[Path] = None
             for _p in sorted(_ov_dir.glob("*.json")):
                 _stem_n = re.sub(r"[^a-z0-9]", "", _p.stem.lower())
-                if any(_nc and (_stem_n == _nc or _stem_n == f"{_nc}tv" or f"{_stem_n}tv" == _nc) for _nc in _norm_cands):
+                if any(_nc and _stem_n == _nc for _nc in _norm_cands):
                     _hit_ov = _p
                     break
+                if _tv_hit is None and any(
+                    _nc and (_stem_n == f"{_nc}tv" or f"{_stem_n}tv" == _nc)
+                    for _nc in _norm_cands
+                ):
+                    _tv_hit = _p
+            if _hit_ov is None and _tv_hit is not None:
+                _hit_ov = _tv_hit
         if _hit_ov is not None:
             try:
                 _ov_data = json.loads(_hit_ov.read_text(encoding="utf-8-sig"))
@@ -1040,22 +1084,95 @@ def evaluate_episode_e1(
                         _ov_gen = str(_ov_val.get("gender") or "").strip().upper()
                         if _ov_gen in ("MALE", "FEMALE"):
                             _ov_low = str(_ov_name).strip().lower()
+                            g4_explicit_override_keys.add(_ov_low)
+                            g4_and_age_synced_genders[_ov_low] = _ov_gen
                             bible_genders[_ov_low] = (_ov_name, _ov_gen)
                             bible_alias_p0_gender[_ov_low] = _ov_gen
                             bible_alias_gender_set[_ov_low] = {_ov_gen}
                             for _al in _ov_val.get("aliases") or []:
-                                if str(_al).strip():
-                                    bible_alias_p0_gender[str(_al).strip().lower()] = _ov_gen
-                                    bible_alias_gender_set[str(_al).strip().lower()] = {_ov_gen}
+                                _al_l = str(_al).strip().lower()
+                                if _al_l:
+                                    bible_alias_p0_gender[_al_l] = _ov_gen
+                                    bible_alias_gender_set[_al_l] = {_ov_gen}
+                                    g4_and_age_synced_genders[_al_l] = _ov_gen
                             _ex_rec = bible_records.get(_ov_low)
                             if isinstance(_ex_rec, dict):
                                 for _al in _ex_rec.get("aliases") or []:
-                                    if str(_al).strip():
-                                        bible_alias_p0_gender[str(_al).strip().lower()] = _ov_gen
+                                    _al_l = str(_al).strip().lower()
+                                    if _al_l:
+                                        bible_alias_p0_gender[_al_l] = _ov_gen
+                                        bible_alias_gender_set[_al_l] = {_ov_gen}
+                                        g4_and_age_synced_genders[_al_l] = _ov_gen
                     applied_override_path = str(_hit_ov)
                 break
             except Exception:
                 pass
+
+    # #8c: RAM age-variant gender inheritance & adult-alias protection inside audit gate
+    _e1_age_prefixes = frozenset({
+        "young", "old", "child", "little", "kid", "teen", "adult",
+        "elder", "baby", "past", "future", "mini", "chibi",
+        "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
+    })
+    _e1_kin_heads = frozenset({
+        "haha", "chichi", "mother", "father", "mom", "dad", "sister", "brother",
+        "son", "daughter", "wife", "husband", "matka", "ojciec", "siostra", "brat",
+    })
+    _e1_stop_toks = frozenset({
+        "no", "wa", "ga", "wo", "ni", "de", "to", "the", "of", "right", "left",
+        "person", "people", "player", "players", "teammate", "dragon",
+    }) | _e1_age_prefixes | _e1_kin_heads
+
+    def _e1_extract_age_base(raw_name: str) -> Optional[str]:
+        parts = str(raw_name or "").strip().split()
+        if len(parts) >= 2 and parts[0].lower() in _e1_age_prefixes:
+            rest = " ".join(parts[1:]).strip()
+            return rest if rest else None
+        return None
+
+    _nv_full_genders: Dict[str, str] = {}
+    _nv_tok_genders: Dict[str, set] = {}
+    for _bk_low, (_bk_orig, _bk_gen) in bible_genders.items():
+        if _e1_extract_age_base(_bk_orig) is not None:
+            continue
+        _nv_full_genders[_bk_low] = _bk_gen
+        _b_toks = _bk_orig.strip().split()
+        _is_kin_rel = (
+            len(_b_toks) >= 2
+            and _b_toks[-1].lower() in _e1_kin_heads
+            and ("no" in [t.lower() for t in _b_toks[1:-1]] or _b_toks[0].lower().endswith(("'s", "s'")))
+        )
+        if not _is_kin_rel:
+            for _bt in _b_toks:
+                _bt_l = _bt.strip().lower()
+                if len(_bt_l) >= 2 and _bt_l not in _e1_stop_toks:
+                    _nv_tok_genders.setdefault(_bt_l, set()).add(_bk_gen)
+            _brec = bible_records.get(_bk_low)
+            if isinstance(_brec, dict):
+                for _bal in _brec.get("aliases") or []:
+                    _bal_s = str(_bal).strip()
+                    if _bal_s and len(_bal_s.split()) == 1:
+                        _bal_l = _bal_s.lower()
+                        if len(_bal_l) >= 2 and _bal_l not in _e1_stop_toks:
+                            _nv_tok_genders.setdefault(_bal_l, set()).add(_bk_gen)
+
+    _nv_unambig_tok: Dict[str, str] = {
+        _t: next(iter(_gs)) for _t, _gs in _nv_tok_genders.items() if len(_gs) == 1
+    }
+    for _ck_low, (_ck_orig, _ck_gen) in list(bible_genders.items()):
+        _age_base = _e1_extract_age_base(_ck_orig)
+        if not _age_base:
+            continue
+        _base_low = _age_base.lower()
+        _base_g = _nv_full_genders.get(_base_low) or _nv_unambig_tok.get(_base_low)
+        if _base_g in ("MALE", "FEMALE"):
+            if _ck_low not in g4_explicit_override_keys:
+                bible_genders[_ck_low] = (_ck_orig, _base_g)
+                bible_alias_p0_gender[_ck_low] = _base_g
+                bible_alias_gender_set[_ck_low] = {_base_g}
+                g4_and_age_synced_genders[_ck_low] = _base_g
+            bible_alias_p0_gender[_base_low] = _base_g
+            bible_alias_gender_set[_base_low] = {_base_g}
 
     # RED 9: PROFILER_BIBLE_GENDER_CONTRADICTION
     for key_low in sorted(set(profiler_genders) & set(bible_genders)):
@@ -1528,7 +1645,17 @@ def evaluate_episode_e1(
                     adr_name = m_adr.group(1).strip()
                     adr_gen = m_adr.group(2).strip().upper()
                     adr_low = adr_name.lower()
-                    is_ambiguous_alias = len(bible_alias_gender_set.get(adr_low, set())) > 1
+                    _synced_adr_g = g4_and_age_synced_genders.get(adr_low)
+                    if not _synced_adr_g:
+                        _adr_age_b = _e1_extract_age_base(adr_name)
+                        if _adr_age_b and adr_low not in g4_explicit_override_keys:
+                            _ab_l = _adr_age_b.lower()
+                            _synced_adr_g = _nv_full_genders.get(_ab_l) or _nv_unambig_tok.get(_ab_l)
+                    if _synced_adr_g in ("MALE", "FEMALE"):
+                        adr_gen = "MASCULINE" if _synced_adr_g == "MALE" else "FEMININE"
+                        is_ambiguous_alias = False
+                    else:
+                        is_ambiguous_alias = len(bible_alias_gender_set.get(adr_low, set())) > 1
                     if not is_ambiguous_alias and not _COLLECTIVE_ADDRESSEE_WORD_RE.search(adr_name):
                         if adr_gen == "FEMININE" and _MASC_2P_VERB_RE.search(pl_clean_no_quotes):
                             m_v = _MASC_2P_VERB_RE.search(pl_clean_no_quotes)

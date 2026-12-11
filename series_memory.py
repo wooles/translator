@@ -5836,6 +5836,7 @@ class SeriesBible:
         ):
             if d not in cand_dirs:
                 cand_dirs.append(d)
+        _norm_cands = [re.sub(r"[^a-z0-9]", "", s.lower()) for s in cand_slugs if s]
         for d in cand_dirs:
             if not d.is_dir():
                 continue
@@ -5843,6 +5844,21 @@ class SeriesBible:
                 p = d / f"{sl}.json"
                 if p.exists() and p.is_file():
                     return p
+            if _norm_cands:
+                tv_fallback: Optional[Path] = None
+                for p in sorted(d.glob("*.json")):
+                    if not p.is_file():
+                        continue
+                    _stem_n = re.sub(r"[^a-z0-9]", "", p.stem.lower())
+                    if any(_nc and _stem_n == _nc for _nc in _norm_cands):
+                        return p
+                    if tv_fallback is None and any(
+                        _nc and (_stem_n == f"{_nc}tv" or f"{_stem_n}tv" == _nc)
+                        for _nc in _norm_cands
+                    ):
+                        tv_fallback = p
+                if tv_fallback is not None:
+                    return tv_fallback
         return None
 
     def _apply_local_overrides_in_ram(self):

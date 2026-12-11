@@ -70,7 +70,7 @@ class StyleProfile:
 
         # 3. Explicit Subtitle / Dialogue naming
         # Crucial safeguard: "subtitle" or "dialogue" must NEVER be classified as sign, even if it contains "title"!
-        is_explicit_dialogue = bool(re.search(r"\b(subtitles?|dialogue|def|default|main|speech|alt)\b", name_lower))
+        is_explicit_dialogue = bool(re.search(r"\b(subtitles?|dialogue|def|default|main|speech|alt|overlap)\b", name_lower))
 
         # 4. Signs / Typeset / Captions
         is_explicit_sign = (
@@ -224,7 +224,7 @@ class StyleMatrixReport:
 
         # 7. Alignment check for top dialogue
         if r"\an8" in text_raw or (profile and profile.alignment in (7, 8, 9)):
-            if is_sub or "dialogue" in style_lower or "main" in style_lower:
+            if is_sub or "dialogue" in style_lower or "main" in style_lower or bool(re.search(r"\boverlap\b", style_lower)) or (profile is not None and profile.default_role == EventRole.DIALOGUE_TOP):
                 return EventRole.DIALOGUE_TOP, "Dialog nałożony na górze ekranu (\\an8 / styl top)"
             return EventRole.SIGN_OVERLAY, f"Napis górny (styl='{style_name}')"
 
