@@ -4882,20 +4882,35 @@ def _apply_k15_dramatic_sequence_telemetry_guard(
     return out
 
 
+_SONG_ACTOR_NAME_RE = re.compile(
+    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*)(?:$|[\s_\-\(\)\[\]])"
+    r"|\b(?:opening|ending|song|songs|lyrics?|insert\s+song|karaoke|romaji|kanji|piosenka|śpiew)\b",
+    re.IGNORECASE,
+)
+
+
 def is_song_line(ev: Any, text: str) -> bool:
     """Detects whether subtitle line is part of a song (OP/ED/Theme/Song/Karaoke) or musical note text."""
     if not text:
         return False
-    
+
     clean_strip = text.strip()
     # 1. Signs, brackets, headers, top captions are NEVER songs
     if clean_strip.startswith("[") and clean_strip.endswith("]"):
         return False
+
+    style_name = (getattr(ev, "style", "") or "").lower().strip()
+    explicit_sign_styles = ("sign", "signs", "title", "caption", "typesetting", "location", "header", "on-screen")
+
+    # 1b. Standard 13.x-7a: Match OP/ED/Lyrics actor names (e.g. [ASW] "OP Lyrics", "ED Lyrics") before \an8 check
+    actor_name = (getattr(ev, "name", "") or "").strip()
+    if actor_name and style_name not in explicit_sign_styles and _SONG_ACTOR_NAME_RE.search(actor_name):
+        return True
+
     if r"\an8" in text or r"\an7" in text or r"\an9" in text or r"\pos" in text:
         return False
-        
-    style_name = (getattr(ev, "style", "") or "").lower().strip()
-    if style_name in ["sign", "signs", "title", "top", "caption", "typesetting", "location", "header", "on-screen"]:
+
+    if style_name in explicit_sign_styles or style_name == "top":
         return False
 
     # 2. Check for explicit musical note symbols in the original text (OBS-26: mixed dash-dialogue is NOT a song)
