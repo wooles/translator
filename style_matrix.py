@@ -43,6 +43,16 @@ _DIALOGUE_STYLE_FOR_ALLCAPS_RE = re.compile(
     r"italics[\s_-]*top|flashback[\s_-]*top)\b",
     re.IGNORECASE,
 )
+_NON_SPEAKER_TOP_ACTORS = frozenset({
+    "", "text", "txt", "sign", "signs", "title", "titles", "eptitle",
+    "caption", "captions", "note", "notes", "staff", "credits",
+    "ts", "typeset", "typesetting", "sfx", "board", "poster",
+    "graphic", "graphic sign", "screen", "on-screen", "top",
+})
+_NON_SPEAKER_TOP_ACTOR_RE = re.compile(
+    r"\b(?:text|txt|sign|signs|title|titles|eptitle|caption|captions|note|notes|staff|credits|typeset|typesetting|sfx|board|poster|graphic)\b",
+    re.IGNORECASE,
+)
 
 
 def is_structural_all_caps_sign(
@@ -331,8 +341,18 @@ class StyleMatrixReport:
         # 7. Alignment check for top dialogue
         if r"\an8" in text_raw or (profile and profile.alignment in (7, 8, 9)):
             is_dialogue_top_style = bool(is_sub or _DIALOGUE_STYLE_TOKEN_RE.search(style_lower))
-            if is_dialogue_top_style and not is_caption_style and not is_caption_actor:
-                return EventRole.DIALOGUE_TOP, "Dialog nałożony na górze ekranu (\\an8 / styl dialogowy)"
+            actor_clean = (ev.name or "").strip().lower()
+            has_real_dialogue_actor = bool(
+                actor_clean
+                and actor_clean not in _NON_SPEAKER_TOP_ACTORS
+                and not _NON_SPEAKER_TOP_ACTOR_RE.search(actor_clean)
+            )
+            if (
+                (is_dialogue_top_style or (has_real_dialogue_actor and not has_hard_sign_geom))
+                and not is_caption_style
+                and not is_caption_actor
+            ):
+                return EventRole.DIALOGUE_TOP, "Dialog nałożony na górze ekranu (\\an8 / styl górny z mówcą)"
             return EventRole.SIGN_OVERLAY, f"Napis górny (styl='{style_name}')"
 
         return EventRole.DIALOGUE_BOTTOM, "Standardowy dialog dolny"
