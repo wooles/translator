@@ -292,6 +292,8 @@ _PL_FORMAL_TV_RE = re.compile(
 _PL_INFORMAL_TV_RE = re.compile(
     r"\b(?:ty|cię|ci|tobą|tobie|twój|twoj[aąeiu]\w*|wiesz|masz|jesteś|powinnaś|powinieneś|"
     r"możesz|chcesz|musisz|zapominaj|zapomnij|pamiętaj|słuchaj|spójrz|zobacz|powiedz|zrób|"
+    r"potrafisz|sądzisz|myślisz|wspominaj|przyzwiesz|sprawisz|zaczekaj|rozumiesz|umiesz|"
+    r"znasz|mówisz|robisz|widzisz|słyszysz|wierzysz|boisz|prosisz|każesz|pozwolisz|"
     r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
     re.IGNORECASE,
 )
@@ -957,8 +959,17 @@ def _snippet(text: str, limit: int = 120) -> str:
     return s if len(s) <= limit else s[: limit - 3] + "..."
 
 
+_SONG_ACTOR_GATE_RE = re.compile(
+    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*|opening|ending|song|songs|lyrics?|insert(?:[\s_-]+song)?|karaoke|romaji|theme)(?:$|[\s_\-\(\)\[\]])",
+    re.IGNORECASE,
+)
+
+
 def _is_sign_or_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
     if _is_vector_drawing_event(ev):
+        return True
+    actor_raw = (getattr(ev, "name", "") or "").strip()
+    if actor_raw and _SONG_ACTOR_GATE_RE.search(actor_raw):
         return True
     if le_entry is not None:
         if le_entry.get("is_sign") or le_entry.get("is_song"):
