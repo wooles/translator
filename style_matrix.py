@@ -31,8 +31,16 @@ _SIGN_OR_TECH_ACTOR_RE = re.compile(
     r"^(?:sign|signs|txt|text|title|titles|eptitle|board|screen|caption|captions|napis|szyld|credits|staff)$",
     re.IGNORECASE,
 )
+_DIALOGUE_STYLE_TOKEN_RE = re.compile(
+    r"\b(?:subtitles?|dialogue|def|default|main|speech|alt|overlap|italics?|flashback|"
+    r"thoughts?|internal|monologues?|screener|italicstop|flashbacktop|flashbackitalicstop|"
+    r"italics[\s_-]*top|flashback[\s_-]*top)\b",
+    re.IGNORECASE,
+)
 _DIALOGUE_STYLE_FOR_ALLCAPS_RE = re.compile(
-    r"\b(?:default|dialogue|subtitles?|main|alt|normal|speech|overlap|italics?|flashback|thoughts?|internal|monologues?)\b",
+    r"\b(?:default|dialogue|subtitles?|main|alt|normal|speech|overlap|italics?|flashback|"
+    r"thoughts?|internal|monologues?|screener|italicstop|flashbacktop|flashbackitalicstop|"
+    r"italics[\s_-]*top|flashback[\s_-]*top)\b",
     re.IGNORECASE,
 )
 
@@ -150,12 +158,7 @@ class StyleProfile:
         # 3. Explicit Subtitle / Dialogue naming
         # Crucial safeguard: "subtitle" or "dialogue" must NEVER be classified as sign, even if it contains "title"!
         is_sub_or_dialogue = bool(re.search(r"\b(subtitles?|dialogue)\b", name_lower))
-        is_explicit_dialogue = bool(
-            re.search(
-                r"\b(subtitles?|dialogue|def|default|main|speech|alt|overlap|italics?|flashback|thoughts?|internal|monologues?)\b",
-                name_lower,
-            )
-        )
+        is_explicit_dialogue = bool(_DIALOGUE_STYLE_TOKEN_RE.search(name_lower))
 
         # 4. Signs / Typeset / Captions / Titles
         is_explicit_sign = (
@@ -327,13 +330,7 @@ class StyleMatrixReport:
 
         # 7. Alignment check for top dialogue
         if r"\an8" in text_raw or (profile and profile.alignment in (7, 8, 9)):
-            is_dialogue_top_style = bool(
-                is_sub
-                or re.search(
-                    r"\b(dialogue|main|def|default|speech|alt|overlap|italics?|flashback|thoughts?|internal|monologues?)\b",
-                    style_lower,
-                )
-            )
+            is_dialogue_top_style = bool(is_sub or _DIALOGUE_STYLE_TOKEN_RE.search(style_lower))
             if is_dialogue_top_style and not is_caption_style and not is_caption_actor:
                 return EventRole.DIALOGUE_TOP, "Dialog nałożony na górze ekranu (\\an8 / styl dialogowy)"
             return EventRole.SIGN_OVERLAY, f"Napis górny (styl='{style_name}')"
