@@ -83,7 +83,7 @@ from avt_linter import (
     harmonize_2nd_person_singular_to_plural_pronouns
 )
 from romaji_helper import to_romaji
-from style_matrix import is_structural_all_caps_sign
+from style_matrix import EventRole, is_structural_all_caps_sign
 from contact_sheet_builder import (
     ContactSheetTarget,
     build_2x2_contact_sheets,
@@ -1945,6 +1945,145 @@ def _sanitize_post_eqg_double_backslash_n(
             ev.text = "".join(parts)
             fixed += 1
     return fixed
+
+
+_POST_EQG_CORRUPTED_N_VOWEL_RE = re.compile(
+    r"(?<!\\)\bN([aeiouyóąę][a-ząćęłńóśźż]{2,})\b"
+)
+_POST_EQG_HARD_SIGN_GEOM_RE = re.compile(
+    r"\\(?:pos|move|clip|iclip|frz)\b"
+)
+
+
+def _repair_post_eqg_corrupted_n_prefix(
+    events: List[Any],
+    pre_eqg_texts: Optional[List[str]] = None,
+) -> int:
+    """
+    Standard 13.x-8a: Repairs corrupted N<vowel> token prefixes introduced after
+    EpisodeQualityGate when an escaped line-break backslash is stripped, strictly
+    verified against pre_eqg_texts so valid N-initial words are never altered (0 B Z16).
+    """
+    if pre_eqg_texts is None or len(pre_eqg_texts) != len(events or []):
+        return 0
+    fixed = 0
+    for idx, ev in enumerate(events or []):
+        txt = getattr(ev, "text", "")
+        if not txt or "N" not in txt or is_ass_vector_drawing(txt):
+            continue
+        pre_raw = str(pre_eqg_texts[idx] or "")
+        pre_visible = "".join(
+            seg for seg in re.split(r"(\{[^}]*\})", pre_raw)
+            if not (seg.startswith("{") and seg.endswith("}"))
+        )
+        if not pre_visible:
+            continue
+        pre_words_text = pre_visible.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+        nl_missing = (r"\N" in pre_visible and r"\N" not in txt)
+
+        parts = re.split(r"(\{[^}]*\})", txt)
+        changed = False
+        for p_i, seg in enumerate(parts):
+            if not seg or (seg.startswith("{") and seg.endswith("}")):
+                continue
+            if "N" not in seg:
+                continue
+
+            def _replace_corrupted_n(match: re.Match) -> str:
+                nonlocal nl_missing
+                full_tok = match.group(0)
+                stem = match.group(1)
+                if re.search(rf"\b{re.escape(full_tok)}\b", pre_words_text):
+                    return full_tok
+                if not re.search(rf"\b{re.escape(stem)}\b", pre_words_text):
+                    return full_tok
+                if nl_missing:
+                    nl_missing = False
+                    return f"\\N{stem}"
+                return stem
+
+            new_seg = _POST_EQG_CORRUPTED_N_VOWEL_RE.sub(_replace_corrupted_n, seg)
+            if new_seg != seg:
+                parts[p_i] = new_seg
+                changed = True
+        if changed:
+            ev.text = "".join(parts)
+            fixed += 1
+    return fixed
+
+
+def _guard_post_eqg_cpl_regression(
+    events: List[Any],
+    pre_eqg_texts: Optional[List[str]] = None,
+    style_report: Optional[Any] = None,
+    max_cpl: int = 42,
+) -> int:
+    """
+    Standard 13.x-8a: Reverts EpisodeQualityGate dialogue line-wrap regressions when
+    EQG worsens max CPL from <= max_cpl to > max_cpl without changing normalized word content,
+    preserving any leading {\\an8} tag added by EQG (0 B Z16).
+    """
+    if pre_eqg_texts is None or len(pre_eqg_texts) != len(events or []):
+        return 0
+    reverted = 0
+    for idx, ev in enumerate(events or []):
+        txt = getattr(ev, "text", "")
+        pre_t = str(pre_eqg_texts[idx] or "")
+        if not txt or not pre_t or txt == pre_t:
+            continue
+        if is_ass_vector_drawing(txt) or is_ass_vector_drawing(pre_t):
+            continue
+        if _POST_EQG_HARD_SIGN_GEOM_RE.search(txt) or _POST_EQG_HARD_SIGN_GEOM_RE.search(pre_t):
+            continue
+        if style_report is not None:
+            if hasattr(style_report, "classify_single_event"):
+                try:
+                    ev_role, _ = style_report.classify_single_event(ev)
+                    if ev_role not in (EventRole.DIALOGUE_BOTTOM, EventRole.DIALOGUE_TOP):
+                        continue
+                except Exception as exc_sr:
+                    logger.debug("CPL regression guard style_report classify fallback: %s", exc_sr)
+            elif hasattr(style_report, "is_screen_sign") and style_report.is_screen_sign(idx):
+                continue
+
+        pre_visible = re.sub(r"\{[^}]*\}", "", pre_t)
+        post_visible = re.sub(r"\{[^}]*\}", "", txt)
+        pre_lines = [seg.strip() for seg in pre_visible.split(r"\N")]
+        post_lines = [seg.strip() for seg in post_visible.split(r"\N")]
+        if len(pre_lines) > 2:
+            continue
+        pre_cpl = max((len(seg) for seg in pre_lines), default=0)
+        post_cpl = max((len(seg) for seg in post_lines), default=0)
+        if not (pre_cpl <= max_cpl and post_cpl > max_cpl and post_cpl > pre_cpl):
+            continue
+        if (
+            r"\N\N" in pre_visible
+            or _POST_EQG_DOUBLE_N_MIDSENTENCE_RE.search(pre_visible)
+            or re.search(r"\\NN(?![a-ząćęłńóśźż])", pre_visible)
+            or re.search(r"\\(?![Nnh])", pre_visible)
+        ):
+            continue
+
+        pre_norm = re.sub(
+            r"\s+",
+            " ",
+            pre_visible.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " "),
+        ).strip()
+        post_norm = re.sub(
+            r"\s+",
+            " ",
+            post_visible.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " "),
+        ).strip()
+        if pre_norm != post_norm:
+            continue
+
+        restored_text = pre_t
+        if txt.startswith("{\\an8}") and not pre_t.startswith("{\\an8}") and r"\an8" not in pre_t:
+            restored_text = "{\\an8}" + pre_t
+        if restored_text != txt:
+            ev.text = restored_text
+            reverted += 1
+    return reverted
 
 
 def _restore_checkpoint_token_stats(
@@ -14701,6 +14840,13 @@ class MultimodalTranslator:
             _restore_all_caps_signs_after_eqg(final_subs.events, all_caps_event_ids=all_caps_event_ids)
             # Standard 13.x-6a: repair post-EQG \NN corruption without touching valid pre-existing \NNie/\NNa
             _sanitize_post_eqg_double_backslash_n(final_subs.events, pre_eqg_texts=pre_eqg_texts)
+            # Standard 13.x-8a: repair post-EQG corrupted N+vowel prefix & guard dialogue CPL regressions (0 B Z16)
+            _repair_post_eqg_corrupted_n_prefix(final_subs.events, pre_eqg_texts=pre_eqg_texts)
+            _guard_post_eqg_cpl_regression(
+                final_subs.events,
+                pre_eqg_texts=pre_eqg_texts,
+                style_report=getattr(self, "style_report", None),
+            )
             eqg_diffs = [
                 {
                     "ass_idx": i + 1,
