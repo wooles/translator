@@ -254,6 +254,20 @@ _COURTLY_A3_HINT_RE = re.compile(
 _MID_SENTENCE_DOUBLE_N_RE = re.compile(
     r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\NN([a-ząćęłńóśźż]+)"
 )
+_CORRUPTED_N_VOWEL_PREFIX_RE = re.compile(
+    r"(?<!\\)\b(N([aeiouyóąę][a-ząćęłńóśźż]{2,}))\b"
+)
+_CORRUPTED_N_MIDSENTENCE_FALLBACK_RE = re.compile(
+    r"(?<=[a-ząćęłńóśźż,]\s)(N([aeiouyóąę][a-ząćęłńóśźż]{3,}))\b"
+)
+_EXPLICIT_MASC_VOCATIVE_2P_RE = re.compile(
+    r"\b(?:braciszku|bracie|chłopcze|synu|synku|tato|tatusiu|ojcze|dziadku|wujku|kuzynie|królu|książę|mistrzu|paniczu)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_FEM_VOCATIVE_2P_RE = re.compile(
+    r"\b(?:siostrzyczko|siostro|dziewczynko|córko|córeczko|mamo|mamusiu|matko|babciu|ciociu|kuzynko|królowo|księżniczko|mistrzyni|panienko)\b",
+    re.IGNORECASE,
+)
 _COURTLY_WASZA_TITLE_RE = re.compile(
     r"\bwasz(?:a|ą|ej|ego|emu|ym|e)\s+"
     r"(?:(?:cesarsk\w*|królewsk\w*|książęc\w*|imperialn\w*)\s+)?"
@@ -456,6 +470,47 @@ def _has_corrupted_double_backslash_n(
             continue
         return True
     return False
+
+
+def _find_corrupted_n_prefix_token(
+    no_tags: str,
+    le_entry: Optional[Dict[str, Any]],
+    known_names_lower: Optional[set] = None,
+    en_ref: str = "",
+) -> Optional[str]:
+    """
+    Standard 13.x-8c: Detects corrupted post-EQG N+vowel token prefixes.
+    Path 1 compares against le_entry ('linter_pl', 'phase2_pl', 'phase1_pl') for 100% precision.
+    Path 2 fallback (when le_ref unavailable) flags mid-sentence N+vowel tokens after lowercase/comma+space,
+    skipping known character names and words present in en_ref.
+    """
+    if not no_tags or "N" not in no_tags:
+        return None
+    le_ref_raw = " ".join(
+        str((le_entry or {}).get(k) or "") for k in ("linter_pl", "phase2_pl", "phase1_pl")
+    )
+    le_ref = _ASS_BLOCK_RE.sub("", le_ref_raw).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    if le_ref.strip():
+        for m in _CORRUPTED_N_VOWEL_PREFIX_RE.finditer(no_tags):
+            full_tok = m.group(1)
+            stem = m.group(2)
+            if re.search(rf"\b{re.escape(full_tok)}\b", le_ref):
+                continue
+            if re.search(rf"\b{re.escape(stem)}\b", le_ref):
+                return full_tok
+        return None
+
+    names_set = known_names_lower or set()
+    en_low = str(en_ref or "").lower()
+    for m in _CORRUPTED_N_MIDSENTENCE_FALLBACK_RE.finditer(no_tags):
+        full_tok = m.group(1)
+        tok_low = full_tok.lower()
+        if tok_low in names_set:
+            continue
+        if en_low and re.search(rf"\b{re.escape(tok_low)}\b", en_low):
+            continue
+        return full_tok
+    return None
 
 
 def _find_matched_2p_pl_token(pl_clean_no_quotes: str) -> Optional[str]:
@@ -1756,6 +1811,23 @@ def evaluate_episode_e1(
                         "detail": f"Stray backslash or broken escaped tag in ASS#{ass_idx}.",
                     }
                 )
+            # RED (Standard 13.x-8c): CORRUPTED_N_PREFIX (post-EQG N+vowel prefix corruption)
+            corrupted_n_tok = _find_corrupted_n_prefix_token(
+                no_tags,
+                le_entry,
+                known_names_lower=known_char_tokens_lower,
+                en_ref=en_hint_bs,
+            )
+            if corrupted_n_tok:
+                red_flags.append(
+                    {
+                        "code": "CORRUPTED_N_PREFIX",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"ASS#{ass_idx}: {corrupted_n_tok!r} in {_snippet(no_tags, 75)}",
+                        "detail": f"Corrupted post-EQG N+vowel prefix '{corrupted_n_tok}' in ASS#{ass_idx}.",
+                    }
+                )
 
         if _is_sign_or_song_event(ev, le_entry):
             continue
@@ -2018,7 +2090,8 @@ def evaluate_episode_e1(
                         is_ambiguous_alias = False
                     else:
                         is_ambiguous_alias = len(bible_alias_gender_set.get(adr_low, set())) > 1
-                    if not is_ambiguous_alias and not _COLLECTIVE_ADDRESSEE_WORD_RE.search(adr_name):
+                    is_self_target = bool(actor and _is_same_participant(actor, adr_name, bible_records))
+                    if not is_ambiguous_alias and not _COLLECTIVE_ADDRESSEE_WORD_RE.search(adr_name) and not is_self_target:
                         has_verified_addressee_2p = True
                         adr_name_verified = adr_name
                         m_masc_2p = _MASC_2P_VERB_RE.search(pl_clean_no_quotes) or _SUBJUNCTIVE_2P_MASC_RE.search(pl_clean_no_quotes)
@@ -2147,6 +2220,7 @@ def evaluate_episode_e1(
                             if (
                                 sd_tgt_u
                                 and sd_tgt_u.lower() not in ("unspecified", "none", "unknown")
+                                and not (actor and _is_same_participant(actor, sd_tgt_u, bible_records))
                                 and sd_conf_u >= 0.80
                                 and sd_g_u
                             ):
@@ -2197,7 +2271,14 @@ def evaluate_episode_e1(
                                     or (sole_local_g == "FEMALE" and verb_gender_2p == "FEMININE")
                                 )
 
-                        if not sd_consistent_2p and not local_dyad_consistent:
+                        vocative_consistent_2p = False
+                        if not sd_contradicts_2p:
+                            vocative_consistent_2p = (
+                                (verb_gender_2p == "MASCULINE" and bool(_EXPLICIT_MASC_VOCATIVE_2P_RE.search(pl_clean_no_quotes)))
+                                or (verb_gender_2p == "FEMININE" and bool(_EXPLICIT_FEM_VOCATIVE_2P_RE.search(pl_clean_no_quotes)))
+                            )
+
+                        if not sd_consistent_2p and not local_dyad_consistent and not vocative_consistent_2p:
                             amber_flags.append(
                                 {
                                     "code": "UNVERIFIED_2P_GENDER",

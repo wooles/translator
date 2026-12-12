@@ -4,8 +4,17 @@ Regression tests for Standard 13.x-8 (8a -> 8b -> 8c).
 100% Z1-pure (zero anime/character proper names, zero network calls).
 """
 
+import json
+from pathlib import Path
+import sys
+
 import pysubs2
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent.parent / "tools")
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+from audit_e1_gate import evaluate_episode_e1
 from style_matrix import EventRole, StyleMatrixReport
 from translator import (
     _guard_post_eqg_cpl_regression,
@@ -155,3 +164,244 @@ def test_13x8b_style_matrix_classifies_bare_top_style_with_real_speaker_as_dialo
     assert report.classify_single_event(ev_empty_actor)[0] == EventRole.SIGN_OVERLAY
     assert report.classify_single_event(ev_text_actor)[0] == EventRole.SIGN_OVERLAY
     assert report.classify_single_event(ev_pos_sign)[0] == EventRole.SIGN_LOCATIONAL
+
+
+def _write_synthetic_episode(tmp_path: Path, pl_lines, en_lines, records):
+    pl_subs = pysubs2.SSAFile()
+    en_subs = pysubs2.SSAFile()
+    for start, end, style, name, text in pl_lines:
+        pl_subs.events.append(pysubs2.SSAEvent(start=start, end=end, style=style, name=name, text=text))
+    for start, end, style, name, text in en_lines:
+        en_subs.events.append(pysubs2.SSAEvent(start=start, end=end, style=style, name=name, text=text))
+    pl_path = tmp_path / "ep.pl.ass"
+    en_path = tmp_path / "ep.en.ass"
+    ev_path = tmp_path / "ep_events.jsonl"
+    pl_subs.save(str(pl_path))
+    en_subs.save(str(en_path))
+    ev_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+    return ev_path, pl_path, en_path
+
+
+def test_13x8c_gate_flags_corrupted_n_prefix_as_red_without_fp_on_valid_words(tmp_path):
+    pl_lines = [
+        (1000, 4000, "Default", "HeroineB", r"W klasie wszyscy Nobchodzą\Nsię ze mną jak z jajkiem."),
+        (5000, 8000, "Default", "HeroA", "Nigdy nie widziałem czegoś takiego."),
+    ]
+    en_lines = [
+        (1000, 4000, "Default", "HeroineB", "Everyone in class walks on eggshells around me."),
+        (5000, 8000, "Default", "HeroA", "I have never seen anything like that."),
+    ]
+    records = [
+        {
+            "stage": "series_bible",
+            "payload": {
+                "bible_summary": {"slug": "synth_test"},
+                "character_registry": {
+                    "HeroA": {"gender": "MALE", "confidence": 0.99},
+                    "HeroineB": {"gender": "FEMALE", "confidence": 0.99},
+                },
+                "relations": {},
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "actor": "HeroineB",
+                "en_text": "Everyone in class walks on eggshells around me.",
+                "linter_pl": "W klasie wszyscy obchodzą się ze mną jak z jajkiem.",
+                "telemetry_tag": "[Mówca: HeroineB (FEMININE)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 1,
+                "actor": "HeroA",
+                "en_text": "I have never seen anything like that.",
+                "linter_pl": "Nigdy nie widziałem czegoś takiego.",
+                "telemetry_tag": "[Mówca: HeroA (MASCULINE)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+    ]
+    ev_path, pl_path, en_path = _write_synthetic_episode(tmp_path, pl_lines, en_lines, records)
+    res = evaluate_episode_e1(ev_path, pl_path, en_path)
+
+    corrupted_flags = [f for f in res["red_flags"] if f["code"] == "CORRUPTED_N_PREFIX"]
+    assert len(corrupted_flags) == 1
+    assert corrupted_flags[0]["ass_idx"] == 1
+    assert "Nobchodzą" in corrupted_flags[0]["snippet"]
+    assert res["status"] == "RED"
+
+
+def test_13x8c_gate_ignores_self_target_in_gender_2p_mismatch(tmp_path):
+    pl_lines = [
+        (1000, 4000, "Default", "ClubVP", "Dobrze, że wróciłeś."),
+        (5000, 8000, "Default", "HeroA", "Dobrze, że wróciłeś."),
+    ]
+    en_lines = [
+        (1000, 4000, "Default", "ClubVP", "Good thing you came back."),
+        (5000, 8000, "Default", "HeroA", "Good thing you came back."),
+    ]
+    records = [
+        {
+            "stage": "series_bible",
+            "payload": {
+                "bible_summary": {"slug": "synth_self_target"},
+                "character_registry": {
+                    "ClubVP Surname": {"gender": "FEMALE", "confidence": 0.99, "aliases": ["ClubVP"]},
+                    "HeroA": {"gender": "MALE", "confidence": 0.99},
+                    "HeroineB": {"gender": "FEMALE", "confidence": 0.99},
+                },
+                "relations": {},
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "actor": "ClubVP",
+                "en_text": "Good thing you came back.",
+                "linter_pl": "Dobrze, że wróciłeś.",
+                "telemetry_tag": "[Mówca: ClubVP (FEMININE) | Adresat: ClubVP Surname (FEMININE)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 1,
+                "actor": "HeroA",
+                "en_text": "Good thing you came back.",
+                "linter_pl": "Dobrze, że wróciłeś.",
+                "telemetry_tag": "[Mówca: HeroA (MASCULINE) | Adresat: HeroineB (FEMININE)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+    ]
+    ev_path, pl_path, en_path = _write_synthetic_episode(tmp_path, pl_lines, en_lines, records)
+    res = evaluate_episode_e1(ev_path, pl_path, en_path)
+
+    g2p_flags = [f for f in res["amber_flags"] if f["code"] == "GENDER_2P_MISMATCH"]
+    assert len(g2p_flags) == 1
+    assert g2p_flags[0]["ass_idx"] == 2
+
+
+def test_13x8c_gate_suppresses_unverified_2p_gender_on_matching_explicit_vocative(tmp_path):
+    pl_lines = [
+        (1000, 4000, "Default", "SisterC", "Dałeś z siebie wszystko, braciszku!"),
+        (5000, 8000, "Default", "SisterC", "Zraniłaś ojca!"),
+        (9000, 11000, "Default", "HeroA", "Wszystko w porządku."),
+        (12000, 14000, "Default", "HeroineB", "Na pewno."),
+    ]
+    en_lines = [
+        (1000, 4000, "Default", "SisterC", "You gave it your all, big brother!"),
+        (5000, 8000, "Default", "SisterC", "You hurt father!"),
+        (9000, 11000, "Default", "HeroA", "Everything is fine."),
+        (12000, 14000, "Default", "HeroineB", "Definitely."),
+    ]
+    records = [
+        {
+            "stage": "series_bible",
+            "payload": {
+                "bible_summary": {"slug": "synth_vocative"},
+                "character_registry": {
+                    "SisterC": {"gender": "FEMALE", "confidence": 0.99, "has_verified_gender": True},
+                    "HeroA": {"gender": "MALE", "confidence": 0.99, "has_verified_gender": True},
+                    "HeroineB": {"gender": "FEMALE", "confidence": 0.99, "has_verified_gender": True},
+                },
+                "relations": {},
+            },
+        },
+        {
+            "stage": "profile_prepass",
+            "payload": {
+                "profile": {
+                    "character_dossiers": [
+                        {"name": "SisterC", "gender": "FEMALE"},
+                        {"name": "HeroA", "gender": "MALE"},
+                        {"name": "HeroineB", "gender": "FEMALE"},
+                    ],
+                    "dramatic_sequences": [
+                        {
+                            "sequence_name": "LivingRoom",
+                            "time_range": "00:00:00 - 00:01:00",
+                            "topology_type": "POLYLOGUE",
+                            "female_only_scene": False,
+                            "male_only_scene": False,
+                            "characters_present": ["SisterC", "HeroA", "HeroineB"],
+                        }
+                    ],
+                }
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "actor": "SisterC",
+                "en_text": "You gave it your all, big brother!",
+                "linter_pl": "Dałeś z siebie wszystko, braciszku!",
+                "telemetry_tag": "[Mówca: SisterC (FEMININE) | Scena: POLYLOGUE (n=3)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 1,
+                "actor": "SisterC",
+                "en_text": "You hurt father!",
+                "linter_pl": "Zraniłaś ojca!",
+                "telemetry_tag": "[Mówca: SisterC (FEMININE) | Scena: POLYLOGUE (n=3)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 2,
+                "actor": "HeroA",
+                "en_text": "Everything is fine.",
+                "linter_pl": "Wszystko w porządku.",
+                "telemetry_tag": "[Mówca: HeroA (MASCULINE) | Scena: POLYLOGUE (n=3)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 3,
+                "actor": "HeroineB",
+                "en_text": "Definitely.",
+                "linter_pl": "Na pewno.",
+                "telemetry_tag": "[Mówca: HeroineB (FEMININE) | Scena: POLYLOGUE (n=3)]",
+                "is_sign": False,
+                "is_song": False,
+                "is_internal_monologue": False,
+            },
+        },
+    ]
+    ev_path, pl_path, en_path = _write_synthetic_episode(tmp_path, pl_lines, en_lines, records)
+    res = evaluate_episode_e1(ev_path, pl_path, en_path)
+
+    unv_flags = [f for f in res["amber_flags"] if f["code"] == "UNVERIFIED_2P_GENDER"]
+    assert len(unv_flags) == 1
+    assert unv_flags[0]["ass_idx"] == 2
+    assert "Zraniłaś" in unv_flags[0]["snippet"]
