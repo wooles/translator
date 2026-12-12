@@ -1896,6 +1896,84 @@ def _restore_all_caps_signs_after_eqg(
     return restored
 
 
+_POST_EQG_DOUBLE_N_TOKEN_RE = re.compile(r"\\NN([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]*)")
+_POST_EQG_DOUBLE_N_MIDSENTENCE_RE = re.compile(
+    r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\NN(?=[a-ząćęłńóśźż])"
+)
+
+
+def _sanitize_post_eqg_double_backslash_n(
+    events: List[Any],
+    pre_eqg_texts: Optional[List[str]] = None,
+) -> int:
+    """
+    Standard 13.x-6a: Normalizes corrupted \\NN -> \\N introduced after EpisodeQualityGate
+    without modifying vector drawings, ASS override blocks, or valid pre-existing \\NNie/\\NNa.
+    """
+    fixed = 0
+    has_pre = pre_eqg_texts is not None and len(pre_eqg_texts) == len(events or [])
+    for idx, ev in enumerate(events or []):
+        txt = getattr(ev, "text", "")
+        if not txt or r"\NN" not in txt or is_ass_vector_drawing(txt):
+            continue
+        pre_visible = ""
+        if has_pre:
+            pre_raw = str(pre_eqg_texts[idx] or "")
+            pre_visible = "".join(
+                seg for seg in re.split(r"(\{[^}]*\})", pre_raw)
+                if not (seg.startswith("{") and seg.endswith("}"))
+            )
+
+        parts = re.split(r"(\{[^}]*\})", txt)
+        changed = False
+        for p_i, seg in enumerate(parts):
+            if not seg or (seg.startswith("{") and seg.endswith("}")):
+                continue
+            if r"\NN" not in seg:
+                continue
+            if has_pre:
+                new_seg = _POST_EQG_DOUBLE_N_TOKEN_RE.sub(
+                    lambda m: m.group(0) if m.group(0) in pre_visible else f"\\N{m.group(1)}",
+                    seg,
+                )
+            else:
+                new_seg = _POST_EQG_DOUBLE_N_MIDSENTENCE_RE.sub(r"\\N", seg)
+            if new_seg != seg:
+                parts[p_i] = new_seg
+                changed = True
+        if changed:
+            ev.text = "".join(parts)
+            fixed += 1
+    return fixed
+
+
+def _restore_checkpoint_token_stats(
+    restored_tokens: Optional[Dict[str, Any]],
+    target_tokens: Dict[str, Any],
+    baseline_tokens: Dict[str, Any],
+) -> None:
+    """Restores persisted F1/F2 token telemetry and cache controls from a checkpoint."""
+    if not restored_tokens or not isinstance(restored_tokens, dict):
+        return
+    base_keys = ("prompt", "cached", "output", "flex_prompt", "flex_cached", "flex_output")
+    opt_numeric_keys = ("cache_write", "flex_cache_write")
+    for k in base_keys:
+        val = int(restored_tokens.get(k, 0) or 0)
+        target_tokens[k] = target_tokens.get(k, 0) + val
+        baseline_tokens[k] = val
+    for k in opt_numeric_keys:
+        if k in restored_tokens and restored_tokens[k] is not None:
+            val = int(restored_tokens.get(k, 0) or 0)
+            target_tokens[k] = target_tokens.get(k, 0) + val
+            baseline_tokens[k] = val
+    if restored_tokens.get("model"):
+        target_tokens["model"] = restored_tokens["model"]
+        baseline_tokens["model"] = restored_tokens["model"]
+    if restored_tokens.get("cache_control_mode"):
+        target_tokens["cache_control_mode"] = restored_tokens["cache_control_mode"]
+        baseline_tokens["cache_control_mode"] = restored_tokens["cache_control_mode"]
+
+
 _PAIR_CONTINUATION_CONJUNCTION_RE = re.compile(
     r"^(?:and|or|but|so|because|that|which|to|i|a|ale|lub|ani|oraz|że|żeby|by|bo)\b",
     re.IGNORECASE,
@@ -2065,23 +2143,30 @@ _GENERIC_TV_LABELS = frozenset({
     "", "sign", "unknown", "unspecified", "grupa", "para", "polylogue",
     "mężczyzna", "kobieta", "nieokreślony", "monolog", "postać", "narrator", "brak",
 })
-_TV_EXPLICIT_PAN_PANI_RE = re.compile(
-    r"\b(?:pan|pani|państwo|panie|panu|pana|proszę\s+pana|proszę\s+pani|"
-    r"wasza\s+wysokość|wasza\s+miłość)\b",
+_TV_MODERN_PAN_PANI_RE = re.compile(
+    r"\b(?:pan/pani|pan|pani|państwo|panu|pana|panią|panienko|"
+    r"proszę\s+pana|proszę\s+pani|panie\s+(?!mój\b)[a-ząćęłńóśźż]{2,})\b",
     re.IGNORECASE,
 )
+_TV_COURT_HONORIFIC_RE = re.compile(
+    r"\b(?:wasz[aąe]\s+(?:(?:cesarsk\w*|królewsk\w*|książęc\w*|imperialn\w*)\s+)?"
+    r"(?:wysokoś\w*|moś\w*|miłoś\w*|ekscelencj\w*|łaskawoś\w*)|"
+    r"mój\s+panie|panie\s+mój|panie)\b",
+    re.IGNORECASE,
+)
+_TV_EXPLICIT_PAN_PANI_RE = _TV_MODERN_PAN_PANI_RE
 _TV_TITULAR_VOCATIVE_RE = re.compile(
     r"\b(?:mistrzu|mistrzyni|prezesie|kapitanie|profesorze|baronie|hrabio)\b",
     re.IGNORECASE,
 )
 _TV_FORMAL_RE = re.compile(
-    r"\b(?:pan|pani|państwo|panie|panu|pana|proszę\s+pana|proszę\s+pani|"
-    r"mistrzu|mistrzyni|prezesie|kapitanie|profesorze|wasza\s+wysokość|"
-    r"wasza\s+miłość|baronie|hrabio)\b",
+    r"\b(?:pan/pani|pan|pani|państwo|panu|pana|panią|panienko|proszę\s+pana|proszę\s+pani|"
+    r"panie\s+(?!mój\b)[a-ząćęłńóśźż]{2,}|"
+    r"mistrzu|mistrzyni|prezesie|kapitanie|profesorze|baronie|hrabio)\b",
     re.IGNORECASE,
 )
 _TV_INFORMAL_RE = re.compile(
-    r"\b(?:na\s+ty|per\s+ty|po\s+imieniu)\b|\bty\s*(?:\(|/)|\((?:\s*na\s+)?ty\s*\)",
+    r"\b(?:na\s+ty|per\s+ty|po\s+imieniu)\b|\bty\s*(?:\(|/)|/\s*ty\b|\((?:\s*na\s+)?ty\s*\)",
     re.IGNORECASE,
 )
 _ARISTOCRATIC_TITLE_MAP_EN_PL: Dict[str, str] = {
@@ -2186,17 +2271,16 @@ def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
     has_explicit_ty_quote = bool(
         re.match(r"^(?:na\s+|per\s+)?ty\b", quoted_form.strip(), re.IGNORECASE)
     ) or bool(_TV_INFORMAL_RE.search(quoted_form))
-    has_explicit_pan_pani_in_quote = bool(_TV_EXPLICIT_PAN_PANI_RE.search(quoted_form))
-    if has_explicit_ty_quote and not has_explicit_pan_pani_in_quote:
+    has_modern_pan_pani_in_quote = bool(_TV_MODERN_PAN_PANI_RE.search(quoted_form))
+    if has_explicit_ty_quote and not has_modern_pan_pani_in_quote:
         return f"na ty ({clean_addr_form})"
 
-    has_formal = (
-        has_explicit_pan_pani_in_quote
-        or bool(_TV_TITULAR_VOCATIVE_RE.search(quoted_form))
-        or bool(_TV_FORMAL_RE.search(base_desc))
-    )
-    if has_formal:
+    if has_modern_pan_pani_in_quote or bool(_TV_TITULAR_VOCATIVE_RE.search(quoted_form)):
         return f"pan/pani ({clean_addr_form})"
+
+    if _TV_COURT_HONORIFIC_RE.search(quoted_form):
+        return f"dworski ({clean_addr_form})"
+
     if _TV_INFORMAL_RE.search(base_desc):
         return f"na ty ({clean_addr_form})"
     return None
@@ -7582,6 +7666,36 @@ class MultimodalTranslator:
                         return True
             return False
 
+        # Standard 13.x-6a: Guard Path 2a/2b against bleeding Sticky T-V when an OBS-13c
+        # addressee hypothesis (conf >= 0.80) points to a different known character in POLYLOGUE.
+        raw_hyp_tgt = ""
+        raw_hyp_conf = 0.0
+        if batch_events and 0 <= curr_pos < len(batch_events):
+            curr_item_b = batch_events[curr_pos]
+            ev_curr = curr_item_b[1] if isinstance(curr_item_b, (tuple, list)) and len(curr_item_b) > 1 else curr_item_b
+            if ev_curr is not None:
+                raw_hyp_tgt = str(
+                    getattr(ev_curr, "target_speaker", None)
+                    or getattr(ev_curr, "target_actor", None)
+                    or ""
+                ).strip()
+                try:
+                    raw_hyp_conf = float(getattr(ev_curr, "target_confidence", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    raw_hyp_conf = 0.0
+        if not raw_hyp_tgt and target_actor_name and float(eff_tgt_conf or 0.0) >= 0.80:
+            raw_hyp_tgt = str(target_actor_name).strip()
+            raw_hyp_conf = float(eff_tgt_conf or 0.0)
+
+        def _is_blocked_by_other_obs13c_hypothesis(cand_tgt: str) -> bool:
+            if not raw_hyp_tgt or raw_hyp_conf < 0.80:
+                return False
+            if raw_hyp_tgt.lower() in ("unspecified", "unknown", "none"):
+                return False
+            if _is_generic_tv_entity(raw_hyp_tgt):
+                return False
+            return not _same_k15_character(raw_hyp_tgt, cand_tgt, series_bible)
+
         # Path 2a: Sticky memory in current sequence or <= 45s across adjacent sequence boundary
         prev_entry: Optional[Tuple[str, str]] = sticky_store.get(seq_key, {}).get(spk_low)
         if prev_entry is None:
@@ -7600,7 +7714,8 @@ class MultimodalTranslator:
             prev_hint_low = str(prev_hint or "").lower()
             if "pan/pani" in prev_hint_low and "na ty" not in prev_hint_low:
                 if (
-                    not _has_vocative_to_other_character(
+                    not _is_blocked_by_other_obs13c_hypothesis(prev_tgt)
+                    and not _has_vocative_to_other_character(
                         clean_en,
                         prev_tgt,
                         series_bible=series_bible,
@@ -7657,7 +7772,8 @@ class MultimodalTranslator:
         if formal_targets and not has_nonformal_rel:
             for f_tgt, f_dir in formal_targets:
                 if (
-                    not _has_vocative_to_other_character(
+                    not _is_blocked_by_other_obs13c_hypothesis(f_tgt)
+                    and not _has_vocative_to_other_character(
                         clean_en,
                         f_tgt,
                         series_bible=series_bible,
@@ -13193,22 +13309,17 @@ class MultimodalTranslator:
                 except Exception:
                     logger.debug("Odczyt punktu kontrolnego zakończony wyjątkiem", exc_info=True)
 
-        if restored_f1_tokens and isinstance(restored_f1_tokens, dict):
-            for k in ["prompt", "cached", "output", "flex_prompt", "flex_cached", "flex_output"]:
-                val_f1 = int(restored_f1_tokens.get(k, 0) or 0)
-                self.current_episode_tokens[k] = self.current_episode_tokens.get(k, 0) + val_f1
-                self._checkpoint_baseline_f1[k] = val_f1
-            if restored_f1_tokens.get("model"):
-                self.current_episode_tokens["model"] = restored_f1_tokens["model"]
-                self._checkpoint_baseline_f1["model"] = restored_f1_tokens["model"]
-        if restored_f2_tokens and isinstance(restored_f2_tokens, dict) and self.verifier:
-            for k in ["prompt", "cached", "output", "flex_prompt", "flex_cached", "flex_output"]:
-                val_f2 = int(restored_f2_tokens.get(k, 0) or 0)
-                self.verifier.current_episode_tokens[k] = self.verifier.current_episode_tokens.get(k, 0) + val_f2
-                self._checkpoint_baseline_f2[k] = val_f2
-            if restored_f2_tokens.get("model"):
-                self.verifier.current_episode_tokens["model"] = restored_f2_tokens["model"]
-                self._checkpoint_baseline_f2["model"] = restored_f2_tokens["model"]
+        _restore_checkpoint_token_stats(
+            restored_f1_tokens,
+            self.current_episode_tokens,
+            self._checkpoint_baseline_f1,
+        )
+        if self.verifier:
+            _restore_checkpoint_token_stats(
+                restored_f2_tokens,
+                self.verifier.current_episode_tokens,
+                self._checkpoint_baseline_f2,
+            )
 
         if found_checkpoint_path and translated_results:
             print("\n" + "═" * 60)
@@ -14573,6 +14684,8 @@ class MultimodalTranslator:
                     _v_ev.text, _v_ev.start, _v_ev.end = _v_verb
             # Standard 12.3.2 #4a: restore uppercase lettering on protected sign events after EQG
             _restore_all_caps_signs_after_eqg(final_subs.events, all_caps_event_ids=all_caps_event_ids)
+            # Standard 13.x-6a: repair post-EQG \NN corruption without touching valid pre-existing \NNie/\NNa
+            _sanitize_post_eqg_double_backslash_n(final_subs.events, pre_eqg_texts=pre_eqg_texts)
             eqg_diffs = [
                 {
                     "ass_idx": i + 1,
