@@ -2086,6 +2086,60 @@ def _guard_post_eqg_cpl_regression(
     return reverted
 
 
+def _snapshot_song_events_before_eqg(
+    events: List[Any],
+    style_report: Optional[Any] = None,
+) -> Dict[int, Tuple[str, int, int]]:
+    """
+    Standard 13.x-9b: Captures verbatim text and timing snapshots for SONG_LYRICS events
+    before EpisodeQualityGate so post-EQG restoration guarantees 0-touch preservation (0 B Z16).
+    """
+    snapshots: Dict[int, Tuple[str, int, int]] = {}
+    for idx, ev in enumerate(events or []):
+        raw_txt = getattr(ev, "text", "") or ""
+        is_song = bool(is_song_line(ev, raw_txt))
+        if not is_song and style_report is not None:
+            if hasattr(style_report, "classify_single_event"):
+                try:
+                    ev_role, _ = style_report.classify_single_event(ev)
+                    if ev_role == EventRole.SONG_LYRICS:
+                        is_song = True
+                except Exception as exc_song:
+                    logger.debug("Song snapshot style_report classify fallback: %s", exc_song)
+            elif hasattr(style_report, "is_song") and style_report.is_song(idx):
+                is_song = True
+        if is_song:
+            snap = (ev.text, ev.start, ev.end)
+            snapshots[idx] = snap
+            try:
+                ev._song_lyrics_verbatim = snap
+            except Exception as exc_attr:
+                logger.debug("Unable to attach _song_lyrics_verbatim attribute: %s", exc_attr)
+    return snapshots
+
+
+def _restore_song_events_after_eqg(
+    events: List[Any],
+    song_snapshots_by_idx: Dict[int, Tuple[str, int, int]],
+    pre_eqg_len: int,
+) -> int:
+    """
+    Standard 13.x-9b: Restores verbatim text and timing on SONG_LYRICS events modified by
+    EpisodeQualityGate without altering spoken dialogue or Z16-locked avt_linter.py.
+    """
+    restored = 0
+    events_list = events or []
+    same_len = len(events_list) == pre_eqg_len
+    for idx, ev in enumerate(events_list):
+        verb = getattr(ev, "_song_lyrics_verbatim", None)
+        if verb is None and same_len:
+            verb = song_snapshots_by_idx.get(idx)
+        if verb is not None and (ev.text, ev.start, ev.end) != verb:
+            ev.text, ev.start, ev.end = verb
+            restored += 1
+    return restored
+
+
 def _restore_checkpoint_token_stats(
     restored_tokens: Optional[Dict[str, Any]],
     target_tokens: Dict[str, Any],
@@ -14802,6 +14856,10 @@ class MultimodalTranslator:
                     _vector_snapshots_by_idx[_v_idx] = _v_raw
                 elif is_ass_vector_drawing(getattr(_v_ev, "text", "")):
                     _vector_snapshots_by_idx[_v_idx] = (_v_ev.text, _v_ev.start, _v_ev.end)
+            _song_snapshots_by_idx = _snapshot_song_events_before_eqg(
+                final_subs.events,
+                style_report=getattr(self, "style_report", None),
+            )
             try:
                 final_subs, qg_fixes = EpisodeQualityGate.audit_and_fix_entire_episode(
                     final_subs,
@@ -14836,6 +14894,12 @@ class MultimodalTranslator:
                     _v_verb = _vector_snapshots_by_idx.get(_v_idx)
                 if _v_verb is not None:
                     _v_ev.text, _v_ev.start, _v_ev.end = _v_verb
+            # Standard 13.x-9b: 0-touch verbatim shield for SONG_LYRICS after EQG (0 B Z16)
+            _restore_song_events_after_eqg(
+                final_subs.events,
+                song_snapshots_by_idx=_song_snapshots_by_idx,
+                pre_eqg_len=len(pre_eqg_texts),
+            )
             # Standard 12.3.2 #4a: restore uppercase lettering on protected sign events after EQG
             _restore_all_caps_signs_after_eqg(final_subs.events, all_caps_event_ids=all_caps_event_ids)
             # Standard 13.x-6a: repair post-EQG \NN corruption without touching valid pre-existing \NNie/\NNa

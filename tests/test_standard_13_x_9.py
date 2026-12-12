@@ -15,6 +15,10 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 from audit_e1_gate import evaluate_episode_e1
+from translator import (
+    _restore_song_events_after_eqg,
+    _snapshot_song_events_before_eqg,
+)
 
 
 def _write_synthetic_episode(tmp_path: Path, pl_lines, en_lines, records):
@@ -140,3 +144,43 @@ def test_13x9a_gate_detects_informal_present_verb_tv_register_drift(tmp_path):
     assert len(tv_flags) == 1
     assert tv_flags[0]["ass_idx"] == 1
     assert "Potrafisz" in tv_flags[0]["snippet"]
+
+
+def test_13x9b_song_lyrics_zero_touch_shield_restores_verbatim_text_and_timing_after_eqg():
+    orig_song_text = "The saddest role where one kills the most"
+    ev_op = pysubs2.SSAEvent(
+        start=1000,
+        end=5000,
+        style="Italics",
+        name="OP Lyrics",
+        text=orig_song_text,
+    )
+    ev_dlg = pysubs2.SSAEvent(
+        start=6000,
+        end=8500,
+        style="Default",
+        name="NobleLadyA",
+        text="Zwykły dialog.",
+    )
+    events = [ev_op, ev_dlg]
+
+    snapshots = _snapshot_song_events_before_eqg(events)
+    assert 0 in snapshots
+    assert 1 not in snapshots
+
+    # Simulate EpisodeQualityGate wrapping song line and editing dialogue
+    ev_op.text = r"The saddest role\Nwhere one kills the most"
+    ev_op.end = 5250
+    ev_dlg.text = "Zwykły, poprawiony dialog."
+
+    restored = _restore_song_events_after_eqg(
+        events,
+        song_snapshots_by_idx=snapshots,
+        pre_eqg_len=len(events),
+    )
+
+    assert restored == 1
+    assert ev_op.text == orig_song_text
+    assert r"\N" not in ev_op.text
+    assert (ev_op.start, ev_op.end) == (1000, 5000)
+    assert ev_dlg.text == "Zwykły, poprawiony dialog."
