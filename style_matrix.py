@@ -16,6 +16,10 @@ _SONG_STYLE_RE = re.compile(
     r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*)(?:$|[\s_\-\(\)\[\]])|(?:opening|ending|song|lyrics?|insert|karaoke)",
     re.IGNORECASE,
 )
+_SONG_ACTOR_RE = re.compile(
+    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*|opening|ending|song|lyrics?|insert(?:[\s_-]+song)?|karaoke)(?:$|[\s_\-\(\)\[\]])",
+    re.IGNORECASE,
+)
 
 # Standard 13.x-4c: Structural ALL CAPS sign invariant (excludes single-letter pronoun 'I' and 1-letter dialogue)
 _SINGLE_PRONOUN_I_RE = re.compile(r"^[«„\"\'(\[\s]*I[—–\-….,!?;:\"\')\]\s]*$")
@@ -261,6 +265,14 @@ class StyleMatrixReport:
         if m_cred and (is_credits_context or m_cred.group(1).isupper()):
             return EventRole.STAFF_METADATA, f"Napis ekipy produkcyjnej / stopka wydania (styl='{style_name}')"
 
+        # 0b. Songs by style or Actor/Name column (Standard 13.x-6c: must precede ALL CAPS rule)
+        if (
+            (profile and profile.default_role == EventRole.SONG_LYRICS)
+            or _SONG_STYLE_RE.search(style_lower)
+            or _SONG_ACTOR_RE.search(actor_lower)
+        ):
+            return EventRole.SONG_LYRICS, f"Piosenka / Utwór muzyczny (styl='{style_name}', aktor='{ev.name or ''}')"
+
         # Structural uppercase / ALL-CAPS sign (Standard 9.0)
         if is_all_caps:
             return EventRole.SIGN_OVERLAY, "Tekst bez małych liter (ALL CAPS)"
@@ -312,10 +324,6 @@ class StyleMatrixReport:
         clean_text = re.sub(r"\{[^\}]*\}", "", text_raw).strip()
         if re.match(r"^(episode|odcinek|chapter|rozdział|act|akt|part|część)\s+(\d+|[ivxlcdm]+)", clean_text, re.IGNORECASE):
             return EventRole.SIGN_OVERLAY, "Plansza tytułowa odcinka/rozdziału"
-
-        # 6. Songs
-        if (profile and profile.default_role == EventRole.SONG_LYRICS) or _SONG_STYLE_RE.search(style_lower):
-            return EventRole.SONG_LYRICS, f"Piosenka / Utwór muzyczny (styl='{style_name}')"
 
         # 7. Alignment check for top dialogue
         if r"\an8" in text_raw or (profile and profile.alignment in (7, 8, 9)):

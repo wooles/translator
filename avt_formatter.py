@@ -77,9 +77,30 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     prefix_match = re.match(r"^((?:\{[^}]+\})+)", text)
     ts_prefix = prefix_match.group(1) if prefix_match else ""
     raw_content = text[len(ts_prefix):].strip()
+    orig_break_count = len(re.findall(r"\\N|\\n|\n", raw_content))
+    had_double_n_in_input = r"\NN" in re.sub(r"\{[^}]*\}", "", raw_content)
 
-    # If event has explicit \pos(x,y) coordinates or side alignment, enforce narrow line limit (max 18 chars)
-    is_tight_pos = (r"\pos" in ts_prefix) or (r"\an" in ts_prefix and "an8" not in ts_prefix and "an2" not in ts_prefix)
+    def _finalize_split(out_str: str) -> str:
+        if not out_str:
+            return out_str
+        if is_ass:
+            segs = re.split(r"(\{[^}]*\})", out_str)
+            for idx_s, seg in enumerate(segs):
+                if not seg or (seg.startswith("{") and seg.endswith("}")):
+                    continue
+                seg = re.sub(r"(?:\s*\\N\s*){2,}", r"\\N", seg)
+                if not had_double_n_in_input and r"\NN" in seg:
+                    seg = re.sub(r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\NN(?=[a-ząćęłńóśźż])", r"\\N", seg)
+                segs[idx_s] = seg
+            return "".join(segs)
+        return re.sub(r"\n{2,}", "\n", out_str)
+
+    # If event has explicit \pos(x,y)/\move(...) coordinates or side alignment, enforce narrow line limit (max 18 chars)
+    is_tight_pos = (
+        (r"\pos" in ts_prefix)
+        or (r"\move" in ts_prefix)
+        or (r"\an" in ts_prefix and "an8" not in ts_prefix and "an2" not in ts_prefix)
+    )
     is_positioned_sign = is_tight_pos or is_sign
 
     if is_tight_pos:
@@ -114,7 +135,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             clean_e1 = clean_text_for_len(existing_parts[1])
             len_p0 = len(clean_e0)
             len_p1 = len(clean_e1)
-            target_limit = 22 if is_tight_pos else (36 if is_sign else 38)
+            target_limit = 24 if is_tight_pos else (36 if is_sign else 38)
             e0_words = clean_e0.split()
             e1_words = clean_e1.split()
             last_w0 = re.sub(r"[^\w]", "", e0_words[-1].lower()) if e0_words else ""
@@ -131,7 +152,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 and len_p0 <= eff_keep_limit
                 and len_p1 <= eff_keep_limit
             ):
-                return f"{ts_prefix}{existing_parts[0]}{sep}{existing_parts[1]}"
+                return _finalize_split(f"{ts_prefix}{existing_parts[0]}{sep}{existing_parts[1]}")
 
     # 1b. DETECT IN-LINE DUAL-SPEAKER DIALOGUE TURNS (Filar LVII)
     # E.g. "Gratulacje... - Rozpacz po przegranej..." -> "- Gratulacje...\N- Rozpacz po przegranej..."
@@ -219,8 +240,12 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
     # For long texts (written letters, notes, manifestos, documents > 120 chars, or long signs > 68 chars)
     # wrap into balanced lines of max_line_len to prevent horizontal screen overflow.
-    # Spoken dialogue (<= 115 chars) is strictly limited to MAXIMUM 2 LINES.
-    should_wrap_multi = (is_positioned_sign and len(clean_full) > max_line_len * 2) or (len(clean_full) > 120)
+    # Spoken dialogue (<= 115 chars) and short positioned signs (<= 48 clean chars, <= 1 break) are limited to MAXIMUM 2 LINES (13.x-6c).
+    is_short_positioned_sign = is_positioned_sign and (len(clean_full) <= 48) and (orig_break_count <= 1)
+    should_wrap_multi = (
+        (is_positioned_sign and not is_short_positioned_sign and len(clean_full) > max_line_len * 2)
+        or (len(clean_full) > 120)
+    )
     if should_wrap_multi:
         wrapped_lines = []
         current_words = []
@@ -251,7 +276,10 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
         if current_words:
             wrapped_lines.append(" ".join(current_words))
-        return f"{ts_prefix}{sep.join(wrapped_lines)}"
+        return _finalize_split(f"{ts_prefix}{sep.join(wrapped_lines)}")
+
+    if is_short_positioned_sign and len(clean_full) > max_line_len * 2:
+        max_line_len = max(max_line_len, 24)
 
     best_split_idx = -1
     best_score = -999999.0
@@ -337,11 +365,11 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             best_split_idx = best_le42_idx
         line1 = " ".join(words[:best_split_idx]).strip()
         line2 = " ".join(words[best_split_idx:]).strip()
-        return f"{ts_prefix}{line1}{sep}{line2}"
+        return _finalize_split(f"{ts_prefix}{line1}{sep}{line2}")
 
     # Safe midpoint fallback
     mid = len(words) // 2
-    return f"{ts_prefix}{' '.join(words[:mid])}{sep}{' '.join(words[mid:])}"
+    return _finalize_split(f"{ts_prefix}{' '.join(words[:mid])}{sep}{' '.join(words[mid:])}")
 
 
 def calculate_condensation_directive(text: str, start_ms: int, end_ms: int) -> Optional[str]:

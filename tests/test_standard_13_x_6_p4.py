@@ -9,7 +9,9 @@ from typing import Any, Dict, List, Optional
 import pysubs2
 import pytest
 
+from avt_formatter import split_subtitle_syntactically
 from profiler import DramaticSequence, EpisodeProfile
+from style_matrix import EventRole, StyleMatrixReport
 from tools.audit_e1_gate import evaluate_episode_e1
 from translator import (
     MultimodalTranslator,
@@ -508,3 +510,68 @@ def test_13x6b_gate_tv_register_drift_skips_courtly_panie_and_role_desc_preserve
     assert len(tv_flags) == 1
     assert tv_flags[0]["ass_idx"] == 3
     assert "ButlerE" in tv_flags[0]["snippet"]
+
+
+@pytest.mark.unit
+def test_13x6c_style_matrix_classifies_op_ed_lyrics_by_actor_before_all_caps():
+    subs = pysubs2.SSAFile()
+    subs.styles["Default"] = pysubs2.SSAStyle()
+    subs.styles["Italics"] = pysubs2.SSAStyle(italic=True)
+    subs.styles["Default - Top"] = pysubs2.SSAStyle(alignment=pysubs2.Alignment.TOP_CENTER)
+
+    subs.events = [
+        _make_event(1000, 4000, "OP Lyrics", "MYSTERIOUS", style="Italics"),
+        _make_event(4500, 7500, "ED Lyrics", "The dream you saw", style="Default - Top"),
+        _make_event(8000, 10000, "Insert Song", "RISE AGAIN", style="Default"),
+        _make_event(11000, 13000, "Edgar", "STOP!", style="Default"),
+        _make_event(14000, 16000, "Top", "CHAPTER ONE", style="Default"),
+    ]
+    report = StyleMatrixReport(subs)
+
+    assert report.event_roles[0] == EventRole.SONG_LYRICS
+    assert report.is_song(0) is True
+    assert report.is_screen_sign(0) is False
+
+    assert report.event_roles[1] == EventRole.SONG_LYRICS
+    assert report.is_song(1) is True
+
+    assert report.event_roles[2] == EventRole.SONG_LYRICS
+    assert report.is_song(2) is True
+
+    # Negative controls: character/layer names containing 'ed'/'op' substrings must NOT trigger SONG_LYRICS
+    assert report.event_roles[3] != EventRole.SONG_LYRICS
+    assert report.event_roles[4] != EventRole.SONG_LYRICS
+    assert report.event_roles[4] == EventRole.SIGN_OVERLAY
+
+
+@pytest.mark.unit
+def test_13x6c_positioned_sign_under_48_chars_never_wraps_to_3_lines_or_double_nn():
+    # Case 1: Positioned sign with 1 existing \N (42 clean chars)
+    sign_with_break = r"{\fad(1000,1000)\pos(320,182)\blur2}Rwące wody uniosły\Nje z dala od pałacu."
+    out_with_break = split_subtitle_syntactically(
+        sign_with_break,
+        max_line_len=38,
+        is_ass=True,
+        is_sign=True,
+    )
+    assert out_with_break.count(r"\N") <= 1
+    assert r"\NN" not in out_with_break
+    assert r"\N\N" not in out_with_break
+
+    # Case 2: Positioned sign WITHOUT \N in input (42 clean chars -> previously wrapped to 3 lines because 42 > 18*2)
+    sign_no_break = r"{\fad(1000,1000)\pos(320,182)\blur2}Rwące wody uniosły je z dala od pałacu."
+    out_no_break = split_subtitle_syntactically(
+        sign_no_break,
+        max_line_len=38,
+        is_ass=True,
+        is_sign=True,
+    )
+    assert out_no_break.count(r"\N") <= 1
+    assert r"\NN" not in out_no_break
+    assert r"\N\N" not in out_no_break
+
+    # Case 3: Positioned sign with 24+20 chars (44 clean chars) -> stays <= 2 lines
+    sign_44 = r"{\pos(320,182)}Stare kroniki wspominają o mrocznym dworze."
+    out_44 = split_subtitle_syntactically(sign_44, max_line_len=38, is_ass=True, is_sign=True)
+    assert out_44.count(r"\N") <= 1
+    assert r"\NN" not in out_44
