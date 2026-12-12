@@ -263,6 +263,14 @@ _COURTLY_WASZA_TITLE_RE = re.compile(
 _TECH_SIGN_LAYER_ACTORS = frozenset({
     "name", "text", "sign", "signs", "title", "titles", "eptitle", "caption", "captions",
 })
+_EXPLICIT_MALE_ACTOR_TITLE_RE = re.compile(
+    r"^(?:king|emperor|prince|duke|lord|sir|baron|count|marquis|father|grandfather|uncle|brother)\s+\S",
+    re.IGNORECASE,
+)
+_EXPLICIT_FEMALE_ACTOR_TITLE_RE = re.compile(
+    r"^(?:queen|empress|princess|duchess|lady|baroness|countess|mother|grandmother|aunt|sister)\s+\S",
+    re.IGNORECASE,
+)
 _PL_FORMAL_TV_RE = re.compile(
     r"\b(?:pan|pani|pana|panią|panu|panie|pańsk\w*|proszę\s+[a-ząćęłńóśźż]+ć|wasz[aey]\s+(?:wysokość|ekscelencj|mość))\b",
     re.IGNORECASE,
@@ -624,6 +632,10 @@ def _match_dramatic_sequence(ms: int, sequences: List[Dict[str, Any]]) -> Option
     return None
 
 
+def _is_vector_drawing_event(ev: pysubs2.SSAEvent) -> bool:
+    return bool(re.search(r"\{[^}]*\\p[1-9]\d*(?=[\\}])", getattr(ev, "text", "") or ""))
+
+
 def _align_line_evolutions(
     pl_dialogues: List[pysubs2.SSAEvent],
     line_evolutions: Dict[int, Dict[str, Any]],
@@ -637,6 +649,8 @@ def _align_line_evolutions(
 
     # Pass 1: exact line_id match when timestamp or text matches closely
     for lid, ev in enumerate(pl_dialogues):
+        if _is_vector_drawing_event(ev):
+            continue
         le = line_evolutions.get(lid)
         if not le:
             continue
@@ -654,7 +668,7 @@ def _align_line_evolutions(
     if len(aligned) < len(pl_dialogues):
         unused = [(k, v) for k, v in le_items if k not in used_le_ids]
         for lid, ev in enumerate(pl_dialogues):
-            if lid in aligned:
+            if lid in aligned or _is_vector_drawing_event(ev):
                 continue
             ev_pure = _pure_onscreen_text(ev.text or "")
             best_idx: Optional[int] = None
@@ -889,13 +903,15 @@ def _snippet(text: str, limit: int = 120) -> str:
 
 
 def _is_sign_or_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
+    if _is_vector_drawing_event(ev):
+        return True
     if le_entry is not None:
         if le_entry.get("is_sign") or le_entry.get("is_song"):
             return True
         if "is_sign" in le_entry or "is_song" in le_entry:
             return False
     style_low = (getattr(ev, "style", "") or "").lower()
-    if any(k in style_low for k in ("sign", "title", "caption", "op", "ed", "song", "karaoke", "lyric", "screen")):
+    if any(k in style_low for k in ("sign", "title", "caption", "op", "ed", "song", "karaoke", "lyric", "on-screen")):
         return True
     raw = ev.text or ""
     if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or bool(re.search(r"\{[^}]*\\p[1-9]\d*(?=[\\}])", raw)):
@@ -1500,6 +1516,10 @@ def evaluate_episode_e1(
             b_rec = bible_records.get(actor_low, {})
             if b_rec.get("priority") == "P0" or b_rec.get("has_verified_gender") is True or not b_rec:
                 verified_gen = bible_genders[actor_low][1]
+        if verified_gen == "FEMALE" and _EXPLICIT_MALE_ACTOR_TITLE_RE.match(actor):
+            verified_gen = None
+        elif verified_gen == "MALE" and _EXPLICIT_FEMALE_ACTOR_TITLE_RE.match(actor):
+            verified_gen = None
         if verified_gen == "MALE":
             for m in _FEM_1P_RE.finditer(pl_clean):
                 word = m.group(1).lower()
@@ -1540,6 +1560,17 @@ def evaluate_episode_e1(
     last_mono_by_speaker: Dict[str, bool] = {}
 
     aligned_le_map = _align_line_evolutions(pl_dialogues, line_evolutions)
+    _pl_en_unshifted = len(pl_dialogues) == len(en_dialogues)
+
+    def _lookup_le_for_event(idx_ev: int, ev_obj: pysubs2.SSAEvent) -> Optional[Dict[str, Any]]:
+        if _is_vector_drawing_event(ev_obj):
+            return None
+        hit = aligned_le_map.get(idx_ev)
+        if hit is not None:
+            return hit
+        if _pl_en_unshifted and not aligned_le_map:
+            return line_evolutions.get(idx_ev)
+        return None
 
     # 13.x-4a: Parse series_bible.relations for formal T-V detection and TV_hint_cov
     formal_tv_pairs: Dict[Tuple[str, str], str] = {}
@@ -1636,7 +1667,7 @@ def evaluate_episode_e1(
     for lid, ev in enumerate(pl_dialogues):
         ass_idx = lid + 1
         raw_text = ev.text or ""
-        le_entry = aligned_le_map.get(lid) or line_evolutions.get(lid)
+        le_entry = _lookup_le_for_event(lid, ev)
 
         # RED 2: HTML_TAG_LEAK
         if _HTML_ITALIC_RE.search(raw_text):
@@ -2138,7 +2169,7 @@ def evaluate_episode_e1(
                                     continue
                                 if int(n_ev_u.start) > int(ev.end) + 15000:
                                     continue
-                                n_le_u = aligned_le_map.get(n_idx_u) or line_evolutions.get(n_idx_u)
+                                n_le_u = _lookup_le_for_event(n_idx_u, n_ev_u)
                                 if _is_sign_or_song_event(n_ev_u, n_le_u) or _is_credits_or_staff_event(n_ev_u, n_le_u):
                                     continue
                                 n_st_u = (getattr(n_ev_u, "style", "") or "").lower()
@@ -2424,7 +2455,7 @@ def evaluate_episode_e1(
                             if not (0 <= n_lid < len(pl_dialogues)):
                                 continue
                             n_ev = pl_dialogues[n_lid]
-                            n_le = aligned_le_map.get(n_lid) or line_evolutions.get(n_lid)
+                            n_le = _lookup_le_for_event(n_lid, n_ev)
                             if _is_sign_or_song_event(n_ev, n_le):
                                 continue
                             n_actor = str((n_le.get("actor") if n_le else None) or getattr(n_ev, "name", "") or "").strip().lower()
