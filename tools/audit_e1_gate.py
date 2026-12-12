@@ -237,14 +237,32 @@ _SUBJUNCTIVE_2P_FEM_RE = re.compile(
     re.IGNORECASE,
 )
 _FORMAL_PAN_PANI_REL_RE = re.compile(
-    r"(?:pan/pani|panie\s+\w|pani\s+\w|pani\s*/\s*panienk|pan\s*/\s*oficjalnie|"
-    r"wasz[aey]\s+(?:wysokość|ekscelencj|mość|królewsk))",
+    r"\b(?:pan/pani|pan|pani|państwo|panu|pana|panią|panienko|"
+    r"proszę\s+pana|proszę\s+pani|panie\s+(?!mój\b)[a-ząćęłńóśźż]{2,})\b",
     re.IGNORECASE,
 )
 _INFORMAL_TY_REL_RE = re.compile(
-    r"(?:zwrot:\s*['\"]?ty\b|\(na\s+ty\)|\bpo\s+imieniu\b|['\"]ty\s*/|\bty\s*\(bezpośrednio\))",
+    r"(?:zwrot:\s*['\"]?(?:na\s+|per\s+)?ty\b|\b(?:na\s+ty|per\s+ty|po\s+imieniu)\b|"
+    r"\bty\s*(?:\(|/)|/\s*ty\b|\((?:\s*na\s+)?ty\s*\)|['\"]ty\s*/|\bty\s*\(bezpośrednio\))",
     re.IGNORECASE,
 )
+_COURTLY_A3_HINT_RE = re.compile(
+    r"^(?:dworski\b|pan/pani\s*\(\s*(?:(?:panie|mój\s+panie|panie\s+mój|wasz[aąe]\s+[^)/]*)"
+    r"(?:\s*/\s*(?:panie|mój\s+panie|panie\s+mój|wasz[aąe]\s+[^)/]*))*)\s*\))$",
+    re.IGNORECASE,
+)
+_MID_SENTENCE_DOUBLE_N_RE = re.compile(
+    r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\NN([a-ząćęłńóśźż]+)"
+)
+_COURTLY_WASZA_TITLE_RE = re.compile(
+    r"\bwasz(?:a|ą|ej|ego|emu|ym|e)\s+"
+    r"(?:(?:cesarsk\w*|królewsk\w*|książęc\w*|imperialn\w*)\s+)?"
+    r"(?:wysokoś\w*|moś\w*|ekscelencj\w*|miłoś\w*|łaskawoś\w*|lordowsk\w*)\b",
+    re.IGNORECASE,
+)
+_TECH_SIGN_LAYER_ACTORS = frozenset({
+    "name", "text", "sign", "signs", "title", "titles", "eptitle", "caption", "captions",
+})
 _PL_FORMAL_TV_RE = re.compile(
     r"\b(?:pan|pani|pana|panią|panu|panie|pańsk\w*|proszę\s+[a-ząćęłńóśźż]+ć|wasz[aey]\s+(?:wysokość|ekscelencj|mość))\b",
     re.IGNORECASE,
@@ -412,11 +430,32 @@ def _parse_scene_discourse_turn_slots(turns: List[Any]) -> List[Dict[str, Any]]:
     return slots
 
 
+def _has_corrupted_double_backslash_n(
+    no_tags: str,
+    known_names_lower: Optional[set] = None,
+    en_ref: str = "",
+) -> bool:
+    """Detects corrupted mid-sentence \\NN + lowercase (e.g. 'wody\\NNuniosły') while allowing valid '\\NNie' after sentence end and known names."""
+    if not no_tags or r"\NN" not in no_tags:
+        return False
+    names_set = known_names_lower or set()
+    en_low = str(en_ref or "").lower()
+    for m in _MID_SENTENCE_DOUBLE_N_RE.finditer(no_tags):
+        cand_word = "n" + m.group(1).lower()
+        if cand_word in names_set:
+            continue
+        if en_low and re.search(rf"\b{re.escape(cand_word)}\b", en_low):
+            continue
+        return True
+    return False
+
+
 def _find_matched_2p_pl_token(pl_clean_no_quotes: str) -> Optional[str]:
     if not pl_clean_no_quotes:
         return None
+    masked = _COURTLY_WASZA_TITLE_RE.sub(" ", pl_clean_no_quotes)
     for pat in (_PL_2P_PAST_COND_RE, _PL_2P_PRES_IMP_RE, _PL_2P_PRON_RE):
-        for m in pat.finditer(pl_clean_no_quotes):
+        for m in pat.finditer(masked):
             tok = m.group(1)
             if tok.lower() not in _PL_2P_CIE_WHITELIST:
                 return tok
@@ -1520,8 +1559,16 @@ def evaluate_episode_e1(
         else:
             rel_txt = str(rel_val or "")
         speakers_with_relations.add(r_spk)
-        is_inf_rel = bool(_INFORMAL_TY_REL_RE.search(rel_txt))
-        is_form_rel = bool(_FORMAL_PAN_PANI_REL_RE.search(rel_txt)) and not is_inf_rel
+        m_q_rel = re.search(r"Zwrot:\s*'([^']+)'", rel_txt)
+        rel_quote = (
+            m_q_rel.group(1).strip()
+            if m_q_rel
+            else re.sub(r"\[[^\]]*\]", " ", rel_txt).strip()
+        )
+        is_inf_rel = bool(_INFORMAL_TY_REL_RE.search(rel_quote)) or (
+            m_q_rel is None and bool(_INFORMAL_TY_REL_RE.search(rel_txt))
+        )
+        is_form_rel = bool(_FORMAL_PAN_PANI_REL_RE.search(rel_quote)) and not is_inf_rel
         if is_form_rel:
             formal_tv_pairs[(r_spk, r_tgt)] = rel_txt
             formal_tv_senders.add(r_spk)
@@ -1576,6 +1623,14 @@ def evaluate_episode_e1(
 
     # OBS-48 (Standard 12.3.2): Check vector drawing integrity BEFORE sign/song skipping
     red_flags.extend(_check_vector_drawing_integrity(pl_dialogues, en_dialogues))
+
+    # Known character single-token names for \NN proper-noun disambiguation (13.x-6b)
+    known_char_tokens_lower: set = set()
+    for _k_src in (bible_genders.keys(), bible_alias_p0_gender.keys(), profiler_genders.keys()):
+        for _kn in _k_src:
+            for _kt in str(_kn or "").strip().lower().split():
+                if _kt:
+                    known_char_tokens_lower.add(_kt)
 
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):
@@ -1648,22 +1703,31 @@ def evaluate_episode_e1(
                 }
             )
 
+        is_credits_staff = _is_credits_or_staff_event(ev, le_entry)
+        is_vec_drawing = is_ass_vector_drawing(raw_text)
+
+        # RED (OBS-46 / 13.x-6b): STRAY_BACKSLASH & corrupted mid-sentence \NN on BOTH signs and dialogue (skipping vectors & credits)
+        if not is_vec_drawing and not is_credits_staff:
+            en_hint_bs = str((le_entry.get("en_text") if le_entry else None) or "")
+            if not en_hint_bs and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
+                en_hint_bs = en_dialogues[lid].text or ""
+            if (
+                re.search(r"\\(?![Nnh])", no_tags)
+                or re.match(r"^(?:\s)*(?:\\N[ao]\b|\\N[aeiouyóąę][a-ząćęłńóśźż]+\b)", no_tags)
+                or _has_corrupted_double_backslash_n(no_tags, known_names_lower=known_char_tokens_lower, en_ref=en_hint_bs)
+            ):
+                red_flags.append(
+                    {
+                        "code": "STRAY_BACKSLASH",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": _snippet(no_tags),
+                        "detail": f"Stray backslash or broken escaped tag in ASS#{ass_idx}.",
+                    }
+                )
+
         if _is_sign_or_song_event(ev, le_entry):
             continue
-
-        is_credits_staff = _is_credits_or_staff_event(ev, le_entry)
-
-        # RED (OBS-46): STRAY_BACKSLASH outside ASS override blocks and not part of \N / \n / \h (or broken leading \Nie/\Na/\No)
-        if re.search(r"\\(?![Nnh])", no_tags) or re.match(r"^(?:\s)*(?:\\N[ao]\b|\\N[aeiouyóąę][a-ząćęłńóśźż]+\b)", no_tags):
-            red_flags.append(
-                {
-                    "code": "STRAY_BACKSLASH",
-                    "line_id": lid,
-                    "ass_idx": ass_idx,
-                    "snippet": _snippet(no_tags),
-                    "detail": f"Stray backslash or broken escaped tag in dialogue ASS#{ass_idx}.",
-                }
-            )
 
         # Resolve English reference line once for continuity + RED checks
         en_raw_curr = str((le_entry.get("en_text") if le_entry else None) or "")
@@ -2125,9 +2189,14 @@ def evaluate_episode_e1(
                         )
                         if not is_generic_you_tv:
                             tv_drift_reason: Optional[str] = None
-                            a3_hint_curr = str(((le_entry.get("notes_meta") or {}).get("a3_tv_hint") if le_entry else "") or "")
+                            a3_hint_curr = str(((le_entry.get("notes_meta") or {}).get("a3_tv_hint") if le_entry else "") or "").strip()
                             a3_hint_low = a3_hint_curr.lower()
-                            if "pan/pani" in a3_hint_low and "na ty" not in a3_hint_low:
+                            is_courtly_or_ty_a3 = (
+                                a3_hint_low.startswith("dworski")
+                                or bool(_COURTLY_A3_HINT_RE.match(a3_hint_curr))
+                                or bool(_INFORMAL_TY_REL_RE.search(a3_hint_curr))
+                            )
+                            if "pan/pani" in a3_hint_low and "na ty" not in a3_hint_low and not is_courtly_or_ty_a3:
                                 tv_drift_reason = "a3_formal"
                             elif adr_name_verified:
                                 act_n_tv = _normalize_participant_name(actor)
@@ -2303,6 +2372,7 @@ def evaluate_episode_e1(
                         and sd_conf >= 0.80
                         and sd_tgt
                         and sd_tgt.upper() not in ("UNSPECIFIED", "NONE", "UNKNOWN")
+                        and sd_tgt.strip().lower() not in _TECH_SIGN_LAYER_ACTORS
                         and not _COLLECTIVE_TARGET_RE.search(sd_tgt)
                     ):
                         singular_target_lbl = sd_tgt
@@ -2328,7 +2398,9 @@ def evaluate_episode_e1(
                 if singular_target_lbl is not None:
                     act_base = re.split(r"[/\\(]", actor_low)[0].strip()
                     tgt_base = re.split(r"[/\\(]", singular_target_lbl.strip().lower())[0].strip()
-                    if act_base and tgt_base and (
+                    if tgt_base in _TECH_SIGN_LAYER_ACTORS:
+                        singular_target_lbl = None
+                    elif act_base and tgt_base and (
                         act_base == tgt_base
                         or tgt_base.startswith(act_base + " ")
                         or act_base.startswith(tgt_base + " ")

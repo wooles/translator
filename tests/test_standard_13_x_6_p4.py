@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pysubs2
 import pytest
 
 from profiler import DramaticSequence, EpisodeProfile
+from tools.audit_e1_gate import evaluate_episode_e1
 from translator import (
     MultimodalTranslator,
     _extract_tv_directive_from_desc,
@@ -283,3 +286,225 @@ def test_13x6a_checkpoint_restore_preserves_cache_write_and_mode():
     assert "cache_write" not in target_legacy
     assert "flex_cache_write" not in target_legacy
     assert "cache_control_mode" not in target_legacy
+
+
+def _write_synthetic_e1_episode(
+    tmp_path: Path,
+    pl_events: List[pysubs2.SSAEvent],
+    en_events: List[pysubs2.SSAEvent],
+    jsonl_records: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    pl_file = tmp_path / "ep_pl.ass"
+    en_file = tmp_path / "ep_en.ass"
+    ev_file = tmp_path / "ep_events.jsonl"
+
+    pl_subs = pysubs2.SSAFile()
+    pl_subs.styles["Default"] = pysubs2.SSAStyle()
+    pl_subs.styles["Bordered_Narration_Upper"] = pysubs2.SSAStyle(alignment=pysubs2.Alignment.TOP_CENTER)
+    pl_subs.events = pl_events
+    pl_subs.save(str(pl_file), encoding="utf-8")
+
+    en_subs = pysubs2.SSAFile()
+    en_subs.styles["Default"] = pysubs2.SSAStyle()
+    en_subs.styles["Bordered_Narration_Upper"] = pysubs2.SSAStyle(alignment=pysubs2.Alignment.TOP_CENTER)
+    en_subs.events = en_events
+    en_subs.save(str(en_file), encoding="utf-8")
+
+    with ev_file.open("w", encoding="utf-8") as fh:
+        for rec in jsonl_records:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    return evaluate_episode_e1(ev_file, pl_file, en_file)
+
+
+@pytest.mark.unit
+def test_13x6b_gate_catches_double_backslash_n_on_sign_and_allows_valid_new_sentence_nie(tmp_path: Path):
+    pl_events = [
+        _make_event(
+            1000,
+            4000,
+            "Sign",
+            r"{\pos(320,182)}Rwące wody\NNuniosły je z dala\Nod pałacu.",
+            style="Bordered_Narration_Upper",
+        ),
+        _make_event(
+            5000,
+            8000,
+            "LadyA",
+            r"To koniec.\NNie wracaj.",
+            style="Default",
+        ),
+    ]
+    en_events = [
+        _make_event(1000, 4000, "Sign", "Raging waters carried them far from the palace.", style="Bordered_Narration_Upper"),
+        _make_event(5000, 8000, "LadyA", "It is over. Do not come back.", style="Default"),
+    ]
+    jsonl_records = [
+        {
+            "stage": "line_evolution",
+            "line_id": 0,
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "actor": "Sign",
+                "style": "Bordered_Narration_Upper",
+                "is_sign": True,
+                "en_text": "Raging waters carried them far from the palace.",
+                "telemetry_tag": "[Mówca: sign (NEUTRAL)]",
+                "notes_meta": {},
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 1,
+            "payload": {
+                "line_id": 1,
+                "start_ms": 5000,
+                "actor": "LadyA",
+                "style": "Default",
+                "is_sign": False,
+                "en_text": "It is over. Do not come back.",
+                "telemetry_tag": "[Mówca: LadyA (FEMININE)]",
+                "notes_meta": {},
+            },
+        },
+    ]
+
+    res = _write_synthetic_e1_episode(tmp_path, pl_events, en_events, jsonl_records)
+    stray_flags = [f for f in res["red_flags"] if f["code"] == "STRAY_BACKSLASH"]
+    assert len(stray_flags) == 1
+    assert stray_flags[0]["ass_idx"] == 1
+    assert r"\NNuniosły" in stray_flags[0]["snippet"]
+
+
+@pytest.mark.unit
+def test_13x6b_gate_ignores_courtly_wasza_wysokosc_and_name_layer_in_number_2p(tmp_path: Path):
+    pl_events = [
+        _make_event(1000, 3500, "MaidB", "Wasza Wysokość, ochroniłaś mnie mimo zagrożenia.", style="Default"),
+        _make_event(4000, 6000, "GuardD", "Tak, Wasza Cesarska Mość!", style="Default"),
+        _make_event(6500, 9000, "MaidB", "Nie, zostanę z Waszą Wysokością.", style="Default"),
+        _make_event(9500, 12000, "RivalF", "Może każe zamknąć wasz zakład.", style="Default"),
+    ]
+    en_events = [
+        _make_event(1000, 3500, "MaidB", "Your Highness, you protected me despite the danger.", style="Default"),
+        _make_event(4000, 6000, "GuardD", "Yes, Your Imperial Majesty!", style="Default"),
+        _make_event(6500, 9000, "MaidB", "No, I will stay with Your Highness.", style="Default"),
+        _make_event(9500, 12000, "RivalF", "He might order your shop closed.", style="Default"),
+    ]
+    jsonl_records = [
+        {
+            "stage": "scene_discourse",
+            "payload": {
+                "turns": [
+                    {"speaker": "MaidB", "events": 1, "target": "LadyA", "gender": "FEMALE", "conf": 0.95, "number": "SINGULAR", "plural": False},
+                    {"speaker": "GuardD", "events": 1, "target": "LordC", "gender": "MALE", "conf": 0.95, "number": "SINGULAR", "plural": False},
+                    {"speaker": "MaidB", "events": 1, "target": "LadyA", "gender": "FEMALE", "conf": 0.95, "number": "SINGULAR", "plural": False},
+                    {"speaker": "RivalF", "events": 1, "target": "Name", "gender": "MALE", "conf": 0.95, "number": "SINGULAR", "plural": False},
+                ]
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 0,
+            "payload": {"line_id": 0, "start_ms": 1000, "actor": "MaidB", "style": "Default", "en_text": en_events[0].text, "telemetry_tag": "[Mówca: MaidB (FEMININE) | Adresat: LadyA (FEMININE)]", "notes_meta": {"obs13c_target_conf": 0.95}},
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 1,
+            "payload": {"line_id": 1, "start_ms": 4000, "actor": "GuardD", "style": "Default", "en_text": en_events[1].text, "telemetry_tag": "[Mówca: GuardD (MASCULINE) | Adresat: LordC (MASCULINE)]", "notes_meta": {"obs13c_target_conf": 0.95}},
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 2,
+            "payload": {"line_id": 2, "start_ms": 6500, "actor": "MaidB", "style": "Default", "en_text": en_events[2].text, "telemetry_tag": "[Mówca: MaidB (FEMININE) | Adresat: LadyA (FEMININE)]", "notes_meta": {"obs13c_target_conf": 0.95}},
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 3,
+            "payload": {"line_id": 3, "start_ms": 9500, "actor": "RivalF", "style": "Default", "en_text": en_events[3].text, "telemetry_tag": "[Mówca: RivalF (MASCULINE)]", "notes_meta": {}},
+        },
+    ]
+
+    res = _write_synthetic_e1_episode(tmp_path, pl_events, en_events, jsonl_records)
+    num_flags = [f for f in res["amber_flags"] if f["code"] == "NUMBER_2P_MISMATCH"]
+    assert num_flags == []
+
+
+@pytest.mark.unit
+def test_13x6b_gate_tv_register_drift_skips_courtly_panie_and_role_desc_preserves_modern_pan_pani(tmp_path: Path):
+    pl_events = [
+        _make_event(1000, 3500, "LadyA", "Czy nie mówiłaś, że wysyła listy?", style="Default"),
+        _make_event(4000, 6500, "GuardD", "Zabiła ci matkę.", style="Default"),
+        _make_event(7000, 9500, "ButlerE", "Powinnaś lepiej znać swoją wartość.", style="Default"),
+    ]
+    en_events = [
+        _make_event(1000, 3500, "LadyA", "Didn't you say she sends letters?", style="Default"),
+        _make_event(4000, 6500, "GuardD", "She killed your mother.", style="Default"),
+        _make_event(7000, 9500, "ButlerE", "You should know your own worth better.", style="Default"),
+    ]
+    jsonl_records = [
+        {
+            "stage": "series_bible_loaded",
+            "payload": {
+                "slug": "test_series_court",
+                "characters": {
+                    "LadyA": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                    "MaidB": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                    "GuardD": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                    "LordC": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                    "ButlerE": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                    "RivalF": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                },
+                "relations": {
+                    "LadyA -> MaidB": "Zwrot: 'MaidB / ty' (Pani do służki)",
+                    "GuardD -> LordC": "Zwrot: 'Wasza Cesarska Mość / Panie' (Sługa do Władcy)",
+                    "ButlerE -> RivalF": "Zwrot: 'Pani / Panienko' [reżim: FORMALNY]",
+                },
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 0,
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "actor": "LadyA",
+                "style": "Default",
+                "en_text": en_events[0].text,
+                "telemetry_tag": "[Mówca: LadyA (FEMININE) | Adresat: MaidB (FEMININE)]",
+                "notes_meta": {"a3_tv_hint": "pan/pani (MaidB / ty)"},
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 1,
+            "payload": {
+                "line_id": 1,
+                "start_ms": 4000,
+                "actor": "GuardD",
+                "style": "Default",
+                "en_text": en_events[1].text,
+                "telemetry_tag": "[Mówca: GuardD (MASCULINE) | Adresat: LordC (MASCULINE)]",
+                "notes_meta": {"a3_tv_hint": "pan/pani (Wasza Cesarska Mość / Panie)"},
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 2,
+            "payload": {
+                "line_id": 2,
+                "start_ms": 7000,
+                "actor": "ButlerE",
+                "style": "Default",
+                "en_text": en_events[2].text,
+                "telemetry_tag": "[Mówca: ButlerE (MASCULINE) | Adresat: RivalF (FEMININE)]",
+                "notes_meta": {"a3_tv_hint": "pan/pani (Pani / Panienko)"},
+            },
+        },
+    ]
+
+    res = _write_synthetic_e1_episode(tmp_path, pl_events, en_events, jsonl_records)
+    tv_flags = [f for f in res["amber_flags"] if f["code"] == "TV_REGISTER_DRIFT"]
+    assert len(tv_flags) == 1
+    assert tv_flags[0]["ass_idx"] == 3
+    assert "ButlerE" in tv_flags[0]["snippet"]
