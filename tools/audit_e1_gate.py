@@ -306,7 +306,12 @@ _PL_INFORMAL_TV_RE = re.compile(
     r"możesz|chcesz|musisz|zapominaj|zapomnij|pamiętaj|słuchaj|spójrz|zobacz|powiedz|zrób|"
     r"potrafisz|sądzisz|myślisz|wspominaj|przyzwiesz|sprawisz|zaczekaj|rozumiesz|umiesz|"
     r"znasz|mówisz|robisz|widzisz|słyszysz|wierzysz|boisz|prosisz|każesz|pozwolisz|"
-    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
+    r"spytasz|zniszczysz|uczynisz|pytasz|idziesz|pójdziesz|wrócisz|dajesz|bierzesz|weźmiesz|"
+    r"zostawisz|zobaczysz|pomożesz|szukasz|słuchasz|patrzysz|wybierasz|będziesz|kochasz|powiesz|"
+    r"zrobisz|dostaniesz|znajdziesz|uważasz|czekasz|czujesz|żyjesz|wybaczysz|pamiętasz|zapomnisz|"
+    r"oddasz|dasz|przyjdziesz|odejdziesz|czynisz|"
+    r"przestań|wybacz|chodź|zostań|wróć|daj|weź|sprawdź|"
+    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś|byś))\b",
     re.IGNORECASE,
 )
 _EN_GENERIC_YOU_TV_RE = re.compile(
