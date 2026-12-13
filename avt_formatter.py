@@ -113,7 +113,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     ts_prefix = prefix_match.group(1) if prefix_match else ""
     raw_content = text[len(ts_prefix):].strip()
     orig_break_count = len(re.findall(r"\\N|\\n|\n", raw_content))
-    had_double_n_in_input = r"\NN" in re.sub(r"\{[^}]*\}", "", raw_content)
+    raw_no_tags = re.sub(r"\{[^}]*\}", "", raw_content)
+    had_double_n_in_input = r"\NN" in raw_no_tags
+    input_cap_n_words = frozenset(re.findall(r"\bN[a-ząćęłńóśźż]+\b", raw_no_tags))
 
     def _finalize_split(out_str: str) -> str:
         if not out_str:
@@ -126,7 +128,17 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 seg = re.sub(r"(?:\s*\\N\s*){2,}", r"\\N", seg)
                 seg = re.sub(r"[ \t]+\\N", r"\\N", seg)
                 if not had_double_n_in_input and r"\NN" in seg:
-                    seg = re.sub(r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\NN(?=[a-ząćęłńóśźż])", r"\\N", seg)
+                    def _repair_spurious_double_n(match: re.Match) -> str:
+                        cand_word = match.group(1)
+                        if cand_word in input_cap_n_words:
+                            return match.group(0)
+                        return r"\N" + cand_word[1:]
+
+                    seg = re.sub(
+                        r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\N(N[a-ząćęłńóśźż]+)",
+                        _repair_spurious_double_n,
+                        seg,
+                    )
                 segs[idx_s] = seg
             return "".join(segs)
         return re.sub(r"\n{2,}", "\n", out_str)

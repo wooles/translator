@@ -501,3 +501,22 @@ def test_14x0f_multi_speaker_delimited_tags_treated_as_collective_in_populate_an
     assert healed["has_verified_gender"] is False
     assert "rola zbiorowa" in healed["description"].lower()
     assert healed["aliases"] == [tag]
+
+
+def test_14x0g_avt_formatter_preserves_capital_n_words_after_ass_newline():
+    out_name = split_subtitle_syntactically(
+        "Długie milczenie Nady Lian było karą dla Króla Lata",
+        max_line_len=38,
+        is_ass=True,
+    )
+    assert "Nady" in out_name
+    assert r"\Nady" not in out_name
+    assert all(len(part) <= 38 for part in out_name.split(r"\N"))
+
+    out_comma = split_subtitle_syntactically(
+        "Długie zdanie wprowadzające do wątku, Nieprawda jest trudna do ukrycia.",
+        max_line_len=38,
+        is_ass=True,
+    )
+    assert r"\NNieprawda" in out_comma
+    assert r"\Nieprawda" not in out_comma
