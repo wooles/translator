@@ -3818,6 +3818,13 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
         text,
         flags=re.IGNORECASE,
     )
+    # Standard 13.x-12b: Repair quoted ASS italic/bold formatting tags emitted by F2
+    text = re.sub(
+        r'\{\s*["\']\\?([ib][01])["\']\s*\}',
+        lambda m: "{\\" + m.group(1).lower() + "}",
+        text,
+        flags=re.IGNORECASE,
+    )
     text = re.sub(
         r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
         r"\1\2",
@@ -3877,6 +3884,33 @@ def _guard_f2_silent_lexical_drift(
         return re.findall(r"[a-ząćęłńóśźż0-9]+", cleaned.lower())
 
     if _norm_words(phase1_pl) == _norm_words(candidate_pl):
+        # Standard 13.x-12c: Guard against silent mid-sentence capitalization directly after ',\N'
+        p1_visible = (
+            re.sub(r"\{[^}]*\}", "", str(phase1_pl or ""))
+            .replace(r"\N", " ")
+            .replace(r"\n", " ")
+            .replace(r"\h", " ")
+        )
+        fixed_cap_changed = False
+
+        def _lower_spurious_cap(m: re.Match) -> str:
+            nonlocal fixed_cap_changed
+            cap_tok = m.group(2)
+            if (
+                not re.search(rf"\b{re.escape(cap_tok)}\b", p1_visible)
+                and re.search(rf"\b{re.escape(cap_tok.lower())}\b", p1_visible)
+            ):
+                fixed_cap_changed = True
+                return m.group(1) + cap_tok[0].lower() + cap_tok[1:]
+            return m.group(0)
+
+        fixed_candidate = re.sub(
+            r"(,\s*\\N\s*)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]*)",
+            _lower_spurious_cap,
+            candidate_pl,
+        )
+        if fixed_cap_changed:
+            return fixed_candidate, "post_f2:silent_mid_sentence_cap_revert"
         return candidate_pl, None
     return sanitize_sub_text(phase1_pl), "post_f2:silent_drift_revert"
 

@@ -5,6 +5,10 @@ Regression tests for Standard 13.x-12 (12a -> 12b+12c).
 """
 
 from series_memory import SeriesBible
+from translator import (
+    _guard_f2_silent_lexical_drift,
+    sanitize_sub_text,
+)
 
 
 def test_13x12a_bare_alias_verbatim_in_en_is_never_overwritten_by_different_canon(tmp_path):
@@ -59,3 +63,30 @@ def test_13x12a_honorific_alias_in_en_still_normalizes_to_canonical_declension(t
         characters=bible.data["characters"],
     )
     assert out == "Może pójdę z HeroNickiem."
+
+
+def test_13x12b_sanitize_sub_text_repairs_quoted_ass_tags_and_deduplicates():
+    assert sanitize_sub_text('Nic nie dało, {"i1"}sygnał{"i0"}!') == r"Nic nie dało, {\i1}sygnał{\i0}!"
+    assert sanitize_sub_text(r'{\i1}{"i1"}Hasło, hasło,{"i0"}{\i0}') == r"{\i1}Hasło, hasło,{\i0}"
+    assert sanitize_sub_text("{'b1'}Uwaga{'b0'}") == r"{\b1}Uwaga{\b0}"
+
+
+def test_13x12c_silent_f2_drift_guard_lowers_spurious_cap_after_comma_newline_and_preserves_proper_noun():
+    # Silent capitalization directly after ',\N' with changes_made=None -> lowered
+    p1 = r"Jestem tylko staruszkiem,\Nktóry pilnuje domu."
+    cand_bad = r"Jestem tylko staruszkiem,\NKtóry pilnuje domu."
+    out_fixed, tag_fixed = _guard_f2_silent_lexical_drift(p1, cand_bad, changes_made=None)
+    assert out_fixed == r"Jestem tylko staruszkiem,\Nktóry pilnuje domu."
+    assert tag_fixed == "post_f2:silent_mid_sentence_cap_revert"
+
+    # Proper noun capitalized in phase1_pl -> preserved untouched
+    p1_prop = "Słuchaj uważnie, Marku."
+    cand_prop = r"Słuchaj uważnie,\NMarku."
+    out_prop, tag_prop = _guard_f2_silent_lexical_drift(p1_prop, cand_prop, changes_made=None)
+    assert out_prop == r"Słuchaj uważnie,\NMarku."
+    assert tag_prop is None
+
+    # Explicit changes_made -> not overridden
+    out_exp, tag_exp = _guard_f2_silent_lexical_drift(p1, cand_bad, changes_made="Korekta")
+    assert out_exp == cand_bad
+    assert tag_exp is None
