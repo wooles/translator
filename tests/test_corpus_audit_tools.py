@@ -374,3 +374,91 @@ def test_corpus_audit_e1_regex_stress_and_markdown_report_generation(tmp_path):
     md_text = report_md.read_text(encoding="utf-8")
     assert "# Raport Audytu Kodu Potoku AVT na Korpusie" in md_text
     assert "ACTOR_TAG_UNHANDLED_MULTI" in md_text
+
+
+def test_corpus_extract_timeout_logs_status_timeout_cleans_partial_and_continues(tmp_path, monkeypatch):
+    idx_path = tmp_path / "corpus_index.jsonl"
+    out_dir = tmp_path / "extracted"
+    mkv1 = tmp_path / "slow_ep1.mkv"
+    mkv2 = tmp_path / "fast_ep2.mkv"
+    ext_pl1 = tmp_path / "slow_ep1.ass"
+    ext_pl2 = tmp_path / "fast_ep2.ass"
+    mkv1.write_bytes(b"mkv1")
+    mkv2.write_bytes(b"mkv2")
+    ext_pl1.write_text("[Script Info]\n", encoding="utf-8")
+    ext_pl2.write_text("[Script Info]\n", encoding="utf-8")
+
+    records = [
+        {
+            "record_key": str(mkv1).lower(),
+            "episode_id": "slow00000001",
+            "series_id": "ser_t0000001",
+            "series_folder": "SeriesTimeout",
+            "video_path": str(mkv1),
+            "video_ext": ".mkv",
+            "ext_pl_path": str(ext_pl1),
+            "ext_en_path": None,
+            "pattern": "EXT_PL_PLUS_MKV_ENG",
+            "mkv_eng_track": {"index": 2, "sub_order": 0, "codec_name": "ass", "language": "eng", "title": "English", "forced": 0},
+            "mkv_pol_track": None,
+        },
+        {
+            "record_key": str(mkv2).lower(),
+            "episode_id": "fast00000002",
+            "series_id": "ser_t0000001",
+            "series_folder": "SeriesTimeout",
+            "video_path": str(mkv2),
+            "video_ext": ".mkv",
+            "ext_pl_path": str(ext_pl2),
+            "ext_en_path": None,
+            "pattern": "EXT_PL_PLUS_MKV_ENG",
+            "mkv_eng_track": {"index": 2, "sub_order": 0, "codec_name": "ass", "language": "eng", "title": "English", "forced": 0},
+            "mkv_pol_track": None,
+        },
+    ]
+    idx_path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+    partial_file_ref = {}
+
+    def _fake_run(cmd, **kwargs):
+        exe = str(cmd[0])
+        if "mkvmerge" in exe:
+            payload = {
+                "tracks": [
+                    {"id": 5, "type": "subtitles", "codec": "SubStationAlpha", "properties": {"codec_id": "S_TEXT/ASS", "language": "eng", "language_ietf": "und", "track_name": "English", "forced_track": False}},
+                ]
+            }
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        if "mkvextract" in exe:
+            mkv_name = Path(cmd[2]).name
+            _, target = cmd[3].split(":", 1)
+            tp = Path(target)
+            tp.parent.mkdir(parents=True, exist_ok=True)
+            if mkv_name == "slow_ep1.mkv":
+                # Simulate empty 0 B partial file left behind on timeout
+                tp.write_bytes(b"")
+                partial_file_ref["slow"] = tp
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=300)
+            tp.write_text("[Script Info]\nDialogue: ok\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    st = corpus_extract.run_corpus_extraction(
+        index_path=idx_path,
+        out_dir=out_dir,
+        mode="pairs",
+        workers=1,
+        resume=False,
+        mkvmerge_bin="fake_mkvmerge",
+        mkvextract_bin="fake_mkvextract",
+        ffmpeg_bin="fake_ffmpeg",
+    )
+    assert st["timeouts"] == 1
+    assert st["errors"] == 1
+    assert st["extracted_ok"] == 1
+    assert not partial_file_ref["slow"].exists()
+
+    state_rows = [json.loads(l) for l in (out_dir / "extract_state.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert [r["status"] for r in state_rows] == ["timeout", "ok"]

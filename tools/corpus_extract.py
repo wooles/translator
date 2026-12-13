@@ -26,7 +26,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 _TOOLS_DIR = str(Path(__file__).resolve().parent)
 if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
-from corpus_index import select_best_subtitle_track
+from corpus_index import (
+    _BITMAP_SUB_CODECS,
+    _TEXT_SUB_CODECS,
+    _is_forced_or_non_dialogue_track,
+    select_best_subtitle_track,
+)
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -139,8 +144,8 @@ def build_extraction_plan(
 def _probe_mkvmerge_sub_tracks(
     mkv_path: Path,
     mkvmerge_bin: str,
-    timeout_s: int = 30,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    timeout_s: int = 60,
+) -> Tuple[List[Dict[str, Any]], Optional[str], bool]:
     try:
         proc = subprocess.run(
             [mkvmerge_bin, "-J", str(mkv_path)],
@@ -150,16 +155,18 @@ def _probe_mkvmerge_sub_tracks(
             errors="replace",
             timeout=timeout_s,
         )
+    except subprocess.TimeoutExpired as exc:
+        return [], f"TimeoutExpired(mkvmerge>{timeout_s}s): {exc}", True
     except Exception as exc:
-        return [], f"{type(exc).__name__}: {exc}"
+        return [], f"{type(exc).__name__}: {exc}", False
 
     if proc.returncode != 0:
-        return [], f"mkvmerge exit_code={proc.returncode}: {(proc.stderr or proc.stdout or '').strip()[:200]}"
+        return [], f"mkvmerge exit_code={proc.returncode}: {(proc.stderr or proc.stdout or '').strip()[:200]}", False
 
     try:
         payload = json.loads(proc.stdout or "{}")
     except json.JSONDecodeError as exc:
-        return [], f"JSONDecodeError: {exc}"
+        return [], f"JSONDecodeError: {exc}", False
 
     sub_tracks: List[Dict[str, Any]] = []
     for sub_order, tr in enumerate(t for t in (payload.get("tracks") or []) if t.get("type") == "subtitles"):
@@ -168,7 +175,13 @@ def _probe_mkvmerge_sub_tracks(
         codec_norm = "ass" if ("ass" in codec_id or "ssa" in codec_id) else (
             "subrip" if ("utf8" in codec_id or "srt" in codec_id or "subrip" in codec_id) else codec_id
         )
-        lang_val = str(props.get("language_ietf") or props.get("language") or "").strip().lower()
+        raw_lang_iso = str(props.get("language") or "").strip().lower()
+        raw_lang_ietf = str(props.get("language_ietf") or "").strip().lower()
+        lang_val = (
+            raw_lang_iso
+            if (raw_lang_iso and raw_lang_iso != "und")
+            else (raw_lang_ietf if (raw_lang_ietf and raw_lang_ietf != "und") else (raw_lang_iso or raw_lang_ietf))
+        )
         if lang_val.startswith("en"):
             lang_norm = "eng"
         elif lang_val.startswith("pl"):
@@ -183,7 +196,7 @@ def _probe_mkvmerge_sub_tracks(
             "title": str(props.get("track_name") or "").strip(),
             "forced": 1 if props.get("forced_track") else 0,
         })
-    return sub_tracks, None
+    return sub_tracks, None, False
 
 
 def _match_mkvmerge_track_id(
@@ -194,9 +207,15 @@ def _match_mkvmerge_track_id(
     target_iso = planned_track.get("target_lang_iso", "eng")
     if isinstance(sub_order, int) and 0 <= sub_order < len(mkvmerge_subs):
         cand = mkvmerge_subs[sub_order]
-        if cand.get("mkv_track_id") is not None:
+        cand_codec = str(cand.get("codec_name") or "").strip().lower()
+        if (
+            cand.get("mkv_track_id") is not None
+            and cand_codec not in _BITMAP_SUB_CODECS
+            and (not cand_codec or cand_codec in _TEXT_SUB_CODECS)
+            and not _is_forced_or_non_dialogue_track(cand)
+        ):
             cand_lang = str(cand.get("language") or "")
-            if not cand_lang or cand_lang == target_iso or cand_lang == planned_track.get("language"):
+            if cand_lang == target_iso or (cand_lang and cand_lang == planned_track.get("language")) or not cand_lang:
                 return int(cand["mkv_track_id"])
     best, _ = select_best_subtitle_track(mkvmerge_subs, target_iso)
     if best is not None and best.get("mkv_track_id") is not None:
@@ -204,22 +223,46 @@ def _match_mkvmerge_track_id(
     return None
 
 
+def _cleanup_partial_outputs(plan: Dict[str, Any], only_zero_bytes: bool = False) -> None:
+    """Removes empty or partial output files produced by a failed or timed-out extraction."""
+    for tr in plan.get("tracks") or []:
+        op = Path(tr["out_path"])
+        try:
+            if op.exists():
+                if not only_zero_bytes or op.stat().st_size <= 0:
+                    op.unlink()
+        except OSError:
+            pass
+
+
+def _verify_nonempty_outputs(plan: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    for tr in plan.get("tracks") or []:
+        op = Path(tr["out_path"])
+        if not op.exists():
+            return False, f"Missing extracted output file: {op.name}"
+        if op.stat().st_size <= 0:
+            _cleanup_partial_outputs(plan, only_zero_bytes=True)
+            return False, f"Empty (0 B) extracted output file cleaned: {op.name}"
+    return True, None
+
+
 def _extract_plan_with_mkvextract(
     plan: Dict[str, Any],
     mkvmerge_bin: str,
     mkvextract_bin: str,
-    timeout_s: int = 120,
-) -> Tuple[bool, Optional[str]]:
+    timeout_s: int = 300,
+    probe_timeout_s: int = 60,
+) -> Tuple[bool, Optional[str], bool]:
     mkv_path = Path(plan["video_path"])
-    mkvmerge_subs, err = _probe_mkvmerge_sub_tracks(mkv_path, mkvmerge_bin)
+    mkvmerge_subs, err, timed_out = _probe_mkvmerge_sub_tracks(mkv_path, mkvmerge_bin, timeout_s=probe_timeout_s)
     if err or not mkvmerge_subs:
-        return False, err or "No subtitle tracks reported by mkvmerge"
+        return False, err or "No subtitle tracks reported by mkvmerge", timed_out
 
     track_args: List[str] = []
     for tr in plan["tracks"]:
         tid = _match_mkvmerge_track_id(tr, mkvmerge_subs)
         if tid is None:
-            return False, f"Could not resolve mkvmerge track_id for {tr['lang_key']}"
+            return False, f"Could not resolve mkvmerge track_id for {tr['lang_key']}", False
         out_p = Path(tr["out_path"])
         out_p.parent.mkdir(parents=True, exist_ok=True)
         track_args.append(f"{tid}:{out_p}")
@@ -234,24 +277,34 @@ def _extract_plan_with_mkvextract(
             errors="replace",
             timeout=timeout_s,
         )
+    except subprocess.TimeoutExpired as exc:
+        _cleanup_partial_outputs(plan, only_zero_bytes=False)
+        return False, f"TimeoutExpired(mkvextract>{timeout_s}s): {exc}", True
     except Exception as exc:
-        return False, f"{type(exc).__name__}: {exc}"
+        _cleanup_partial_outputs(plan, only_zero_bytes=False)
+        return False, f"{type(exc).__name__}: {exc}", False
 
     if proc.returncode != 0:
-        return False, f"mkvextract exit_code={proc.returncode}: {(proc.stderr or proc.stdout or '').strip()[:240]}"
-    return True, None
+        _cleanup_partial_outputs(plan, only_zero_bytes=False)
+        return False, f"mkvextract exit_code={proc.returncode}: {(proc.stderr or proc.stdout or '').strip()[:240]}", False
+
+    ok_files, file_err = _verify_nonempty_outputs(plan)
+    if not ok_files:
+        return False, file_err, False
+    return True, None, False
 
 
 def _extract_plan_with_ffmpeg(
     plan: Dict[str, Any],
     ffmpeg_bin: str,
-    timeout_s: int = 120,
-) -> Tuple[bool, Optional[str]]:
+    timeout_s: int = 300,
+) -> Tuple[bool, Optional[str], bool]:
     mkv_path = Path(plan["video_path"])
     for tr in plan["tracks"]:
         stream_idx = tr.get("ffprobe_index")
         if stream_idx is None:
-            return False, f"Missing ffprobe stream index for {tr['lang_key']}"
+            _cleanup_partial_outputs(plan, only_zero_bytes=False)
+            return False, f"Missing ffprobe stream index for {tr['lang_key']}", False
         out_p = Path(tr["out_path"])
         out_p.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
@@ -277,11 +330,20 @@ def _extract_plan_with_ffmpeg(
                 errors="replace",
                 timeout=timeout_s,
             )
+        except subprocess.TimeoutExpired as exc:
+            _cleanup_partial_outputs(plan, only_zero_bytes=False)
+            return False, f"TimeoutExpired(ffmpeg>{timeout_s}s): {exc}", True
         except Exception as exc:
-            return False, f"{type(exc).__name__}: {exc}"
+            _cleanup_partial_outputs(plan, only_zero_bytes=False)
+            return False, f"{type(exc).__name__}: {exc}", False
         if proc.returncode != 0:
-            return False, f"ffmpeg exit_code={proc.returncode}: {(proc.stderr or '').strip()[:240]}"
-    return True, None
+            _cleanup_partial_outputs(plan, only_zero_bytes=False)
+            return False, f"ffmpeg exit_code={proc.returncode}: {(proc.stderr or '').strip()[:240]}", False
+
+    ok_files, file_err = _verify_nonempty_outputs(plan)
+    if not ok_files:
+        return False, file_err, False
+    return True, None, False
 
 
 def _load_extract_state(state_path: Path) -> Dict[str, Dict[str, Any]]:
@@ -346,12 +408,14 @@ def run_corpus_extraction(
         plans = plans[:limit]
 
     state_lock = threading.Lock()
+    state_writes = 0
     stats = {
         "mode": mode,
         "planned": len(plans),
         "extracted_ok": 0,
         "skipped_resume": 0,
         "errors": 0,
+        "timeouts": 0,
         "state_path": str(state_path),
         "out_dir": str(out_resolved),
     }
@@ -367,6 +431,7 @@ def run_corpus_extraction(
         return True
 
     def _run_one(plan: Dict[str, Any]) -> Dict[str, Any]:
+        nonlocal state_writes
         st_time = time.monotonic()
         if resume and _is_already_extracted(plan):
             out_by_lang = {tr["lang_key"]: tr["out_path"] for tr in plan["tracks"]}
@@ -386,20 +451,25 @@ def run_corpus_extraction(
 
         ok = False
         err: Optional[str] = None
+        timed_out = False
         engine_used = "none"
 
         if eff_mkvmerge and eff_mkvextract:
             engine_used = "mkvextract"
-            ok, err = _extract_plan_with_mkvextract(plan, eff_mkvmerge, eff_mkvextract)
-            if not ok and eff_ffmpeg:
+            ok, err, timed_out = _extract_plan_with_mkvextract(plan, eff_mkvmerge, eff_mkvextract)
+            if not ok and not timed_out and eff_ffmpeg:
                 engine_used = "ffmpeg_fallback"
-                ok, err = _extract_plan_with_ffmpeg(plan, eff_ffmpeg)
+                ok, err, timed_out = _extract_plan_with_ffmpeg(plan, eff_ffmpeg)
         elif eff_ffmpeg:
             engine_used = "ffmpeg"
-            ok, err = _extract_plan_with_ffmpeg(plan, eff_ffmpeg)
+            ok, err, timed_out = _extract_plan_with_ffmpeg(plan, eff_ffmpeg)
         else:
             err = "Neither mkvextract/mkvmerge nor ffmpeg is available."
 
+        if not ok:
+            _cleanup_partial_outputs(plan, only_zero_bytes=False)
+
+        status_str = "ok" if ok else ("timeout" if timed_out else "error")
         out_by_lang = {tr["lang_key"]: tr["out_path"] for tr in plan["tracks"]}
         result_rec = {
             "record_key": plan["record_key"],
@@ -407,7 +477,7 @@ def run_corpus_extraction(
             "series_id": plan["series_id"],
             "series_folder": plan["series_folder"],
             "pattern": plan["pattern"],
-            "status": "ok" if ok else "error",
+            "status": status_str,
             "engine": engine_used,
             "en_path": out_by_lang.get("en") or plan.get("ext_en_path"),
             "pl_path": out_by_lang.get("pl") or plan.get("ext_pl_path"),
@@ -417,6 +487,10 @@ def run_corpus_extraction(
         with state_lock:
             with state_path.open("a", encoding="utf-8", newline="\n") as sfh:
                 sfh.write(json.dumps(result_rec, ensure_ascii=False) + "\n")
+                sfh.flush()
+                state_writes += 1
+                if state_writes % 10 == 0:
+                    os.fsync(sfh.fileno())
         return result_rec
 
     done_counter = 0
@@ -431,14 +505,24 @@ def run_corpus_extraction(
             stats["extracted_ok"] += 1
         elif st == "skipped":
             stats["skipped_resume"] += 1
+        elif st == "timeout":
+            stats["timeouts"] += 1
+            stats["errors"] += 1
         else:
             stats["errors"] += 1
-        if done_counter % 25 == 0 or done_counter == total_plans:
+        if done_counter % 10 == 0 or done_counter == total_plans:
             elapsed = time.monotonic() - t0
-            avg = elapsed / max(1, done_counter)
+            worked = stats["extracted_ok"] + stats["errors"]
+            avg = elapsed / worked if worked > 0 else (elapsed / max(1, done_counter))
+            remaining = max(0, total_plans - done_counter)
+            eta_s = int(remaining * avg) if worked > 0 else 0
+            eta_h = eta_s // 3600
+            eta_m = (eta_s % 3600) // 60
             print(
-                f"  [extract] {done_counter}/{total_plans} | ok={stats['extracted_ok']} "
-                f"| resumed={stats['skipped_resume']} | err={stats['errors']} | avg={avg:.2f}s/file"
+                f"[EXTRACT] {done_counter}/{total_plans} "
+                f"(ok={stats['extracted_ok']}, err={stats['errors']}, skipped={stats['skipped_resume']}, "
+                f"avg={avg:.1f}s/file, ETA={eta_h}h {eta_m}m)",
+                flush=True,
             )
 
     if max_workers == 1:
@@ -475,7 +559,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(
         f"CORPUS EXTRACT DONE: mode={stats['mode']} | planned={stats['planned']} | "
         f"ok={stats['extracted_ok']} | resumed={stats['skipped_resume']} | "
-        f"errors={stats['errors']} | elapsed={stats['elapsed_seconds']}s"
+        f"errors={stats['errors']} (timeouts={stats['timeouts']}) | elapsed={stats['elapsed_seconds']}s",
+        flush=True,
     )
     return 0 if stats["errors"] == 0 else 1
 
