@@ -798,6 +798,21 @@ def _is_possessive_kinship_label(name: str) -> bool:
     return False
 
 
+def _is_multi_speaker_delimited_tag(tag: str) -> bool:
+    """
+    Returns True when an actor label explicitly joins multiple speakers using
+    multi-speaker delimiters (';', '&', or '+'), excluding commas used in surname-first forms.
+    """
+    if not tag or not isinstance(tag, str):
+        return False
+    stripped = tag.strip()
+    if not any(sep in stripped for sep in (";", "&", "+")):
+        return False
+    parts = [p.strip() for p in re.split(r"\s*[;&+]\s*", stripped) if p.strip()]
+    alpha_parts = [p for p in parts if any(c.isalpha() for c in p)]
+    return len(alpha_parts) >= 2
+
+
 def resolve_possessive_relation_gender(
     name: str,
     dialogue_context: Optional[str] = None,
@@ -7735,7 +7750,11 @@ class SeriesBible:
                 if "->" in ch_k:
                     continue
                 cl_k = extract_clean_speaker_name(ch_k).strip()
-                if _extract_age_variant_base(ch_k) is not None or _is_possessive_kinship_label(cl_k):
+                if (
+                    _extract_age_variant_base(ch_k) is not None
+                    or _is_possessive_kinship_label(cl_k)
+                    or _is_multi_speaker_delimited_tag(ch_k)
+                ):
                     continue
                 toks = cl_k.split()
                 if toks:
@@ -7767,6 +7786,19 @@ class SeriesBible:
                 if not isinstance(c_val, dict):
                     c_val = {"description": str(c_val)}
                     self.data["characters"][char_name] = c_val
+
+                # Standard 14.x-0f-2: Force multi-speaker delimited actor tags (;, &, +) to collective UNKNOWN/P2 in RAM
+                if _is_multi_speaker_delimited_tag(char_name):
+                    c_val["name"] = char_name
+                    c_val["gender"] = "UNKNOWN"
+                    c_val["grammatical_gender"] = "UNKNOWN"
+                    c_val["confidence"] = 0.50
+                    c_val["priority"] = "P2"
+                    c_val["has_verified_gender"] = False
+                    c_val["description"] = "Rola zbiorowa / orszak / tło"
+                    c_val["aliases"] = [char_name]
+                    c_val["entity_category"] = EntityCategory.ANTHROPONYM.value
+                    continue
 
                 desc = c_val.get("description", "")
                 clean_c = extract_clean_speaker_name(char_name).strip()
@@ -8737,8 +8769,9 @@ class SeriesBible:
                     continue
                 if clean_tag.lower() in COLLECTIVE_LABELS or (len(clean_tag.split()) == 1 and clean_tag[0].islower()):
                     continue
+                is_multi_delim = _is_multi_speaker_delimited_tag(clean_tag)
                 if clean_tag in chars and isinstance(chars[clean_tag], dict):
-                    if str(chars[clean_tag].get("gender") or "").upper() in ("MALE", "FEMALE"):
+                    if not is_multi_delim and str(chars[clean_tag].get("gender") or "").upper() in ("MALE", "FEMALE"):
                         continue
 
                 # Operacja 2B.1 (FIX-A.1a): Normalizacja technicznych sufiksów stanu/formy aktora ASS
@@ -8761,36 +8794,37 @@ class SeriesBible:
                         continue
 
                 # Operacja 2B.2: Blokada tworzenia duplikatów P2 dla aliasów i nazw postaci P0/P1
-                existing_rec = self.resolve_character_record(clean_tag)
-                if existing_rec is not None and (
-                    existing_rec.get("has_verified_gender")
-                    or (
-                        existing_rec.get("priority") in ("P0", "P1")
-                        and str(existing_rec.get("gender") or "").upper() in ("MALE", "FEMALE")
-                    )
-                ):
-                    continue
+                if not is_multi_delim:
+                    existing_rec = self.resolve_character_record(clean_tag)
+                    if existing_rec is not None and (
+                        existing_rec.get("has_verified_gender")
+                        or (
+                            existing_rec.get("priority") in ("P0", "P1")
+                            and str(existing_rec.get("gender") or "").upper() in ("MALE", "FEMALE")
+                        )
+                    ):
+                        continue
 
-                clean_tag_low = clean_tag.lower()
-                clean_tag_norm = normalize_ascii_diacritics(clean_tag_low)
-                is_alias_of_existing = False
-                for c_k, c_v in chars.items():
-                    if c_k == clean_tag:
-                        continue
-                    if "->" in c_k or not isinstance(c_v, dict):
-                        continue
-                    if c_k.lower() == clean_tag_low or normalize_ascii_diacritics(c_k.lower()) == clean_tag_norm:
-                        is_alias_of_existing = True
-                        break
-                    for al in c_v.get("aliases", []):
-                        al_low = str(al).lower()
-                        if al_low == clean_tag_low or normalize_ascii_diacritics(al_low) == clean_tag_norm:
+                    clean_tag_low = clean_tag.lower()
+                    clean_tag_norm = normalize_ascii_diacritics(clean_tag_low)
+                    is_alias_of_existing = False
+                    for c_k, c_v in chars.items():
+                        if c_k == clean_tag:
+                            continue
+                        if "->" in c_k or not isinstance(c_v, dict):
+                            continue
+                        if c_k.lower() == clean_tag_low or normalize_ascii_diacritics(c_k.lower()) == clean_tag_norm:
                             is_alias_of_existing = True
                             break
+                        for al in c_v.get("aliases", []):
+                            al_low = str(al).lower()
+                            if al_low == clean_tag_low or normalize_ascii_diacritics(al_low) == clean_tag_norm:
+                                is_alias_of_existing = True
+                                break
+                        if is_alias_of_existing:
+                            break
                     if is_alias_of_existing:
-                        break
-                if is_alias_of_existing:
-                    continue
+                        continue
 
                 masculine_lexicon = SECONDARY_LEXICAL_MALE_NOUNS - EPISODIC_MARTIAL_ROLES
                 feminine_lexicon = SECONDARY_LEXICAL_FEMALE_NOUNS
@@ -8805,12 +8839,25 @@ class SeriesBible:
                     existing_aliases.append(clean_tag)
 
                 is_collective_tag = (
-                    clean_tag.lower() in SECONDARY_COLLECTIVE_ROLES
+                    is_multi_delim
+                    or clean_tag.lower() in SECONDARY_COLLECTIVE_ROLES
                     or bool(tag_words & SECONDARY_COLLECTIVE_ROLES)
                     or any(r in clean_tag.lower() for r in SECONDARY_COLLECTIVE_ROLES)
                 )
 
-                if explicit_g in ("MALE", "FEMALE"):
+                if is_collective_tag:
+                    chars[clean_tag] = {
+                        "name": clean_tag,
+                        "gender": "UNKNOWN",
+                        "grammatical_gender": "UNKNOWN",
+                        "confidence": 0.50,
+                        "priority": "P2",
+                        "has_verified_gender": False,
+                        "aliases": [clean_tag],
+                        "description": "Rola zbiorowa / orszak / tło",
+                        "entity_category": "ANTHROPONYM"
+                    }
+                elif explicit_g in ("MALE", "FEMALE"):
                     chars[clean_tag] = {
                         "name": clean_tag,
                         "gender": explicit_g,
@@ -8820,18 +8867,6 @@ class SeriesBible:
                         "has_verified_gender": False,
                         "aliases": existing_aliases,
                         "description": "Postać drugoplanowa",
-                        "entity_category": "ANTHROPONYM"
-                    }
-                elif is_collective_tag:
-                    chars[clean_tag] = {
-                        "name": clean_tag,
-                        "gender": "UNKNOWN",
-                        "grammatical_gender": "UNKNOWN",
-                        "confidence": 0.50,
-                        "priority": "P2",
-                        "has_verified_gender": False,
-                        "aliases": existing_aliases,
-                        "description": "Rola zbiorowa / orszak / tło",
                         "entity_category": "ANTHROPONYM"
                     }
                 elif tag_words & masculine_lexicon:

@@ -17,7 +17,12 @@ if _TOOLS_DIR not in sys.path:
 
 from audit_e1_gate import _PL_FORMAL_TV_RE, _PL_INFORMAL_TV_RE, evaluate_episode_e1
 from avt_formatter import _is_proper_name_pair_split, split_subtitle_syntactically
-from series_memory import EntityCategory, SeriesBible, generate_polish_name_declension
+from series_memory import (
+    EntityCategory,
+    SeriesBible,
+    _is_multi_speaker_delimited_tag,
+    generate_polish_name_declension,
+)
 from translator import (
     MultimodalTranslator,
     _extract_tv_directive_from_desc,
@@ -451,3 +456,48 @@ def test_14x0f_number_2p_mismatch_downgrades_to_info_in_polylogue_and_stays_ambe
     assert res_dyad["status"] == "AMBER-SPOT"
     assert res_dyad["exit_code"] == 2
     assert not [f for f in res_dyad.get("info_flags", []) if f.get("code") == "NUMBER_2P_MISMATCH_POLYLOGUE"]
+
+
+def test_14x0f_multi_speaker_delimited_tags_treated_as_collective_in_populate_and_ram_sanitize(tmp_path):
+    assert _is_multi_speaker_delimited_tag("OsobaA; OsobaB; OsobaC") is True
+    assert _is_multi_speaker_delimited_tag("OsobaA & OsobaB") is True
+    assert _is_multi_speaker_delimited_tag("OsobaA + OsobaB") is True
+    assert _is_multi_speaker_delimited_tag("OsobaA") is False
+    assert _is_multi_speaker_delimited_tag("Kowalski, Jan") is False
+
+    bible = SeriesBible(series_name="SynthMultiSpeaker14x0f", db_path=str(tmp_path / "synth_14x0f_bible.json"))
+    tag = "OsobaA; OsobaB; OsobaC"
+    bible.populate_secondary_actor_tags([tag])
+
+    rec = bible.data["characters"][tag]
+    assert rec["gender"] == "UNKNOWN"
+    assert rec["grammatical_gender"] == "UNKNOWN"
+    assert rec["priority"] == "P2"
+    assert rec["has_verified_gender"] is False
+    assert "rola zbiorowa" in rec["description"].lower()
+    assert rec["aliases"] == [tag]
+
+    # Audio F0 must NOT promote collective multi-speaker tag
+    assert bible.update_character_gender_from_audio(tag, "FEMALE", source_label="f0_audio") is False
+    assert bible.data["characters"][tag]["gender"] == "UNKNOWN"
+
+    # RAM sanitizer must heal corrupted multi-speaker entry mistakenly stored as FEMALE/P1
+    bible.data["characters"][tag] = {
+        "name": tag,
+        "gender": "FEMALE",
+        "grammatical_gender": "FEMININE",
+        "confidence": 0.80,
+        "priority": "P1",
+        "has_verified_gender": False,
+        "description": "KOBIETA (f0_audio)",
+        "aliases": [tag, "OsobaA", "OsobaB"],
+        "entity_category": EntityCategory.ANTHROPONYM.value,
+    }
+    bible._sanitize_loaded_bible_in_ram()
+    healed = bible.data["characters"][tag]
+    assert healed["gender"] == "UNKNOWN"
+    assert healed["grammatical_gender"] == "UNKNOWN"
+    assert healed["priority"] == "P2"
+    assert healed["has_verified_gender"] is False
+    assert "rola zbiorowa" in healed["description"].lower()
+    assert healed["aliases"] == [tag]
