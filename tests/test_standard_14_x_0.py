@@ -365,3 +365,89 @@ def test_14x0e_audit_e1_gate_excludes_locked_verbatim_catchphrases_from_en_leak_
     res_clean = evaluate_episode_e1(events_path=events_path, pl_path=pl_subs_clean_path, en_path=en_path)
     assert not [f for f in res_clean["red_flags"] if f.get("code") == "EN_LEAK"]
     assert len(res_clean["red_flags"]) == 0
+
+
+def test_14x0f_number_2p_mismatch_downgrades_to_info_in_polylogue_and_stays_amber_in_dyad(tmp_path):
+    # Case 1: POLYLOGUE (n=7) with 2P plural form while scene_discourse says SINGULAR -> [INFO], GREEN (exit_code=0)
+    en_poly = tmp_path / "poly_14x0f.en.ass"
+    pl_poly = tmp_path / "poly_14x0f.pl.ass"
+    ev_poly = tmp_path / "poly_14x0f_events.jsonl"
+
+    s_en = pysubs2.SSAFile()
+    s_en.append(pysubs2.SSAEvent(start=1000, end=3500, style="Default", name="SpeakerA", text="You can lock it from inside."))
+    s_en.save(str(en_poly))
+
+    s_pl = pysubs2.SSAFile()
+    s_pl.append(pysubs2.SSAEvent(start=1000, end=3500, style="Default", name="SpeakerA", text="Możecie zamknąć od środka."))
+    s_pl.save(str(pl_poly))
+
+    poly_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_poly)}, "models": {"f1": "gemini-4-hydrogen"}}},
+        {
+            "stage": "scene_discourse",
+            "payload": {
+                "turns": [
+                    "<SpeakerTurn speaker='SpeakerA' events=1 duration=2500ms target='SpeakerB' gender='FEMALE' conf=0.95 number='SINGULAR' plural=False lock=False male_in_scene=True group_gender='VIRILE' you_group='VIRILE'>"
+                ]
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "end_ms": 3500,
+                "actor": "SpeakerA",
+                "en_text": "You can lock it from inside.",
+                "jp_audio": "",
+                "telemetry_tag": "[Mówca: SpeakerA (FEMALE) | Adresat: SpeakerB (FEMALE) | Scena: POLYLOGUE (n=7)]",
+                "notes_meta": {"obs13c_target_conf": 0.95},
+                "linter_pl": "Możecie zamknąć od środka.",
+            },
+        },
+    ]
+    ev_poly.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in poly_records) + "\n", encoding="utf-8")
+
+    res_poly = evaluate_episode_e1(events_path=ev_poly, pl_path=pl_poly, en_path=en_poly)
+    assert res_poly["amber_flags"] == []
+    assert res_poly["status"] == "GREEN"
+    assert res_poly["exit_code"] == 0
+    info_poly = [f for f in res_poly.get("info_flags", []) if f.get("code") == "NUMBER_2P_MISMATCH_POLYLOGUE"]
+    assert len(info_poly) == 1
+    assert "'Możecie'" in info_poly[0]["snippet"]
+
+    # Case 2: DYAD (n=2) with 2P plural form while scene_discourse says SINGULAR -> stays AMBER-SPOT (exit_code=2)
+    ev_dyad = tmp_path / "dyad_14x0f_events.jsonl"
+    dyad_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_poly)}, "models": {"f1": "gemini-4-hydrogen"}}},
+        {
+            "stage": "scene_discourse",
+            "payload": {
+                "turns": [
+                    "<SpeakerTurn speaker='SpeakerA' events=1 duration=2500ms target='SpeakerB' gender='FEMALE' conf=0.95 number='SINGULAR' plural=False lock=False male_in_scene=True group_gender='VIRILE' you_group='VIRILE'>"
+                ]
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "end_ms": 3500,
+                "actor": "SpeakerA",
+                "en_text": "You can lock it from inside.",
+                "jp_audio": "",
+                "telemetry_tag": "[Mówca: SpeakerA (FEMALE) | Adresat: SpeakerB (FEMALE) | Scena: DYAD (n=2)]",
+                "notes_meta": {"obs13c_target_conf": 0.95},
+                "linter_pl": "Możecie zamknąć od środka.",
+            },
+        },
+    ]
+    ev_dyad.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in dyad_records) + "\n", encoding="utf-8")
+
+    res_dyad = evaluate_episode_e1(events_path=ev_dyad, pl_path=pl_poly, en_path=en_poly)
+    amber_dyad = [f for f in res_dyad["amber_flags"] if f.get("code") == "NUMBER_2P_MISMATCH"]
+    assert len(amber_dyad) == 1
+    assert res_dyad["status"] == "AMBER-SPOT"
+    assert res_dyad["exit_code"] == 2
+    assert not [f for f in res_dyad.get("info_flags", []) if f.get("code") == "NUMBER_2P_MISMATCH_POLYLOGUE"]

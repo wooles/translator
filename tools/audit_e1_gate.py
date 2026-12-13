@@ -328,6 +328,7 @@ _EN_2P_OR_IMP_TV_RE = re.compile(
     r"\b(?:you|your|yours|yourself|yourselves|you['’](?:re|ve|d|ll)|don['’]t\s+forget|remember|listen|look|wait|stop|please)\b",
     re.IGNORECASE,
 )
+_POLYLOGUE_SIZE_RE = re.compile(r"\bPOLYLOGUE\s*\(\s*n\s*=\s*(\d+)\s*\)", re.IGNORECASE)
 _PL_1P_GENDERED_VERB_RE = re.compile(
     r"\b([a-ząćęłńóśźż]{2,}(?:łem|łam|łbym|łabym|liśmy|łyśmy|libyśmy|łybyśmy))\b",
     re.IGNORECASE,
@@ -1087,6 +1088,7 @@ def evaluate_episode_e1(
 
     red_flags: List[Dict[str, Any]] = []
     amber_flags: List[Dict[str, Any]] = []
+    info_flags: List[Dict[str, Any]] = []
 
     initialized_hydrogen = False
     flash_batches: List[Tuple[str, Any, str]] = []
@@ -2649,18 +2651,34 @@ def evaluate_episode_e1(
                                 excluded_by_cues = True
                                 break
                     if not excluded_by_cues:
-                        amber_flags.append(
-                            {
-                                "code": "NUMBER_2P_MISMATCH",
-                                "line_id": lid,
-                                "ass_idx": ass_idx,
-                                "snippet": f"ASS#{ass_idx} ({actor or 'unknown'} -> {singular_target_lbl}): {matched_2p_pl!r} in {_snippet(pl_clean_no_quotes, 70)}",
-                                "detail": (
-                                    f"2nd-person plural form '{matched_2p_pl}' used for SINGULAR addressee "
-                                    f"'{singular_target_lbl}' in ASS#{ass_idx} without EN/JP 2P-PL or DUAL evidence."
-                                ),
-                            }
-                        )
+                        m_poly = _POLYLOGUE_SIZE_RE.search(tel_curr or "")
+                        is_polylogue_n3 = bool(m_poly and int(m_poly.group(1)) >= 3)
+                        if not is_polylogue_n3 and dramatic_sequences:
+                            ev_start_ms = int(ev.start)
+                            for seq in dramatic_sequences:
+                                rng = seq.get("_range_ms")
+                                if (
+                                    rng
+                                    and rng[0] <= ev_start_ms <= rng[1]
+                                    and str(seq.get("topology_type") or "").upper() == "POLYLOGUE"
+                                    and len(seq.get("characters_present") or []) >= 3
+                                ):
+                                    is_polylogue_n3 = True
+                                    break
+                        flag_payload = {
+                            "code": "NUMBER_2P_MISMATCH_POLYLOGUE" if is_polylogue_n3 else "NUMBER_2P_MISMATCH",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx} ({actor or 'unknown'} -> {singular_target_lbl}): {matched_2p_pl!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                            "detail": (
+                                f"2nd-person plural form '{matched_2p_pl}' used for SINGULAR addressee "
+                                f"'{singular_target_lbl}' in ASS#{ass_idx} without EN/JP 2P-PL or DUAL evidence."
+                            ),
+                        }
+                        if is_polylogue_n3:
+                            info_flags.append(flag_payload)
+                        else:
+                            amber_flags.append(flag_payload)
 
     if red_flags or len(amber_flags) >= 4:
         status = "RED"
@@ -2759,6 +2777,7 @@ def evaluate_episode_e1(
         "exit_code": exit_code,
         "red_flags": red_flags,
         "amber_flags": amber_flags,
+        "info_flags": info_flags,
         "metrics": metrics,
         "health_summary": health_summary,
         "coverage_summary": coverage_summary,
@@ -2789,6 +2808,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"[RED] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
         for flag in result["amber_flags"]:
             print(f"[AMBER-SPOT] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
+        for flag in result.get("info_flags") or []:
+            print(f"[INFO] {flag['code']} (line_id={flag['line_id']}, ass_idx={flag['ass_idx']}): {flag['snippet']}")
     return int(result["exit_code"])
 
 
