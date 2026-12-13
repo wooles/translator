@@ -520,3 +520,101 @@ def test_14x0g_avt_formatter_preserves_capital_n_words_after_ass_newline():
     )
     assert r"\NNieprawda" in out_comma
     assert r"\Nieprawda" not in out_comma
+
+
+def test_14x0g_plural_virility_1p_female_subgroup_anchors_and_regression_guard(tmp_path):
+    def _run_case(tag: str, chars_present, pl_text: str, en_text: str, telemetry_tag: str):
+        en_p = tmp_path / f"{tag}.en.ass"
+        pl_p = tmp_path / f"{tag}.pl.ass"
+        ev_p = tmp_path / f"{tag}_events.jsonl"
+
+        s_en = pysubs2.SSAFile()
+        s_en.append(pysubs2.SSAEvent(start=2000, end=5000, style="Default", name="Bohaterka", text=en_text))
+        s_en.save(str(en_p))
+
+        s_pl = pysubs2.SSAFile()
+        s_pl.append(pysubs2.SSAEvent(start=2000, end=5000, style="Default", name="Bohaterka", text=pl_text))
+        s_pl.save(str(pl_p))
+
+        records = [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {
+                "stage": "profile_prepass",
+                "payload": {
+                    "profile": {
+                        "character_dossiers": [
+                            {"name": "Bohaterka", "gender": "FEMALE"},
+                            {"name": "Towarzyszka", "gender": "FEMALE"},
+                            {"name": "Cesarz", "gender": "MALE"},
+                        ],
+                        "dramatic_sequences": [
+                            {
+                                "time_range": "00:00:00-00:01:00",
+                                "female_only_scene": False,
+                                "male_only_scene": False,
+                                "characters_present": chars_present,
+                            }
+                        ],
+                    }
+                },
+            },
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": 0,
+                    "start_ms": 2000,
+                    "end_ms": 5000,
+                    "actor": "Bohaterka",
+                    "en_text": en_text,
+                    "telemetry_tag": telemetry_tag,
+                    "linter_pl": pl_text,
+                },
+            },
+        ]
+        ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+        return evaluate_episode_e1(events_path=ev_p, pl_path=pl_p, en_path=en_p)
+
+    # 1. Mixed scene with explicit role labels ('Służka', 'Matka Bohaterki') -> >=3 females + anchored subgroup -> GREEN
+    res_roles = _run_case(
+        "roles_3f",
+        ["Bohaterka", "Cesarz", "Służka", "Matka Bohaterki"],
+        "Nocy, gdy matka zabrała mnie i uciekłyśmy.",
+        "The night mother took me and we fled.",
+        "[Mówca: Bohaterka (FEMININE) | Adresat: MOTHER (FEMININE) | Grupa_1os_lm: NON_VIRILE]",
+    )
+    assert not [f for f in res_roles["amber_flags"] if f.get("code") == "PLURAL_VIRILITY_CONFLICT"]
+    assert res_roles["status"] == "GREEN"
+    assert res_roles["exit_code"] == 0
+
+    # 2. Mixed scene with <3 women (only Bohaterka + Cesarz) but explicit 'matka' + Grupa_1os_lm: NON_VIRILE -> 0 flags
+    res_companion = _run_case(
+        "companion_2p",
+        ["Bohaterka", "Cesarz"],
+        "Nocy, gdy matka zabrała mnie i uciekłyśmy.",
+        "The night mother took me and we fled.",
+        "[Mówca: Bohaterka (FEMININE) | Grupa_1os_lm: NON_VIRILE]",
+    )
+    assert not [f for f in res_companion["amber_flags"] if f.get("code") == "PLURAL_VIRILITY_CONFLICT"]
+    assert res_companion["status"] == "GREEN"
+
+    # 3. Mixed scene with 2 women (<3) and bare 1P non-virile without female addressee or companion noun -> STILL 1 flag
+    res_bare = _run_case(
+        "bare_conflict",
+        ["Bohaterka", "Towarzyszka", "Cesarz"],
+        "Poszłyśmy tam same.",
+        "We went there.",
+        "[Mówca: Bohaterka (FEMININE) | Grupa_1os_lm: NON_VIRILE]",
+    )
+    pv_flags = [f for f in res_bare["amber_flags"] if f.get("code") == "PLURAL_VIRILITY_CONFLICT"]
+    assert len(pv_flags) == 1
+
+    # 4. Mixed scene with 2 women (<3) where female addressee is an EXCLUDED 2P object ('cię'/'you', D9 regression) -> STILL 1 flag
+    res_d9_excl = _run_case(
+        "d9_excluded_2p_obj",
+        ["Bohaterka", "Towarzyszka", "Cesarz"],
+        "Namierzyłybyśmy cię.",
+        "We'd track you down.",
+        "[Mówca: Bohaterka (FEMININE) | Adresat: Towarzyszka (FEMININE) | Grupa_1os_lm: NON_VIRILE]",
+    )
+    pv_flags_d9 = [f for f in res_d9_excl["amber_flags"] if f.get("code") == "PLURAL_VIRILITY_CONFLICT"]
+    assert len(pv_flags_d9) == 1

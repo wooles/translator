@@ -329,6 +329,20 @@ _EN_2P_OR_IMP_TV_RE = re.compile(
     re.IGNORECASE,
 )
 _POLYLOGUE_SIZE_RE = re.compile(r"\bPOLYLOGUE\s*\(\s*n\s*=\s*(\d+)\s*\)", re.IGNORECASE)
+_SEQ_EXPLICIT_FEMALE_ROLE_RE = re.compile(
+    r"^(?:matka|mama|siostra|córka|babcia|ciocia|żona|królowa|księżniczka|cesarzowa|małżonka|dama|służąca|służka|pielęgniarka|nauczycielka|mother|sister|daughter|grandmother|aunt|wife|queen|princess|empress|maid|lady)\b",
+    re.IGNORECASE,
+)
+_SEQ_EXPLICIT_MALE_ROLE_RE = re.compile(
+    r"^(?:ojciec|tata|brat|syn|dziadek|wujek|mąż|król|książę|cesarz|sługa|strażnik|żołnierz|father|brother|son|grandfather|uncle|husband|king|prince|emperor|guard|soldier)\b",
+    re.IGNORECASE,
+)
+_PL_1P_FEMALE_COMPANION_RE = re.compile(
+    r"\b(?:matk[aąęiu]|mam[aąęy]|siostr[aąęy]|córk[aąęi]|babci[aąę]|cioci[aąę]|żon[aąęy]|"
+    r"przyjaciółk[aąęi]|koleżank[aąęi]|dziewczyn[aąęy]|kobiet[aąęy]|królow[aąę]|"
+    r"księżniczk[aąęi]|cesarzow[aąę]|służąc[aąę]|służk[aąęi]|pielęgniark[aąęi]|nauczycielk[aąęi])\b",
+    re.IGNORECASE,
+)
 _PL_1P_GENDERED_VERB_RE = re.compile(
     r"\b([a-ząćęłńóśźż]{2,}(?:łem|łam|łbym|łabym|liśmy|łyśmy|libyśmy|łybyśmy))\b",
     re.IGNORECASE,
@@ -2152,6 +2166,12 @@ def evaluate_episode_e1(
                     )
                     if _g:
                         return _g
+                raw_stripped = str(raw_c or "").strip()
+                if raw_stripped:
+                    if _SEQ_EXPLICIT_FEMALE_ROLE_RE.search(raw_stripped):
+                        return "FEMALE"
+                    if _SEQ_EXPLICIT_MALE_ROLE_RE.search(raw_stripped):
+                        return "MALE"
                 return None
 
             # 13.x-4a: 1P_gender_cov (all dialogue lines including italics monologues)
@@ -2519,7 +2539,21 @@ def evaluate_episode_e1(
                             else:
                                 m_nv = m_2p_nv
                         if m_nv is None and m_1p_nv is not None and verified_female_count < 3:
-                            m_nv = m_1p_nv
+                            has_1p_non_virile_tel = bool(re.search(r"GRUPA_1OS_LM\s*:\s*NON_VIRILE\b", tel_curr_up))
+                            m_adr_pv = _ADDRESSEE_GENDER_RE.search(tel_curr)
+                            has_indiv_fem_addressee = bool(
+                                m_adr_pv
+                                and m_adr_pv.group(2).strip().upper() == "FEMININE"
+                                and "grupa kobiet" not in m_adr_pv.group(1).strip().lower()
+                            )
+                            has_2p_excluded_addressee = bool(
+                                re.search(r"\b(?:cię|ci|ciebie|tobie|tobą|was|wam|wami)\b", pl_clean_no_quotes, re.IGNORECASE)
+                                or _EN_2P_YOU_COVERAGE_RE.search(en_raw_curr or "")
+                            )
+                            has_inclusive_fem_addressee = has_indiv_fem_addressee and not has_2p_excluded_addressee
+                            has_fem_companion_noun = bool(_PL_1P_FEMALE_COMPANION_RE.search(pl_clean_no_quotes))
+                            if not (has_1p_non_virile_tel and (has_inclusive_fem_addressee or has_fem_companion_noun)):
+                                m_nv = m_1p_nv
                         if m_nv is not None:
                             amber_flags.append(
                                 {
