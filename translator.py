@@ -400,14 +400,27 @@ def enforce_locked_glossary_terms(
         "owi", "iem", "iom", "ów", "om", "im", "ym", "em", "ej",
         "ą", "ę", "a", "e", "i", "o", "u", "y"
     )
+    SHORT_FUNCTION_WORDS = frozenset({
+        "nie", "dla", "bez", "nad", "pod", "czy", "ale", "lub", "ani",
+        "ten", "tej", "tym", "ich", "jej", "ona", "ono", "oni", "one",
+        "nas", "was", "mnie",
+    })
 
     def _polish_stem(w: str) -> str:
         w = w.lower()
-        if len(w) <= 3:
+        if len(w) <= 2 or w in SHORT_FUNCTION_WORDS:
             return w
+        if len(w) == 3:
+            if w[-1] in ("a", "e", "i", "o", "u", "y", "ą", "ę"):
+                return w[:-1]
+            return w
+        if len(w) == 4 and w.endswith(("ze", "ie")):
+            return w[:-2]
         for end in POLISH_FLEX_ENDINGS:
             if w.endswith(end) and len(w) - len(end) >= 3:
                 return w[:-len(end)]
+        if len(w) == 4 and w.endswith(("om", "ów", "em", "ej")):
+            return w[:-2]
         return w
 
     def _term_preserved_in_candidate(cand_text: str, term: str) -> bool:

@@ -461,6 +461,14 @@ class GlossaryManager:
                             )
                             if clause_words and (has_rel_or_prep or has_oblique_adj):
                                 return m.group(0)
+                    # Standard 13.x-10a: Protect single-word proper surnames preceded by a middle initial
+                    if (
+                        src
+                        and " " not in src
+                        and src[0].isupper()
+                        and re.search(r"(?:^|\s)[A-ZĄĆĘŁŃÓŚŹŻ]\.$", clean_before)
+                    ):
+                        return m.group(0)
                     return trg
 
                 new_mod = pattern_src.sub(_sub_target, modified)
