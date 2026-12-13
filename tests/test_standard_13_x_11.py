@@ -7,6 +7,7 @@ Regression tests for Standard 13.x-11 (11a -> 11b).
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pysubs2
 
@@ -15,7 +16,14 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 from audit_e1_gate import evaluate_episode_e1
+from series_memory import (
+    SeriesBible,
+    generate_polish_name_declension,
+    is_identity_english_title_glossary_leak,
+    is_polish_adjective,
+)
 from translator import (
+    _build_authoritative_glossary_entries,
     _guard_f2_silent_lexical_drift,
     sanitize_sub_text,
 )
@@ -120,3 +128,85 @@ def test_13x11a_silent_f2_drift_guard_reverts_unexplained_word_rewrite_and_keeps
     out_exp, tag_exp = _guard_f2_silent_lexical_drift(p1, drift_cand, changes_made="Kondensacja AVT")
     assert out_exp == drift_cand
     assert tag_exp is None
+
+
+def test_13x11b_is_polish_adjective_excludes_foreign_ny_names_and_keeps_polish_adjectives():
+    # Foreign -nny / -ny given names must NOT be declined as Polish adjectives
+    for foreign_name in ("Bonny", "Kenny", "Danny", "Benny", "Boyny"):
+        assert is_polish_adjective(foreign_name) is False
+        decl = generate_polish_name_declension(foreign_name, "MALE")
+        assert not any(v.endswith(("nyej", "nyą")) for v in decl.values())
+
+    # True Polish adjectives must remain recognized
+    for pl_adj in ("cenny", "jesienny", "mroczny", "senny", "winny", "czerwony"):
+        assert is_polish_adjective(pl_adj) is True
+
+
+def test_13x11b_profile_kinship_phrase_never_overrides_male_dossier_gender(tmp_path):
+    bible_path = tmp_path / "synth_kinship_bible.json"
+    bible = SeriesBible(series_name="SynthKinshipSeries", db_path=str(bible_path))
+    bible.data["characters"]["Boyny"] = {
+        "name": "Boyny",
+        "gender": "MALE",
+        "grammatical_gender": "MASCULINE",
+        "confidence": 0.95,
+        "priority": "P0",
+        "has_verified_gender": True,
+        "aliases": [],
+    }
+    profile = SimpleNamespace(
+        character_dossiers=[SimpleNamespace(name="Boyny", gender="MALE", description="Chłopiec z wioski.")],
+        name_declensions=[],
+        dramatic_sequences=[
+            SimpleNamespace(
+                dramatic_summary="Matka Boyny'ego i siostra szukają zaginionego chłopca.",
+                female_only_scene=False,
+                male_only_scene=False,
+                characters_present=["Boyny"],
+            )
+        ],
+        episode_summary="Matka Boyny'ego prosi o pomoc.",
+        dialogue_stylization="",
+        danger_lines_prescan=[],
+        danger_lines=[],
+        character_relationships=[],
+        glossary=[],
+        setting_and_era="",
+    )
+
+    bible.synchronize_from_metadata_and_profile(anilist_meta=None, episode_profile=profile)
+
+    rec = bible.data["characters"]["Boyny"]
+    assert rec["gender"] == "MALE"
+    assert rec["grammatical_gender"] == "MASCULINE"
+    decl = bible.data.get("declensions", {}).get("Boyny") or generate_polish_name_declension("Boyny", "MALE")
+    assert not any(str(v).endswith(("nyej", "nyą")) for v in decl.values())
+
+
+def test_13x11b_identity_english_title_glossary_leak_filtered_without_touching_toponyms(tmp_path):
+    assert is_identity_english_title_glossary_leak("Lady Regent", "lady Regent") is True
+    assert is_identity_english_title_glossary_leak("Westland", "Westland") is False
+    assert is_identity_english_title_glossary_leak("High Citadel", "Wysoka Cytadela") is False
+
+    entries = _build_authoritative_glossary_entries(
+        combined_glossary={
+            "Lady Regent": "lady Regent",
+            "Westland": "Westland",
+            "High Citadel": "Wysoka Cytadela",
+        }
+    )
+    keys = [e["term_en"] for e in entries]
+    assert "Lady Regent" not in keys
+    assert "Westland" in keys
+    assert "High Citadel" in keys
+
+    bible = SeriesBible(series_name="SynthGlossSeries", db_path=str(tmp_path / "synth_gloss_bible.json"))
+    bible.data["glossary"] = {
+        "Lady Regent": "lady Regent",
+        "Westland": "Westland",
+        "High Citadel": "Wysoka Cytadela",
+    }
+    snap = bible.get_glossary_snapshot()
+    assert "Lady Regent" not in snap
+    assert snap["Westland"] == "Westland"
+    assert snap["High Citadel"] == "Wysoka Cytadela"

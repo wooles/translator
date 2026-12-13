@@ -97,7 +97,8 @@ from series_memory import (
     SECONDARY_LEXICAL_MALE_NOUNS,
     GENERIC_CATEGORY_TAGS, is_generic_actor_or_category as _sm_is_generic_actor_or_category, is_sign_entity, FEMALE_ROLE_KEYWORDS,
     MALE_ROLE_KEYWORDS, BOY_ROLE_KEYWORDS, EntityCategory, DeclensionParadigm,
-    classify_entity_category, generate_polish_name_declension, is_plural_actor
+    classify_entity_category, generate_polish_name_declension, is_plural_actor,
+    is_identity_english_title_glossary_leak
 )
 
 
@@ -332,6 +333,8 @@ def _build_authoritative_glossary_entries(
 
     def _append_entry(term_en: str, trans_pl: str) -> None:
         if not term_en or not trans_pl:
+            return
+        if is_identity_english_title_glossary_leak(term_en, trans_pl):
             return
         k_low = term_en.lower()
         if k_low not in seen_keys_low:

@@ -2665,6 +2665,22 @@ def is_polish_adjective(word: str) -> bool:
     if w.endswith("a") and (w[:-1] in KNOWN_HEAD_NOUNS or w[:-1] in KNOWN_HEAD_NOUN_DECLENSIONS):
         return False
 
+    # Standard 13.x-11b: Exclude canonical and foreign given names ending in -nny / -ny from adjective declension
+    if w in CANONICAL_MALE_NAMES or w in FEMALE_LEXICON_NAMES:
+        return False
+    if w.endswith("ny") and re.search(r"[qvx]", w):
+        return False
+    if (
+        re.match(r"^(?:[bcdfghjklmnpqrstvwxz]{1,2}|[cs]h)[aeiou]h?nny$", w)
+        and w not in {
+            "cenny", "konny", "wonny", "senny", "winny", "lenny", "ranny",
+            "inny", "dzienny", "ciemny", "zimny",
+        }
+    ):
+        return False
+    if re.search(r"[aeiou]yny$", w):
+        return False
+
     # Polish base adjectives
     BASE_ADJECTIVES = {
         "czerwony", "czerwona", "czerwone", "biały", "biała", "białe", "czarny", "czarna", "czarne",
@@ -3585,6 +3601,27 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
     # 3. Male names ending in vowels other than -a (-o, -e, -i, -u, -y)
     # In Japanese AVT, vowel-ending names are kept uninflected to preserve phonetic integrity (Belczyk/PWN).
     return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
+
+
+_IDENTITY_EN_TITLE_GLOSSARY_RE = re.compile(
+    r"\b(?:lady|lord|consort|princess|prince|emperor|empress|duke|duchess|countess|"
+    r"sir|king|queen|master|mistress|majesty|highness|knight|captain|commander|priest|priestess)\b",
+    re.IGNORECASE,
+)
+
+
+def is_identity_english_title_glossary_leak(term_en: str, trans_pl: str) -> bool:
+    """
+    Standard 13.x-11b: Detects untranslated English title/role identity glossary leaks
+    while preserving legitimate proper names and toponyms.
+    """
+    t_en = str(term_en or "").strip()
+    t_pl = str(trans_pl or "").strip()
+    if not t_en or not t_pl:
+        return False
+    if t_en.lower() != t_pl.lower():
+        return False
+    return bool(_IDENTITY_EN_TITLE_GLOSSARY_RE.search(t_en))
 
 
 def _fix_ubrac_clothes_match(m) -> str:
@@ -5424,7 +5461,17 @@ class SeriesBible:
 
     def get_glossary_snapshot(self) -> Dict[str, Any]:
         with self._lock:
-            return dict(self.data.get("glossary", {}))
+            raw_gloss = self.data.get("glossary", {})
+            if not isinstance(raw_gloss, dict):
+                return {}
+            return {
+                k: v
+                for k, v in raw_gloss.items()
+                if not (
+                    isinstance(v, str)
+                    and is_identity_english_title_glossary_leak(str(k), v)
+                )
+            }
 
     def register_character_identity(self, identity: CharacterIdentity) -> None:
         """Rejestruje tożsamość diegetyczną postaci ze stanami dyskursu."""
@@ -8199,23 +8246,36 @@ class SeriesBible:
                 return
 
             profile_genders: Dict[str, str] = {}
+            explicit_dossier_genders: Set[str] = set()
             if episode_profile:
                 if getattr(episode_profile, "character_dossiers", None):
                     for cd in episode_profile.character_dossiers:
                         c_name = getattr(cd, "name", "")
                         c_gen = getattr(cd, "gender", None) or getattr(cd, "apparent_gender", None)
                         if c_name and c_gen:
-                            profile_genders[c_name.strip().lower()] = str(c_gen).upper()
+                            c_low_d = c_name.strip().lower()
+                            gen_u_d = str(c_gen).upper()
+                            if "FEMALE" in gen_u_d or "FEMININE" in gen_u_d:
+                                profile_genders[c_low_d] = "FEMALE"
+                                explicit_dossier_genders.add(c_low_d)
+                            elif "MALE" in gen_u_d or "MASCULINE" in gen_u_d:
+                                profile_genders[c_low_d] = "MALE"
+                                explicit_dossier_genders.add(c_low_d)
+                            else:
+                                profile_genders[c_low_d] = gen_u_d
                 if getattr(episode_profile, "name_declensions", None):
                     for nd in episode_profile.name_declensions:
                         c_name = getattr(nd, "character_name", "")
                         nd_gen = getattr(nd, "gender", None) or getattr(nd, "grammatical_gender", None)
                         if c_name and nd_gen:
+                            c_low_nd = c_name.strip().lower()
                             gen_u = str(nd_gen).upper()
                             if "FEMALE" in gen_u or "FEMININE" in gen_u:
-                                profile_genders[c_name.strip().lower()] = "FEMALE"
+                                profile_genders[c_low_nd] = "FEMALE"
+                                explicit_dossier_genders.add(c_low_nd)
                             elif "MALE" in gen_u or "MASCULINE" in gen_u:
-                                profile_genders[c_name.strip().lower()] = "MALE"
+                                profile_genders[c_low_nd] = "MALE"
+                                explicit_dossier_genders.add(c_low_nd)
 
                 # Rozszerzenie 11.2.3: Skanowanie tekstu profilu pod kątem prefiksów tytularnych i relacyjnych
                 profile_texts = []
@@ -8243,6 +8303,8 @@ class SeriesBible:
                                 if isinstance(cp, str) and cp.strip():
                                     cp_clean = extract_clean_speaker_name(cp).strip()
                                     cp_low = cp_clean.lower()
+                                    if cp_low in explicit_dossier_genders:
+                                        continue
                                     char_rec = chars.get(cp_clean) or next((v for k, v in chars.items() if k.lower() == cp_low or cp_low in k.lower()), None)
                                     if char_rec is None or not isinstance(char_rec, dict):
                                         profile_genders[cp_low] = "FEMALE"
@@ -8254,31 +8316,42 @@ class SeriesBible:
 
                 combined_prof_text = "\n".join(profile_texts)
 
+                # Standard 13.x-11b: Keep strictly appositional titles (exclude genitive kinship nouns)
                 fem_title_pattern = re.compile(
                     r"\b(?:księżnicz(?:ka|ki|ce|kę|ką|ko)|królow(?:a|ej|ę|ą|o)|pann(?:a|y|ie|ę|ą|o)|"
-                    r"panien(?:ka|ki|ce|kę|ką|ko)|pani(?:ą)?|siostr(?:a|y|ze|ę|ą|o)|mat(?:ka|ki|ce|kę|ką)|"
-                    r"cór(?:ka|ki|ce|kę|ką)|hrabin(?:a|y|ie|ę|ą)|baronówn(?:a|y|ie|ę|ą)|"
-                    r"princess|queen|lady|sister)\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)",
+                    r"panien(?:ka|ki|ce|kę|ką|ko)|pani(?:ą)?|"
+                    r"hrabin(?:a|y|ie|ę|ą)|baronówn(?:a|y|ie|ę|ą)|"
+                    r"princess|queen|lady)\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)",
                     re.IGNORECASE
                 )
                 male_title_pattern = re.compile(
-                    r"\b(?:król(?:a|em|owi|u)?|książę|księci(?:a|u|em)|brat(?:a|em|u)?|ojciec|ojc(?:a|u|em)|"
-                    r"syn(?:a|em|owi|u)?|hrabi(?:a|ego|emu|ą|m|o)|wicehrabi(?:a|ego|emu|ą|m|o)|"
-                    r"baron(?:a|owi|em|ie)?|king|prince|lord|duke|viscount|baron|count|brother)\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)",
+                    r"\b(?:król(?:a|em|owi|u)?|książę|księci(?:a|u|em)|"
+                    r"hrabi(?:a|ego|emu|ą|m|o)|wicehrabi(?:a|ego|emu|ą|m|o)|"
+                    r"baron(?:a|owi|em|ie)?|king|prince|lord|duke|viscount|count)\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)",
                     re.IGNORECASE
                 )
 
                 for m in fem_title_pattern.finditer(combined_prof_text):
+                    if combined_prof_text[m.end():].startswith(("'", "’")):
+                        continue
                     found_name = m.group(1).strip().lower()
                     for ch_key in chars.keys():
-                        if ch_key.strip().lower() == found_name or found_name in ch_key.strip().lower():
-                            profile_genders[ch_key.strip().lower()] = "FEMALE"
+                        ch_low = ch_key.strip().lower()
+                        if ch_low in explicit_dossier_genders or any(tok in explicit_dossier_genders for tok in ch_low.split()):
+                            continue
+                        if ch_low == found_name or found_name in ch_low.split():
+                            profile_genders[ch_low] = "FEMALE"
 
                 for m in male_title_pattern.finditer(combined_prof_text):
+                    if combined_prof_text[m.end():].startswith(("'", "’")):
+                        continue
                     found_name = m.group(1).strip().lower()
                     for ch_key in chars.keys():
-                        if ch_key.strip().lower() == found_name or found_name in ch_key.strip().lower():
-                            profile_genders[ch_key.strip().lower()] = "MALE"
+                        ch_low = ch_key.strip().lower()
+                        if ch_low in explicit_dossier_genders or any(tok in explicit_dossier_genders for tok in ch_low.split()):
+                            continue
+                        if ch_low == found_name or found_name in ch_low.split():
+                            profile_genders[ch_low] = "MALE"
 
             FEMALE_ROLE_NOUNS = {
                 "sąsiadka", "apostołka", "uczennica", "koleżanka", "córka", "siostra",
