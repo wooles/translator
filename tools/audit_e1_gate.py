@@ -1097,6 +1097,11 @@ def evaluate_episode_e1(
     bible_alias_gender_set: Dict[str, set] = {}
     raw_bible_relations: Dict[str, Any] = {}
     dramatic_sequences: List[Dict[str, Any]] = []
+    locked_verbatim_catchphrases: set = set()
+
+    def _normalize_catchphrase_key(raw_phrase: Any) -> str:
+        norm_p = re.sub(r"\s+", " ", str(raw_phrase or "").strip().lower())
+        return re.sub(r"[.!?…,:;\"'„”]+$", "", norm_p).strip()
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
     cli_keep_honorifics: Optional[bool] = None
@@ -1183,6 +1188,13 @@ def evaluate_episode_e1(
                     seq_copy = dict(seq)
                     seq_copy["_range_ms"] = rng
                     dramatic_sequences.append(seq_copy)
+            for cp_item in prof_p.get("character_catchphrases") or []:
+                if not isinstance(cp_item, dict):
+                    continue
+                orig_p = _normalize_catchphrase_key(cp_item.get("original_phrase") or "")
+                canon_p = _normalize_catchphrase_key(cp_item.get("canonical_pl") or "")
+                if orig_p and canon_p and orig_p == canon_p and len(orig_p) >= 5:
+                    locked_verbatim_catchphrases.add(orig_p)
         elif stage == "metadata":
             _cs = str(payload.get("clean_slug") or payload.get("slug") or "").strip()
             if _cs and not meta_clean_slug:
@@ -1965,7 +1977,14 @@ def evaluate_episode_e1(
                     w[0].isupper() and any(c.islower() for c in w[1:])
                     for w in en_leak_alpha
                 )
-                if len(en_leak_alpha) >= 3 and not is_pure_proper_names:
+                pl_cp_norm = _normalize_catchphrase_key(pl_pure_for_red)
+                is_locked_catchphrase = bool(pl_cp_norm) and any(
+                    pl_cp_norm == cp
+                    or (len(pl_cp_norm) >= 12 and pl_cp_norm in cp)
+                    or (len(cp) >= 12 and cp in pl_cp_norm)
+                    for cp in locked_verbatim_catchphrases
+                )
+                if len(en_leak_alpha) >= 3 and not is_pure_proper_names and not is_locked_catchphrase:
                     red_flags.append(
                         {
                             "code": "EN_LEAK",

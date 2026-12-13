@@ -289,3 +289,79 @@ def test_14x0d_avt_formatter_protects_two_word_proper_name_pairs_and_cleans_spac
         is_ass=True,
     )
     assert r" \N" not in out_space
+
+
+def test_14x0e_audit_e1_gate_excludes_locked_verbatim_catchphrases_from_en_leak_only(tmp_path):
+    events_path = tmp_path / "synth_14x0e_events.jsonl"
+    en_path = tmp_path / "synth_14x0e.en.ass"
+    pl_path = tmp_path / "synth_14x0e.pl.ass"
+
+    # Synthetic 3-word incantation locked verbatim (original_phrase == canonical_pl)
+    incantation = "Ignis ferrum lumen!"
+    untranslated_en = "This whole sentence should have been translated."
+
+    en_subs = pysubs2.SSAFile()
+    en_subs.append(pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="MageA", text=incantation))
+    en_subs.append(pysubs2.SSAEvent(start=4000, end=6000, style="Default", name="MageA", text=untranslated_en))
+    en_subs.save(str(en_path))
+
+    pl_subs = pysubs2.SSAFile()
+    pl_subs.append(pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="MageA", text=incantation))
+    pl_subs.append(pysubs2.SSAEvent(start=4000, end=6000, style="Default", name="MageA", text=untranslated_en))
+    pl_subs.save(str(pl_path))
+
+    records = [
+        {
+            "stage": "profile_prepass",
+            "payload": {
+                "profile": {
+                    "character_dossiers": [{"name": "MageA", "gender": "FEMALE"}],
+                    "character_catchphrases": [
+                        {
+                            "character_name": "MageA",
+                            "original_phrase": incantation,
+                            "canonical_pl": incantation,
+                            "context_notes": "Arcane incantation kept verbatim.",
+                        }
+                    ],
+                }
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 1,
+                "ass_idx": 1,
+                "actor": "MageA",
+                "source_en": incantation,
+                "final_pl": incantation,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 2,
+                "ass_idx": 2,
+                "actor": "MageA",
+                "source_en": untranslated_en,
+                "final_pl": untranslated_en,
+            },
+        },
+    ]
+    events_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+
+    res = evaluate_episode_e1(events_path=events_path, pl_path=pl_path, en_path=en_path)
+    en_leaks = [f for f in res["red_flags"] if f.get("code") == "EN_LEAK"]
+    assert len(en_leaks) == 1
+    assert en_leaks[0]["ass_idx"] == 2
+
+    # Clean episode with only the locked verbatim incantation -> 0 EN_LEAK flags (RED=0)
+    pl_subs_clean = pysubs2.SSAFile()
+    pl_subs_clean.append(pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="MageA", text=incantation))
+    pl_subs_clean.append(pysubs2.SSAEvent(start=4000, end=6000, style="Default", name="MageA", text="To całe zdanie powinno zostać przetłumaczone."))
+    pl_subs_clean_path = tmp_path / "synth_14x0e_clean.pl.ass"
+    pl_subs_clean.save(str(pl_subs_clean_path))
+
+    res_clean = evaluate_episode_e1(events_path=events_path, pl_path=pl_subs_clean_path, en_path=en_path)
+    assert not [f for f in res_clean["red_flags"] if f.get("code") == "EN_LEAK"]
+    assert len(res_clean["red_flags"]) == 0
