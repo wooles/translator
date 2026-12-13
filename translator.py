@@ -2368,6 +2368,12 @@ _TV_TITULAR_VOCATIVE_RE = re.compile(
     r"\b(?:mistrzu|mistrzyni|prezesie|kapitanie|profesorze|baronie|hrabio)\b",
     re.IGNORECASE,
 )
+_TV_PLAYFUL_PEER_REL_RE = re.compile(
+    r"\b(?:żartobliw\w*|humorystyczn\w*|przekorn\w*|koleżeńsk\w*|rówieśnicz\w*|"
+    r"przyjaciel\w*|szkoln\w*|kumpel\w*|uczennic[aey]\s*(?:i\s+mentor|[\s\-]+mistrz)|"
+    r"mistrz[\s\-]+uczennic\w*|mentor\w*\s+w\s+sprawach\s+sercowych|w\s+sprawach\s+sercowych)\b",
+    re.IGNORECASE,
+)
 _TV_FORMAL_RE = re.compile(
     r"\b(?:pan/pani|pan|pani|państwo|panu|pana|panią|panienko|proszę\s+pana|proszę\s+pani|"
     r"panie\s+(?!mój\b)[a-ząćęłńóśźż]{2,}|"
@@ -2484,7 +2490,12 @@ def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
     if has_explicit_ty_quote and not has_modern_pan_pani_in_quote:
         return f"na ty ({clean_addr_form})"
 
-    if has_modern_pan_pani_in_quote or bool(_TV_TITULAR_VOCATIVE_RE.search(quoted_form)):
+    if has_modern_pan_pani_in_quote:
+        return f"pan/pani ({clean_addr_form})"
+
+    if bool(_TV_TITULAR_VOCATIVE_RE.search(quoted_form)):
+        if _TV_PLAYFUL_PEER_REL_RE.search(base_desc):
+            return f"na ty ({clean_addr_form})"
         return f"pan/pani ({clean_addr_form})"
 
     if _TV_COURT_HONORIFIC_RE.search(quoted_form):
@@ -2520,7 +2531,13 @@ def _resolve_tv_address_form(
             s_low = extract_clean_speaker_name(rel_s).strip().lower()
             t_low = extract_clean_speaker_name(rel_t).strip().lower()
             if (rel_s.lower() in spk_aliases or s_low in spk_aliases) and (rel_t.lower() in tgt_aliases or t_low in tgt_aliases):
-                res_tv = _extract_tv_directive_from_desc(rel_f)
+                rel_type = str(
+                    getattr(rel, "relationship_type", None)
+                    or (rel.get("relationship_type") if isinstance(rel, dict) else "")
+                    or ""
+                ).strip()
+                rel_combined = f"Zwrot: '{rel_f}' ({rel_type})" if rel_type else rel_f
+                res_tv = _extract_tv_directive_from_desc(rel_combined)
                 if res_tv:
                     return res_tv
 
