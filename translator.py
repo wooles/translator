@@ -3808,6 +3808,13 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
 
     # OBS-46: Unescape backslashed ASS formatting braces (e.g. \{\i1}) and protect leading \Nie/\Na/\No
     text = re.sub(r"\\+\{(\\[ib][01])\\*\}", r"{\1}", text)
+    # Standard 13.x-11a: Repair transposed ASS italic/bold formatting tags emitted by F2
+    text = re.sub(
+        r"\{\\+\}\s*([ib][01])",
+        lambda m: "{\\" + m.group(1).lower() + "}",
+        text,
+        flags=re.IGNORECASE,
+    )
     text = re.sub(
         r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
         r"\1\2",
@@ -3847,6 +3854,28 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
     # Normalize whitespace and line breaks
     text = re.sub(r"[ \t]+", " ", text).strip()
     return text
+
+
+def _guard_f2_silent_lexical_drift(
+    phase1_pl: str,
+    candidate_pl: str,
+    changes_made: Optional[str],
+) -> Tuple[str, Optional[str]]:
+    """
+    Standard 13.x-11a: Reverts unexplained Phase 2 lexical rewrites when changes_made is null/empty
+    while preserving pure formatting edits (line breaks, casing, punctuation, ASS tags).
+    """
+    if str(changes_made or "").strip():
+        return candidate_pl, None
+
+    def _norm_words(raw_val: str) -> List[str]:
+        cleaned = re.sub(r"\{[^}]*\}", "", str(raw_val or ""))
+        cleaned = cleaned.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+        return re.findall(r"[a-ząćęłńóśźż0-9]+", cleaned.lower())
+
+    if _norm_words(phase1_pl) == _norm_words(candidate_pl):
+        return candidate_pl, None
+    return sanitize_sub_text(phase1_pl), "post_f2:silent_drift_revert"
 
 _POLISH_SENTENCE_END_ABBREV_RE = re.compile(
     r"\b(?:np|prof|dr|mgr|inż|itd|itp|tj|tzn|ok|tys|mln|mld|godz|min|sek|ul|al|pl|św|cdn|ws|ds|nr)\.$",
@@ -12648,8 +12677,21 @@ class MultimodalTranslator:
                     it.get("id"): bool(it.get("is_sign"))
                     for it in pass1_items
                 }
+                _pass1_pl_by_id = {
+                    it.get("id"): str(it.get("pl", "") or "")
+                    for it in pass1_items
+                }
                 for r in refined_lines:
                     _san_r = sanitize_sub_text(r.refined_pl)
+                    _orig_p1_r = _pass1_pl_by_id.get(r.id, "")
+                    if _orig_p1_r and "post_f2:radio_impersonal" not in post_f2_fixes_map.get(r.id, ()):
+                        _san_r, _drift_tag = _guard_f2_silent_lexical_drift(
+                            phase1_pl=_orig_p1_r,
+                            candidate_pl=_san_r,
+                            changes_made=getattr(r, "changes_made", None),
+                        )
+                        if _drift_tag:
+                            post_f2_fixes_map.setdefault(r.id, []).append(_drift_tag)
                     _exp_r = _expand_spoken_numeric_abbreviations(
                         _san_r,
                         is_sign=_refined_is_sign.get(r.id, False),

@@ -260,6 +260,18 @@ _CORRUPTED_N_VOWEL_PREFIX_RE = re.compile(
 _CORRUPTED_N_MIDSENTENCE_FALLBACK_RE = re.compile(
     r"(?<=[a-ząćęłńóśźż,]\s)(N([aeiouyóąę][a-ząćęłńóśźż]{3,}))\b"
 )
+_BROKEN_ASS_TAG_BOTH_RE = re.compile(
+    r"\b([ib][01][a-ząćęłńóśźż]{2,}[ib][01])\b",
+    re.IGNORECASE,
+)
+_BROKEN_ASS_TAG_OPEN_RE = re.compile(
+    r"\b([ib]1[a-ząćęłńóśźż]{3,})\b",
+    re.IGNORECASE,
+)
+_BROKEN_ASS_TAG_CLOSE_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{3,}[ib]0)\b",
+    re.IGNORECASE,
+)
 _EXPLICIT_MASC_VOCATIVE_2P_RE = re.compile(
     r"\b(?:braciszku|bracie|chłopcze|synu|synku|tato|tatusiu|ojcze|dziadku|wujku|kuzynie|królu|książę|mistrzu|paniczu)\b",
     re.IGNORECASE,
@@ -527,6 +539,24 @@ def _find_corrupted_n_prefix_token(
         if en_low and re.search(rf"\b{re.escape(tok_low)}\b", en_low):
             continue
         return full_tok
+    return None
+
+
+def _find_broken_ass_tag_token(no_tags: str, en_ref: str = "") -> Optional[str]:
+    """
+    Standard 13.x-11a: Detects leaked ASS italic/bold tag fragments glued to words
+    (after stripping valid {...} override blocks), skipping literal tokens present in en_ref.
+    """
+    if not no_tags:
+        return None
+    en_visible_low = _ASS_BLOCK_RE.sub("", str(en_ref or "")).lower()
+    for pat in (_BROKEN_ASS_TAG_BOTH_RE, _BROKEN_ASS_TAG_OPEN_RE, _BROKEN_ASS_TAG_CLOSE_RE):
+        for m in pat.finditer(no_tags):
+            tok = m.group(1)
+            tok_low = tok.lower()
+            if en_visible_low and re.search(rf"\b{re.escape(tok_low)}\b", en_visible_low):
+                continue
+            return tok
     return None
 
 
@@ -1857,6 +1887,18 @@ def evaluate_episode_e1(
                         "ass_idx": ass_idx,
                         "snippet": f"ASS#{ass_idx}: {corrupted_n_tok!r} in {_snippet(no_tags, 75)}",
                         "detail": f"Corrupted post-EQG N+vowel prefix '{corrupted_n_tok}' in ASS#{ass_idx}.",
+                    }
+                )
+            # RED (Standard 13.x-11a): BROKEN_ASS_TAG (leaked ASS italic/bold tag fragments glued to words)
+            broken_ass_tok = _find_broken_ass_tag_token(no_tags, en_ref=en_hint_bs)
+            if broken_ass_tok:
+                red_flags.append(
+                    {
+                        "code": "BROKEN_ASS_TAG",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"ASS#{ass_idx}: {broken_ass_tok!r} in {_snippet(no_tags, 75)}",
+                        "detail": f"Broken ASS formatting tag token '{broken_ass_tok}' leaked into text in ASS#{ass_idx}.",
                     }
                 )
 
