@@ -16,6 +16,7 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 from audit_e1_gate import _PL_FORMAL_TV_RE, _PL_INFORMAL_TV_RE, evaluate_episode_e1
+from avt_formatter import _is_proper_name_pair_split, split_subtitle_syntactically
 from series_memory import EntityCategory, SeriesBible, generate_polish_name_declension
 from translator import (
     MultimodalTranslator,
@@ -231,3 +232,60 @@ def test_14x0c_audio_f0_and_profiler_promote_unknown_p2_and_protect_p0_boy_and_c
     assert bible.data["characters"]["Kalen"]["priority"] == "P1"
     assert bible.data["declensions"]["Kalen"]["N"] == "Kalen"
     assert "kobieta" in tr.character_registry.get("Kalen", "").lower()
+
+
+def test_14x0d_avt_formatter_protects_two_word_proper_name_pairs_and_cleans_space_before_newline():
+    assert _is_proper_name_pair_split(["do", "nas", "Marek"], ["Nowak", "z"]) is True
+    assert _is_proper_name_pair_split(["do", "nas", "Marek"], ["Nowak."]) is True
+    assert _is_proper_name_pair_split(["Jan"], ["Kowalski", "przyszedł"]) is True
+    assert _is_proper_name_pair_split(["Marek."], ["Nowak"]) is False
+    assert _is_proper_name_pair_split(["Ale"], ["Jan", "przyszedł"]) is False
+    assert _is_proper_name_pair_split(["Nie"], ["Jan", "Kowalski"]) is False
+    assert _is_proper_name_pair_split(["KRZYK"], ["Nowak"]) is False
+
+    # Mid-sentence two-word proper name near center must NEVER split between first & last name
+    out_mid = split_subtitle_syntactically(
+        "Dzisiaj wieczorem przyjdzie do nas Marek Nowak z nową wiadomością.",
+        is_ass=True,
+    )
+    assert r"Marek\NNowak" not in out_mid
+    assert r" \N" not in out_mid
+    assert "Marek Nowak" in out_mid
+
+    out_short_pair = split_subtitle_syntactically(
+        "Dzisiaj wieczorem przyjdzie do nas Jan Lin z nową wiadomością.",
+        is_ass=True,
+    )
+    assert r"Jan\NLin" not in out_short_pair
+    assert r" \N" not in out_short_pair
+    assert "Jan Lin" in out_short_pair
+
+    # Sentence-start proper name pair must NOT split mid-name
+    out_start1 = split_subtitle_syntactically(
+        "Nie Jan Kowalski jest problemem w tym pokoju, lecz czas.",
+        is_ass=True,
+    )
+    assert r"Jan\NKowalski" not in out_start1
+    assert "Jan Kowalski" in out_start1
+
+    out_start2 = split_subtitle_syntactically(
+        "Jan Kowalski przyszedł tu z bardzo ważną sprawą.",
+        is_ass=True,
+    )
+    assert r"Jan\NKowalski" not in out_start2
+    assert "Jan Kowalski" in out_start2
+
+    # Common sentence-start word before a single name is NOT treated as a proper name pair
+    out_normal = split_subtitle_syntactically(
+        "Ale Jan przyszedł dzisiaj do szkoły bardzo wcześnie rano.",
+        is_ass=True,
+    )
+    assert r"\N" in out_normal
+    assert r" \N" not in out_normal
+
+    # Stray space before \N is always cleaned for ASS output
+    out_space = split_subtitle_syntactically(
+        "To jest pierwszy wiersz \\NTo jest drugi wiersz.",
+        is_ass=True,
+    )
+    assert r" \N" not in out_space

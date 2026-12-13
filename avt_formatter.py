@@ -9,7 +9,7 @@ Contains:
 """
 
 import re
-from typing import Tuple, Optional
+from typing import List, Tuple, Optional
 
 ASS_VECTOR_DRAWING_RE = re.compile(r"\{[^}]*\\p[1-9]\d*(?=[\\}])")
 
@@ -33,6 +33,41 @@ NO_BREAK_AFTER = {
     "w", "z", "do", "na", "o", "od", "po", "ze", "za", "we", "ku", "bez", "dla",
     "i", "a", "że", "bo", "czy", "by", "jak", "gdy", "co", "nie", "lecz", "ale"
 }
+
+# Standard 14.x-0d: Common Polish sentence-initial non-name words (never paired as a proper name at index 0)
+_SENTENCE_START_NON_NAME_WORDS = frozenset({
+    "nie", "tak", "ale", "czy", "jak", "gdy", "jeśli", "więc", "może",
+    "ten", "ta", "to", "on", "ona", "oni", "my", "wy", "ja", "ty",
+    "gdzie", "kiedy", "dlaczego", "skoro", "chyba", "jednak", "przecież",
+    "wtedy", "potem", "teraz", "zawsze", "nigdy", "właśnie",
+    "proszę", "wybacz", "przepraszam", "dziękuję", "słuchaj", "spójrz",
+    "pamiętaj", "wszyscy", "wszystko", "wiem", "mam", "muszę", "chcę",
+    "jestem", "jesteś", "był", "była", "będzie", "możesz", "musisz", "chcesz",
+})
+_TITLE_CASE_PROPER_TOKEN_RE = re.compile(r"^[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż'’-]+$")
+_PROPER_SPLIT_PUNCT_END = frozenset(".!?,;:…—–-)]”»")
+
+
+def _is_proper_name_pair_split(left_words: List[str], right_words: List[str]) -> bool:
+    """
+    Returns True when a candidate line break falls directly between two adjacent
+    Title-Case tokens forming a likely multi-word proper name (first + last name).
+    """
+    if not left_words or not right_words:
+        return False
+    l_raw = re.sub(r"\{[^}]*\}", "", left_words[-1]).strip()
+    r_raw = re.sub(r"\{[^}]*\}", "", right_words[0]).strip()
+    if not l_raw or not r_raw:
+        return False
+    if l_raw[-1] in _PROPER_SPLIT_PUNCT_END:
+        return False
+    l_tok = l_raw.strip("\"'„”«»()[]")
+    r_tok = r_raw.strip("\"'„”«»()[]").rstrip(".!?,;:…—–-\"'„”«»()[]")
+    if not (_TITLE_CASE_PROPER_TOKEN_RE.match(l_tok) and _TITLE_CASE_PROPER_TOKEN_RE.match(r_tok)):
+        return False
+    if len(left_words) == 1 and l_tok.lower() in _SENTENCE_START_NON_NAME_WORDS:
+        return False
+    return True
 
 def clean_text_for_len(text: str) -> str:
     """Strips ASS/HTML formatting tags for accurate length and CPS measurement."""
@@ -89,6 +124,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 if not seg or (seg.startswith("{") and seg.endswith("}")):
                     continue
                 seg = re.sub(r"(?:\s*\\N\s*){2,}", r"\\N", seg)
+                seg = re.sub(r"[ \t]+\\N", r"\\N", seg)
                 if not had_double_n_in_input and r"\NN" in seg:
                     seg = re.sub(r"(?<=[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż,])\\NN(?=[a-ząćęłńóśźż])", r"\\N", seg)
                 segs[idx_s] = seg
@@ -321,6 +357,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 score -= 300.0
             if len(right_words) == 1:
                 score -= 300.0
+            # 2b. Standard 14.x-0d: Penalize splitting two-word Title-Case proper name pairs across \N
+            if _is_proper_name_pair_split(left_words, right_words):
+                score -= 600.0
 
         # 3. Bonus for punctuation breaks at clause boundary & title separators
         if left_words[-1] in ["–", "-", "—", ":"] or left_words[-1].endswith(("–", "-", "—", ":")):
