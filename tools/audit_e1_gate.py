@@ -458,14 +458,29 @@ def _has_corrupted_double_backslash_n(
     no_tags: str,
     known_names_lower: Optional[set] = None,
     en_ref: str = "",
+    le_entry: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """Detects corrupted mid-sentence \\NN + lowercase (e.g. 'wody\\NNuniosły') while allowing valid '\\NNie' after sentence end and known names."""
+    """Detects corrupted mid-sentence \\NN + lowercase while allowing legitimate \\N before capitalized N-words confirmed by le_entry and known names."""
     if not no_tags or r"\NN" not in no_tags:
         return False
     names_set = known_names_lower or set()
     en_low = str(en_ref or "").lower()
+    le_ref_raw = " ".join(
+        str((le_entry or {}).get(k) or "") for k in ("linter_pl", "phase2_pl", "phase1_pl")
+    )
+    le_ref = _ASS_BLOCK_RE.sub("", le_ref_raw).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    has_le_ref = bool(le_ref.strip())
     for m in _MID_SENTENCE_DOUBLE_N_RE.finditer(no_tags):
-        cand_word = "n" + m.group(1).lower()
+        tail_word = m.group(1)
+        full_n_word = "N" + tail_word
+        if has_le_ref:
+            has_full = bool(re.search(rf"\b{re.escape(full_n_word)}\b", le_ref, re.IGNORECASE))
+            has_tail = bool(re.search(rf"\b{re.escape(tail_word)}\b", le_ref, re.IGNORECASE))
+            if has_full and not has_tail:
+                continue
+            if not has_full and has_tail:
+                return True
+        cand_word = "n" + tail_word.lower()
         if cand_word in names_set:
             continue
         if en_low and re.search(rf"\b{re.escape(cand_word)}\b", en_low):
@@ -1811,7 +1826,12 @@ def evaluate_episode_e1(
             if (
                 re.search(r"\\(?![Nnh])", no_tags)
                 or re.match(r"^(?:\s)*(?:\\N[ao]\b|\\N[aeiouyóąę][a-ząćęłńóśźż]+\b)", no_tags)
-                or _has_corrupted_double_backslash_n(no_tags, known_names_lower=known_char_tokens_lower, en_ref=en_hint_bs)
+                or _has_corrupted_double_backslash_n(
+                    no_tags,
+                    known_names_lower=known_char_tokens_lower,
+                    en_ref=en_hint_bs,
+                    le_entry=le_entry,
+                )
             ):
                 red_flags.append(
                     {
