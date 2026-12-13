@@ -9102,6 +9102,20 @@ class SeriesBible:
                         continue
 
                 stem = re.sub(r"-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)$", "", al, flags=re.IGNORECASE).strip()
+                # Standard 13.x-12a: Never overwrite a bare alias present verbatim in source_en
+                # (without Japanese honorific suffix) when the canonical key itself is absent from source_en.
+                has_jp_honorific_suffix = bool(stem and stem.lower() != al.lower())
+                if not has_jp_honorific_suffix:
+                    has_bare_al_in_en = bool(
+                        re.search(
+                            rf"\b{re.escape(al)}\b(?!-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)\b)",
+                            source_en,
+                            re.IGNORECASE,
+                        )
+                    )
+                    has_canon_in_en = bool(re.search(rf"\b{re.escape(canon_name)}\b", source_en, re.IGNORECASE))
+                    if has_bare_al_in_en and not has_canon_in_en:
+                        continue
                 al_patterns = [re.escape(al)]
                 # Dla encji wieloczłonowych pojedyncze człony nie mogą być podmieniane jako gołe tokeny bez honoryfikatora
                 if not is_multi_token and stem and stem.lower() != al.lower():
