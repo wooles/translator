@@ -618,3 +618,117 @@ def test_14x0g_plural_virility_1p_female_subgroup_anchors_and_regression_guard(t
     )
     pv_flags_d9 = [f for f in res_d9_excl["amber_flags"] if f.get("code") == "PLURAL_VIRILITY_CONFLICT"]
     assert len(pv_flags_d9) == 1
+
+
+def test_14x0h_unverified_2p_gender_scene_boundary_stop_and_long_turn_fallback(tmp_path):
+    def _eval_seq(tag: str, lines, boundaries, dossiers):
+        en_p = tmp_path / f"{tag}.en.ass"
+        pl_p = tmp_path / f"{tag}.pl.ass"
+        ev_p = tmp_path / f"{tag}_events.jsonl"
+
+        s_en = pysubs2.SSAFile()
+        s_pl = pysubs2.SSAFile()
+        le_records = []
+        for idx, (st, en, actor, en_t, pl_t, tel) in enumerate(lines):
+            s_en.append(pysubs2.SSAEvent(start=st, end=en, style="Default", name=actor, text=en_t))
+            s_pl.append(pysubs2.SSAEvent(start=st, end=en, style="Default", name=actor, text=pl_t))
+            le_records.append(
+                {
+                    "stage": "line_evolution",
+                    "payload": {
+                        "line_id": idx,
+                        "start_ms": st,
+                        "end_ms": en,
+                        "actor": actor,
+                        "en_text": en_t,
+                        "telemetry_tag": tel,
+                        "linter_pl": pl_t,
+                    },
+                }
+            )
+        s_en.save(str(en_p))
+        s_pl.save(str(pl_p))
+
+        records = [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {
+                "stage": "profile_prepass",
+                "payload": {
+                    "profile": {
+                        "character_dossiers": dossiers,
+                        "dramatic_sequences": [
+                            {
+                                "time_range": "00:00:00-00:02:00",
+                                "female_only_scene": False,
+                                "male_only_scene": False,
+                                "characters_present": [d["name"] for d in dossiers],
+                            }
+                        ],
+                    }
+                },
+            },
+            {
+                "stage": "scene_discourse",
+                "payload": {
+                    "scene_boundaries": boundaries,
+                    "turns": [],
+                },
+            },
+            *le_records,
+        ]
+        ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+        return evaluate_episode_e1(events_path=ev_p, pl_path=pl_p, en_path=en_p)
+
+    dossiers_3 = [
+        {"name": "SpeakerA", "gender": "FEMALE"},
+        {"name": "LordC", "gender": "MALE"},
+        {"name": "LadyB", "gender": "FEMALE"},
+    ]
+
+    # 1. 0h-1: SpeakerA -> LordC -> SpeakerA, then scene cut before LadyB (+5s) -> 0 UNVERIFIED_2P_GENDER (GREEN)
+    lines_cut = [
+        (10000, 12000, "SpeakerA", "Sorry you waited.", "Przepraszam, że czekałeś.", "[Mówca: SpeakerA (FEMININE)]"),
+        (12500, 14500, "LordC", "No problem.", "Żaden problem.", "[Mówca: LordC (MASCULINE)]"),
+        (14600, 15500, "SpeakerA", "What?", "Co?", "[Mówca: SpeakerA (FEMININE)]"),
+        (17000, 19000, "LadyB", "I am so full!", "Ale się najadłam!", "[Mówca: LadyB (FEMININE)]"),
+    ]
+    res_cut = _eval_seq("0h1_cut", lines_cut, [16000], dossiers_3)
+    assert not [f for f in res_cut["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
+    assert res_cut["status"] == "GREEN"
+    assert res_cut["exit_code"] == 0
+
+    # 2. 0h-1 counterexample: no scene boundary between LordC and LadyB -> STILL 1 UNVERIFIED_2P_GENDER
+    res_nocut = _eval_seq("0h1_nocut", lines_cut, [], dossiers_3)
+    u2p_nocut = [f for f in res_nocut["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
+    assert len(u2p_nocut) == 1
+
+    # 3. 0h-2: Long single-speaker turn > 20s with no other vocal speaker in ±15s,
+    #    nearest prev (-18s) and nearest next (+22s) are both LadyB (FEMALE) matching 'zrobiłaś' -> GREEN
+    dossiers_4 = [
+        {"name": "LordC", "gender": "MALE"},
+        {"name": "LadyB", "gender": "FEMALE"},
+        {"name": "DukeD", "gender": "MALE"},
+    ]
+    lines_long_ok = [
+        (28000, 30000, "LadyB", "What are you doing?", "Co tu robisz?", "[Mówca: LadyB (FEMININE)]"),
+        (31000, 47000, "LordC", "I thought about this for a long time.", "Długo o tym myślałem.", "[Mówca: LordC (MASCULINE)]"),
+        (48000, 50000, "LordC", "Just like you did for me.", "Tak jak ty to dla mnie zrobiłaś.", "[Mówca: LordC (MASCULINE)]"),
+        (50500, 56000, "LordC", "I will not give up.", "Nie poddam się.", "[Mówca: LordC (MASCULINE)]"),
+        (72000, 74000, "LadyB", "You look wonderful.", "Wyglądasz wspaniale.", "[Mówca: LadyB (FEMININE)]"),
+    ]
+    res_long_ok = _eval_seq("0h2_long_ok", lines_long_ok, [], dossiers_4)
+    assert not [f for f in res_long_ok["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
+    assert res_long_ok["status"] == "GREEN"
+    assert res_long_ok["exit_code"] == 0
+
+    # 4. 0h-2 counterexample: prev (-18s) is MALE (DukeD), next (+20s) is FEMALE (LadyB) -> STILL 1 UNVERIFIED_2P_GENDER
+    lines_long_mix = [
+        (28000, 30000, "DukeD", "What are you doing?", "Co tu robisz?", "[Mówca: DukeD (MASCULINE)]"),
+        (31000, 47000, "LordC", "I thought about this for a long time.", "Długo o tym myślałem.", "[Mówca: LordC (MASCULINE)]"),
+        (48000, 50000, "LordC", "Just like you did for me.", "Tak jak ty to dla mnie zrobiłaś.", "[Mówca: LordC (MASCULINE)]"),
+        (50500, 56000, "LordC", "I will not give up.", "Nie poddam się.", "[Mówca: LordC (MASCULINE)]"),
+        (70000, 72000, "LadyB", "You look wonderful.", "Wyglądasz wspaniale.", "[Mówca: LadyB (FEMININE)]"),
+    ]
+    res_long_mix = _eval_seq("0h2_long_mix", lines_long_mix, [], dossiers_4)
+    u2p_mix = [f for f in res_long_mix["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
+    assert len(u2p_mix) == 1

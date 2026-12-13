@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import re
 import sys
@@ -754,6 +755,13 @@ def _match_dramatic_sequence(ms: int, sequences: List[Dict[str, Any]]) -> Option
     return None
 
 
+def _has_scene_boundary_between(t1_ms: int, t2_ms: int, boundaries: List[int]) -> bool:
+    if not boundaries or t1_ms >= t2_ms:
+        return False
+    pos = bisect.bisect_right(boundaries, t1_ms)
+    return pos < len(boundaries) and boundaries[pos] < t2_ms
+
+
 def _is_vector_drawing_event(ev: pysubs2.SSAEvent) -> bool:
     return bool(re.search(r"\{[^}]*\\p[1-9]\d*(?=[\\}])", getattr(ev, "text", "") or ""))
 
@@ -1134,6 +1142,7 @@ def evaluate_episode_e1(
     pricing_net_pln: Optional[float] = None
     pricing_savings_ratio: Optional[float] = None
     scene_discourse_turns_raw: List[Any] = []
+    scene_boundaries_ms: List[int] = []
 
     for rec in events:
         stage = rec.get("stage", "")
@@ -1271,6 +1280,13 @@ def evaluate_episode_e1(
             turns_raw = payload.get("turns") or []
             if isinstance(turns_raw, list):
                 scene_discourse_turns_raw.extend(turns_raw)
+            bounds_raw = payload.get("scene_boundaries") or []
+            if isinstance(bounds_raw, list):
+                for b_val in bounds_raw:
+                    try:
+                        scene_boundaries_ms.append(int(b_val))
+                    except (TypeError, ValueError):
+                        pass
         elif stage == "acoustics_whisper":
             bid = payload.get("batch_id", rec.get("batch_id"))
             speaker_tags = (payload.get("f0_metrics") or {}).get("speaker_tags") or {}
@@ -1286,6 +1302,9 @@ def evaluate_episode_e1(
                     line_evolutions[int(lid)] = payload
                 except (TypeError, ValueError):
                     pass
+
+    if scene_boundaries_ms:
+        scene_boundaries_ms = sorted(set(scene_boundaries_ms))
 
     dropped_clutter_count = 0
     for le in line_evolutions.values():
@@ -2349,22 +2368,16 @@ def evaluate_episode_e1(
                                 )
                                 sd_contradicts_2p = not sd_consistent_2p
 
-                        # Local spoken-window dyad consistency guard (15s window within same sequence):
-                        # If all other vocal speakers actually speaking nearby share a single verified gender
-                        # matching the Polish 2P verb and sd_slot does not contradict it, suppress FP.
+                        # Local spoken-window dyad consistency guard (Standard 14.x-0h: 0h-1 + 0h-2):
+                        # 0h-1: directional ±15s scan stopping on scene_boundaries cut to a new speaker;
+                        # 0h-2: ±35s nearest-neighbor fallback for long single-speaker turns (>15s).
                         local_dyad_consistent = False
                         if not sd_consistent_2p and not sd_contradicts_2p:
-                            local_other_genders: set = set()
-                            for n_idx_u, n_ev_u in enumerate(pl_dialogues):
-                                if n_idx_u == lid:
-                                    continue
-                                if int(n_ev_u.end) < int(ev.start) - 15000:
-                                    continue
-                                if int(n_ev_u.start) > int(ev.end) + 15000:
-                                    continue
+                            def _extract_vocal_other_speaker(n_idx_u: int) -> Optional[Tuple[str, str, Optional[str]]]:
+                                n_ev_u = pl_dialogues[n_idx_u]
                                 n_le_u = _lookup_le_for_event(n_idx_u, n_ev_u)
                                 if _is_sign_or_song_event(n_ev_u, n_le_u) or _is_credits_or_staff_event(n_ev_u, n_le_u):
-                                    continue
+                                    return None
                                 n_st_u = (getattr(n_ev_u, "style", "") or "").lower()
                                 n_mono_u = bool(
                                     (n_le_u.get("is_internal_monologue") if n_le_u else False)
@@ -2372,17 +2385,102 @@ def evaluate_episode_e1(
                                     or getattr(n_ev_u, "italic", 0) in (1, -1)
                                 )
                                 if n_mono_u:
-                                    continue
+                                    return None
                                 if _match_dramatic_sequence(int(n_ev_u.start), dramatic_sequences) is not active_seq:
-                                    continue
+                                    return None
                                 n_act_u = str((n_le_u.get("actor") if n_le_u else None) or getattr(n_ev_u, "name", "") or "").strip()
                                 if not n_act_u or n_act_u.lower() in _GENERIC_CONTINUITY_ACTORS:
-                                    continue
+                                    return None
                                 if any(_is_same_participant(spk_n, n_act_u, bible_records) for spk_n in spk_names_u):
-                                    continue
+                                    return ("SAME", n_act_u, None)
                                 n_g_u = _lookup_seq_char_gender(n_act_u.lower())
                                 if n_g_u in ("MALE", "FEMALE"):
+                                    return ("OTHER", n_act_u, n_g_u)
+                                return None
+
+                            local_other_genders: set = set()
+                            ev_start_u = int(ev.start)
+                            ev_end_u = int(ev.end)
+
+                            # Stage 0h-1 (backward <= 15s, stopping on scene boundary cut to a new speaker)
+                            prev_edge_ms = ev_start_u
+                            bwd_partners: List[str] = []
+                            for n_idx_u in range(lid - 1, -1, -1):
+                                n_ev_u = pl_dialogues[n_idx_u]
+                                n_end_u = int(n_ev_u.end)
+                                n_start_u = int(n_ev_u.start)
+                                res_u = _extract_vocal_other_speaker(n_idx_u)
+                                if res_u is None:
+                                    continue
+                                if n_end_u < ev_start_u - 15000:
+                                    break
+                                if n_start_u > ev_end_u + 15000:
+                                    continue
+                                kind_u, n_act_u, n_g_u = res_u
+                                if kind_u == "OTHER" and n_g_u:
+                                    if (
+                                        bwd_partners
+                                        and _has_scene_boundary_between(n_end_u, prev_edge_ms, scene_boundaries_ms)
+                                        and not any(_is_same_participant(p_u, n_act_u, bible_records) for p_u in bwd_partners)
+                                    ):
+                                        break
+                                    bwd_partners.append(n_act_u)
                                     local_other_genders.add(n_g_u)
+                                    prev_edge_ms = min(prev_edge_ms, n_start_u)
+                                elif kind_u == "SAME":
+                                    prev_edge_ms = min(prev_edge_ms, n_start_u)
+
+                            # Stage 0h-1 (forward <= 15s, stopping on scene boundary cut to a new speaker)
+                            next_edge_ms = ev_end_u
+                            fwd_partners: List[str] = []
+                            for n_idx_u in range(lid + 1, len(pl_dialogues)):
+                                n_ev_u = pl_dialogues[n_idx_u]
+                                n_start_u = int(n_ev_u.start)
+                                n_end_u = int(n_ev_u.end)
+                                res_u = _extract_vocal_other_speaker(n_idx_u)
+                                if res_u is None:
+                                    continue
+                                if n_start_u > ev_end_u + 15000:
+                                    break
+                                if n_end_u < ev_start_u - 15000:
+                                    continue
+                                kind_u, n_act_u, n_g_u = res_u
+                                if kind_u == "OTHER" and n_g_u:
+                                    if (
+                                        fwd_partners
+                                        and _has_scene_boundary_between(next_edge_ms, n_start_u, scene_boundaries_ms)
+                                        and not any(_is_same_participant(p_u, n_act_u, bible_records) for p_u in fwd_partners)
+                                    ):
+                                        break
+                                    fwd_partners.append(n_act_u)
+                                    local_other_genders.add(n_g_u)
+                                    next_edge_ms = max(next_edge_ms, n_end_u)
+                                elif kind_u == "SAME":
+                                    next_edge_ms = max(next_edge_ms, n_end_u)
+
+                            # Stage 0h-2 (nearest-neighbor ±35s fallback when ±15s window has no other vocal speakers)
+                            if not local_other_genders:
+                                for n_idx_u in range(lid - 1, -1, -1):
+                                    n_ev_u = pl_dialogues[n_idx_u]
+                                    res_u = _extract_vocal_other_speaker(n_idx_u)
+                                    if res_u is None:
+                                        continue
+                                    if ev_start_u - int(n_ev_u.end) > 35000:
+                                        break
+                                    if res_u[0] == "OTHER" and res_u[2]:
+                                        local_other_genders.add(res_u[2])
+                                        break
+                                for n_idx_u in range(lid + 1, len(pl_dialogues)):
+                                    n_ev_u = pl_dialogues[n_idx_u]
+                                    res_u = _extract_vocal_other_speaker(n_idx_u)
+                                    if res_u is None:
+                                        continue
+                                    if int(n_ev_u.start) - ev_end_u > 35000:
+                                        break
+                                    if res_u[0] == "OTHER" and res_u[2]:
+                                        local_other_genders.add(res_u[2])
+                                        break
+
                             if len(local_other_genders) == 1:
                                 sole_local_g = next(iter(local_other_genders))
                                 local_dyad_consistent = (
