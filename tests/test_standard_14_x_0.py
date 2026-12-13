@@ -9,12 +9,16 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+import pysubs2
+
 _TOOLS_DIR = str(Path(__file__).resolve().parent.parent / "tools")
 if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 from audit_e1_gate import _PL_FORMAL_TV_RE, _PL_INFORMAL_TV_RE, evaluate_episode_e1
+from series_memory import EntityCategory, SeriesBible, generate_polish_name_declension
 from translator import (
+    MultimodalTranslator,
     _extract_tv_directive_from_desc,
     _resolve_tv_address_form,
 )
@@ -75,3 +79,155 @@ def test_14x0b_informal_tv_regex_matches_extended_2p_verbs_and_excludes_false_po
         assert not _PL_INFORMAL_TV_RE.search(negative), f"Unexpected informal T-V match in: {negative}"
     assert _PL_FORMAL_TV_RE.search("Niech pan zapyta jutro.")
     assert _PL_FORMAL_TV_RE.search("Proszę zaczekać tutaj.")
+
+
+def test_14x0c_audio_f0_and_profiler_promote_unknown_p2_and_protect_p0_boy_and_collective(tmp_path):
+    bible = SeriesBible(series_name="SynthAudioPromoteSeries", db_path=str(tmp_path / "synth_14x0c_bible.json"))
+    bible.data["characters"] = {
+        "Neran": {
+            "name": "Neran",
+            "description": "postać",
+            "gender": "UNKNOWN",
+            "grammatical_gender": "UNKNOWN",
+            "has_verified_gender": False,
+            "confidence": 0.50,
+            "priority": "P2",
+            "aliases": ["Neran"],
+            "entity_category": EntityCategory.ANTHROPONYM.value,
+        },
+        "Soran": {
+            "name": "Soran",
+            "description": "postać",
+            "gender": "UNKNOWN",
+            "grammatical_gender": "UNKNOWN",
+            "has_verified_gender": False,
+            "confidence": 0.50,
+            "priority": "P2",
+            "aliases": ["Soran"],
+            "entity_category": EntityCategory.ANTHROPONYM.value,
+        },
+        "HeroMale": {
+            "name": "HeroMale",
+            "description": "MĘŻCZYZNA (zweryfikowano z AniList)",
+            "gender": "MALE",
+            "grammatical_gender": "MASCULINE",
+            "has_verified_gender": True,
+            "confidence": 0.98,
+            "priority": "P0",
+            "aliases": ["HeroMale"],
+            "entity_category": EntityCategory.ANTHROPONYM.value,
+        },
+        "VerifiedLady": {
+            "name": "VerifiedLady",
+            "description": "KOBIETA (zweryfikowano z AniList)",
+            "gender": "FEMALE",
+            "grammatical_gender": "FEMININE",
+            "has_verified_gender": True,
+            "confidence": 0.98,
+            "priority": "P0",
+            "aliases": ["VerifiedLady"],
+            "entity_category": EntityCategory.ANTHROPONYM.value,
+        },
+        "TownCrowd": {
+            "name": "TownCrowd",
+            "description": "Rola zbiorowa / orszak / tło",
+            "gender": "UNKNOWN",
+            "grammatical_gender": "UNKNOWN",
+            "has_verified_gender": False,
+            "confidence": 0.50,
+            "priority": "P2",
+            "aliases": ["TownCrowd"],
+            "entity_category": EntityCategory.ANTHROPONYM.value,
+        },
+        "IronRelic": {
+            "name": "IronRelic",
+            "description": "artefakt",
+            "gender": "UNKNOWN",
+            "grammatical_gender": "UNKNOWN",
+            "has_verified_gender": False,
+            "confidence": 0.50,
+            "priority": "P2",
+            "aliases": ["IronRelic"],
+            "entity_category": "OBJECT",
+        },
+    }
+    # Stale default male declension generated when gender was UNKNOWN
+    bible.data["declensions"] = {
+        "Neran": generate_polish_name_declension("Neran", "UNKNOWN"),
+        "Soran": generate_polish_name_declension("Soran", "UNKNOWN"),
+    }
+    assert bible.data["declensions"]["Neran"]["N"] == "Neranem"
+    assert bible.data["declensions"]["Soran"]["N"] == "Soranem"
+
+    # 1. UNKNOWN/P2 consonantal name promoted via f0_audio -> FEMALE, FEMININE, P1, indeclinable declension
+    assert bible.update_character_gender_from_audio("Neran", "FEMALE", source_label="f0_audio") is True
+    rec_neran = bible.data["characters"]["Neran"]
+    assert rec_neran["gender"] == "FEMALE"
+    assert rec_neran["grammatical_gender"] == "FEMININE"
+    assert rec_neran["priority"] == "P1"
+    assert rec_neran["has_verified_gender"] is False
+    assert rec_neran["confidence"] >= 0.80
+    assert bible.data["declensions"]["Neran"]["N"] == "Neran"
+    assert bible.data["declensions"]["Neran"]["D"] == "Neran"
+
+    # 2. P0 MALE, Young <Male>, Boy, collective, and non-anthroponym are strictly protected
+    assert bible.update_character_gender_from_audio("HeroMale", "FEMALE", source_label="f0_audio") is False
+    assert bible.data["characters"]["HeroMale"]["gender"] == "MALE"
+    assert bible.update_character_gender_from_audio("Young HeroMale", "FEMALE", source_label="f0_audio") is False
+    assert bible.update_character_gender_from_audio("Boy A", "FEMALE", source_label="f0_audio") is False
+    assert bible.update_character_gender_from_audio("TownCrowd", "FEMALE", source_label="f0_audio") is False
+    assert bible.data["characters"]["TownCrowd"]["gender"] == "UNKNOWN"
+    assert bible.update_character_gender_from_audio("IronRelic", "FEMALE", source_label="f0_audio") is False
+    assert bible.data["characters"]["IronRelic"]["gender"] == "UNKNOWN"
+
+    # 3. Profiler update_from_episode_profile promotes UNKNOWN/P2 -> FEMALE/P1 + rebuilds declension,
+    #    while protecting P0 FEMALE against MALE overwrite and protecting collective roles
+    bible.update_from_episode_profile(
+        episode_name="Ep01",
+        characters={
+            "Soran": {"gender": "FEMALE", "description": "KOBIETA (urzędniczka)"},
+            "VerifiedLady": {"gender": "MALE", "description": "MĘŻCZYZNA (błędny strzał)"},
+            "TownCrowd": {"gender": "FEMALE", "description": "KOBIETA (tło)"},
+        },
+    )
+    rec_soran = bible.data["characters"]["Soran"]
+    assert rec_soran["gender"] == "FEMALE"
+    assert rec_soran["grammatical_gender"] == "FEMININE"
+    assert rec_soran["priority"] == "P1"
+    assert bible.data["declensions"]["Soran"]["N"] == "Soran"
+    assert bible.data["characters"]["VerifiedLady"]["gender"] == "FEMALE"
+    assert bible.data["characters"]["TownCrowd"]["gender"] == "UNKNOWN"
+
+    # 4. translator._arbitrate_speaker_gender persists f0_audio gender into SeriesBible + character_registry
+    bible.data["characters"]["Kalen"] = {
+        "name": "Kalen",
+        "description": "postać",
+        "gender": "UNKNOWN",
+        "grammatical_gender": "UNKNOWN",
+        "has_verified_gender": False,
+        "confidence": 0.50,
+        "priority": "P2",
+        "aliases": ["Kalen"],
+        "entity_category": EntityCategory.ANTHROPONYM.value,
+    }
+    bible.data["declensions"]["Kalen"] = generate_polish_name_declension("Kalen", "UNKNOWN")
+    tr = MultimodalTranslator.__new__(MultimodalTranslator)
+    tr.series_bible = bible
+    tr.character_registry = {}
+    tr.episode_scene_genders = {}
+    tr.lock = None
+
+    ev = pysubs2.SSAEvent(start=1000, end=3000, name="Kalen", style="Default", text="I understand.")
+    res_g, alerts = tr._arbitrate_speaker_gender(
+        event=ev,
+        raw_phase1_gender="",
+        batch_id=1,
+        speaker_tags={1: "[GŁOS: wysoki tembr ~245 Hz]"},
+        whisper_transcriptions={},
+    )
+    assert res_g == "kobieta"
+    assert any("źródło=f0_audio" in a for a in alerts)
+    assert bible.data["characters"]["Kalen"]["gender"] == "FEMALE"
+    assert bible.data["characters"]["Kalen"]["priority"] == "P1"
+    assert bible.data["declensions"]["Kalen"]["N"] == "Kalen"
+    assert "kobieta" in tr.character_registry.get("Kalen", "").lower()

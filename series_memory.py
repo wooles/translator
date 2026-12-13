@@ -5318,11 +5318,23 @@ class SeriesBible:
                         )
                     else:
                         if cd_gen:
-                            curr["gender"] = cd_gen
-                            curr["grammatical_gender"] = "MASCULINE" if cd_gen == "MALE" else "FEMININE"
-                            curr["has_verified_gender"] = True
-                            curr["confidence"] = 0.95
-                            curr["priority"] = "P0"
+                            curr_desc_low = str(curr.get("description") or "").lower()
+                            curr_ent_cat = str(curr.get("entity_category") or "").strip().upper()
+                            curr_g = str(curr.get("gender") or "").strip().upper()
+                            curr_prio = str(curr.get("priority") or "").strip().upper()
+                            curr_verified = bool(curr.get("has_verified_gender")) or curr_prio == "P0"
+                            is_curr_coll_or_nonhuman = (
+                                "rola zbiorowa" in curr_desc_low
+                                or (bool(curr_ent_cat) and curr_ent_cat != EntityCategory.ANTHROPONYM.value)
+                            )
+                            is_verified_conflict = curr_verified and curr_g in ("MALE", "FEMALE") and curr_g != cd_gen
+                            if not is_curr_coll_or_nonhuman and not is_verified_conflict:
+                                curr["gender"] = cd_gen
+                                curr["grammatical_gender"] = "MASCULINE" if cd_gen == "MALE" else "FEMININE"
+                                curr["has_verified_gender"] = True
+                                curr["confidence"] = 0.95
+                                curr["priority"] = "P0"
+                                self.data.setdefault("declensions", {})[cd_name] = generate_polish_name_declension(cd_name, cd_gen)
 
             # 3. Deklinacje i autoreferencja z EpisodeProfile.name_declensions
             if episode_profile and getattr(episode_profile, "name_declensions", None):
@@ -7776,9 +7788,14 @@ class SeriesBible:
                 if curr_g in ("MALE", "FEMALE"):
                     c_val["gender"] = curr_g
                     c_val["grammatical_gender"] = "MASCULINE" if curr_g == "MALE" else "FEMININE"
-                    c_val["has_verified_gender"] = True
-                    c_val["confidence"] = max(float(c_val.get("confidence", 0.0)), 0.95)
-                    c_val["priority"] = "P0"
+                    _is_explicit_p1_unverified = (
+                        str(c_val.get("priority") or "").strip().upper() == "P1"
+                        and c_val.get("has_verified_gender") is False
+                    )
+                    if not _is_explicit_p1_unverified:
+                        c_val["has_verified_gender"] = True
+                        c_val["confidence"] = max(float(c_val.get("confidence", 0.0)), 0.95)
+                        c_val["priority"] = "P0"
                     # Sanitacja description pod kątem zgodności z gender (Operacja 2C.5)
                     if curr_g == "FEMALE" and "description" in c_val:
                         desc = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", str(c_val["description"]), flags=re.IGNORECASE)
@@ -10419,41 +10436,65 @@ class SeriesBible:
         pair_key = " <-> ".join(sorted([char_a.strip().lower(), char_b.strip().lower()]))
         return self.data.get("tv_transitions", {}).get(pair_key, {}).get("state")
 
-    def update_character_gender_from_audio(self, name: str, gender: str) -> bool:
+    def update_character_gender_from_audio(
+        self,
+        name: str,
+        gender: str,
+        source_label: str = "audio seiyū Whisper",
+    ) -> bool:
         """
-        Updates an unconfirmed character's gender in Series Bible using definitive Japanese
-        first-person audio markers (ore/boku -> MALE, atashi/atai -> FEMALE).
-        Protected by symmetrical locks: cannot downgrade or overwrite confirmed MALE with FEMALE or vice versa.
+        Updates an unconfirmed character's gender in Series Bible using acoustic / Japanese
+        audio markers (Whisper pronouns or F0 pitch evidence).
+        Protected by symmetrical locks: cannot downgrade or overwrite confirmed MALE with FEMALE or vice versa,
+        nor promote collective / non-human entities.
         Thread-safe under concurrent batch processing.
         """
         if not name or gender not in ("MALE", "FEMALE"):
             return False
         with self._lock:
             clean_name = name.strip()
-            existing_entry = self.data.get("characters", {}).get(clean_name)
+            chars_map = self.data.setdefault("characters", {})
+            target_key = clean_name
+            if target_key not in chars_map:
+                ci_match = next(
+                    (k for k in chars_map.keys() if "->" not in k and k.lower() == clean_name.lower()),
+                    None,
+                )
+                if ci_match:
+                    target_key = ci_match
+            existing_entry = chars_map.get(target_key)
             desc_v = ""
             if isinstance(existing_entry, dict):
                 desc_v = str(existing_entry.get("description", ""))
             elif existing_entry:
                 desc_v = str(existing_entry)
 
-            # Symmetrical lock: already confirmed definitively by audio, quality gate, or explicit gender field
+            # Standard 14.x-0c: Block collective roles and non-anthroponym / non-human entities
+            if "rola zbiorowa" in desc_v.lower():
+                return False
+            if isinstance(existing_entry, dict):
+                ent_cat = str(existing_entry.get("entity_category") or "").strip().upper()
+                if ent_cat and ent_cat != EntityCategory.ANTHROPONYM.value:
+                    return False
+
+            # Symmetrical lock: already confirmed definitively by audio, quality gate, verified P0, or explicit gender field
             has_confirmed_audio = "zweryfikowano z audio" in desc_v
             has_confirmed_qg = "zweryfikowano przez EpisodeQualityGate" in desc_v
             has_canonical_tag = bool(re.search(r"\[(KOBIETA|MĘŻCZYZNA)\s+\(Adresat(?:ka|ce|ki|ek|om|ami|ach|em|owi)?\)", desc_v, re.IGNORECASE))
-            has_explicit_gender = isinstance(existing_entry, dict) and existing_entry.get("gender") in ("MALE", "FEMALE")
+            has_explicit_gender = isinstance(existing_entry, dict) and str(existing_entry.get("gender") or "").upper() in ("MALE", "FEMALE")
+            has_verified_gender = isinstance(existing_entry, dict) and bool(existing_entry.get("has_verified_gender"))
 
-            if has_confirmed_audio or has_confirmed_qg or has_canonical_tag or has_explicit_gender:
+            if has_confirmed_audio or has_confirmed_qg or has_canonical_tag or has_explicit_gender or has_verified_gender:
                 return False
 
-            existing_gender = self.get_character_gender(clean_name, allow_generic_nouns=False)
+            existing_gender = self.get_character_gender(target_key, allow_generic_nouns=False)
             if existing_gender in ("MALE", "FEMALE") and existing_gender != gender:
                 # Symmetrical lock: cannot overwrite inferred gender with opposite audio gender
                 return False
 
             if gender == "FEMALE":
-                clean_name_l = clean_name.lower()
-                m_pref = MODIFIER_PREFIX_RE.match(clean_name)
+                clean_name_l = target_key.lower()
+                m_pref = MODIFIER_PREFIX_RE.match(target_key)
                 is_pref_male = False
                 if m_pref:
                     base_n = m_pref.group(1).strip()
@@ -10461,23 +10502,63 @@ class SeriesBible:
                 is_boy_or_male_role = (
                     any(k in clean_name_l for k in ["kid", "son", "boy", "young", "child", "little", "baby", "teen", "bro", "brother", "chłopiec", "chłopak", "syn", "brat", "captain", "kapitan"]) or
                     is_pref_male or
-                    self.get_character_gender(clean_name, allow_generic_nouns=False) == "MALE"
+                    self.get_character_gender(target_key, allow_generic_nouns=False) == "MALE"
                 )
                 if is_boy_or_male_role:
                     return False
 
-            desc = f"{'MĘŻCZYZNA' if gender == 'MALE' else 'KOBIETA'} (zweryfikowano z audio seiyū Whisper)"
-            if clean_name not in self.data["characters"]:
-                self.data["characters"][clean_name] = {"description": desc}
+            src_lbl = str(source_label or "audio seiyū Whisper").strip() or "audio seiyū Whisper"
+            is_f0_only = "f0_audio" in src_lbl.lower()
+            desc = (
+                f"{'MĘŻCZYZNA' if gender == 'MALE' else 'KOBIETA'} ({src_lbl})"
+                if is_f0_only
+                else f"{'MĘŻCZYZNA' if gender == 'MALE' else 'KOBIETA'} (zweryfikowano z {src_lbl})"
+            )
+            grammatical_g = "MASCULINE" if gender == "MALE" else "FEMININE"
+            if target_key not in chars_map:
+                chars_map[target_key] = {
+                    "name": target_key,
+                    "description": desc,
+                    "gender": gender,
+                    "grammatical_gender": grammatical_g,
+                    "confidence": 0.80,
+                    "priority": "P1",
+                    "has_verified_gender": False if is_f0_only else True,
+                    "aliases": [target_key],
+                    "entity_category": EntityCategory.ANTHROPONYM.value,
+                }
             else:
-                entry = self.data["characters"][clean_name]
-                if isinstance(entry, dict):
-                    cur_desc = entry.get("description", "")
+                raw_entry = chars_map[target_key]
+                if isinstance(raw_entry, dict):
+                    entry = raw_entry
+                    cur_desc = str(entry.get("description", "") or "")
                     entry["description"] = f"{cur_desc}; {desc}".strip("; ")
                 else:
-                    self.data["characters"][clean_name] = {"description": f"{entry}; {desc}".strip("; ")}
+                    entry = {
+                        "description": f"{raw_entry}; {desc}".strip("; "),
+                        "aliases": [target_key],
+                        "entity_category": EntityCategory.ANTHROPONYM.value,
+                    }
+                    chars_map[target_key] = entry
+                entry["name"] = target_key
+                entry["gender"] = gender
+                entry["grammatical_gender"] = grammatical_g
+                try:
+                    prev_conf = float(entry.get("confidence") or 0.0)
+                except (TypeError, ValueError):
+                    prev_conf = 0.0
+                entry["confidence"] = max(prev_conf, 0.80)
+                prev_prio = str(entry.get("priority") or "").strip().upper()
+                entry["priority"] = "P0" if prev_prio == "P0" else "P1"
+                entry["has_verified_gender"] = False if is_f0_only else True
+                if not entry.get("aliases"):
+                    entry["aliases"] = [target_key]
+                if not entry.get("entity_category"):
+                    entry["entity_category"] = EntityCategory.ANTHROPONYM.value
 
-            self.data["declensions"][clean_name] = generate_polish_name_declension(clean_name, gender)
+            self.data.setdefault("declensions", {})[target_key] = generate_polish_name_declension(target_key, gender)
+            if clean_name != target_key and clean_name in self.data["declensions"]:
+                self.data["declensions"][clean_name] = generate_polish_name_declension(clean_name, gender)
             return True
 
     def is_low_pitch_female(self, name: str) -> bool:
@@ -11111,56 +11192,11 @@ class SeriesBible:
                                         self.data["declensions"][clean_p] = generate_polish_name_declension(clean_p, p_g)
                         continue
 
-                    if name not in self.data["characters"]:
-                        if isinstance(details, dict):
-                            entry_payload = copy.deepcopy(details)
-                            entry_payload["description"] = clean_details
-                            self.data["characters"][name] = entry_payload
-                        else:
-                            self.data["characters"][name] = {"description": clean_details}
-                    else:
-                        existing_entry = self.data["characters"][name]
-                        existing_desc = existing_entry.get("description", "") if isinstance(existing_entry, dict) else str(existing_entry)
-                        existing_lower = existing_desc.lower()
-
-                        existing_is_verified = bool(isinstance(existing_entry, dict) and existing_entry.get("has_verified_gender")) or "zweryfikowan" in existing_lower or "anilist" in existing_lower
-                        existing_is_heuristic = "(wyodrębniono z relacji" in existing_lower or "wyodrębniono z relacji" in existing_lower
-                        incoming_is_verified = bool(isinstance(details, dict) and details.get("has_verified_gender")) or "zweryfikowan" in clean_details.lower() or "anilist" in clean_details.lower()
-
-                        if existing_is_verified and not incoming_is_verified:
-                            # P0 Priority (R3.3): verified AniList entry cannot be overridden by unverified text relation heuristic
-                            continue
-
-                        if not existing_is_heuristic:
-                            # Protect confirmed gender against downgrading or overwriting (both male and female)
-                            is_definite_female = any(w in clean_details.lower() for w in ["córka", "cesarzowa", "chatun", "żona", "małżonka", "matka", "księżniczka", "królowa"])
-                            has_confirmed_male = any(w in existing_lower for w in ["mężczyzna", "męsk", "male", "nakaz form męskich", "wymóg form męskich"]) and not is_definite_female
-                            is_incoming_female = any(w in clean_details.lower() for w in ["kobieta", "żeńsk", "female", "służąca", "nauczycielka", "dziewczyna", "cesarzowa", "chatun", "córka", "żona"])
-                            if has_confirmed_male and is_incoming_female:
-                                continue
-
-                            has_confirmed_female = any(w in existing_lower for w in ["kobieta", "żeńsk", "female", "dziewczyna", "nakaz form żeńskich", "wymóg form żeńskich", "nauczycielka"])
-                            is_incoming_male = any(w in clean_details.lower() for w in ["mężczyzna", "męsk", "male", "chłopak"])
-                            if has_confirmed_female and is_incoming_male:
-                                continue
-
-                            # If existing entry has rich directives/seiyū, do not overwrite with bare string
-                            has_rich_directives = any(w in existing_lower for w in ["nakaz", "seiyū", "wymóg form", "dyrektyw"])
-                            if has_rich_directives and not any(w in clean_details.lower() for w in ["nakaz", "wymóg"]):
-                                continue
-
-                        if isinstance(details, dict):
-                            entry_payload = copy.deepcopy(details)
-                            entry_payload["description"] = clean_details
-                            self.data["characters"][name] = entry_payload
-                        else:
-                            self.data["characters"][name] = {"description": clean_details}
-
-                    # Generate and store 7-case Polish declension matrix
+                    # Resolve incoming gender from dict payload or sanitized description first
                     clean_details_sanitized = re.sub(r"(?:eliminacja|blokada)\s+form\s+(?:żeńsk|męsk)[a-ząćęłńóśźż]*", "", clean_details.lower())
-                    if isinstance(details, dict) and str(details.get("gender", "")).upper() in ("MALE", "MĘŻCZYZNA"):
+                    if isinstance(details, dict) and str(details.get("gender", "")).upper() in ("MALE", "MĘŻCZYZNA", "MASCULINE"):
                         c_gender = "MALE"
-                    elif isinstance(details, dict) and str(details.get("gender", "")).upper() in ("FEMALE", "KOBIETA"):
+                    elif isinstance(details, dict) and str(details.get("gender", "")).upper() in ("FEMALE", "KOBIETA", "FEMININE"):
                         c_gender = "FEMALE"
                     elif is_male_role_text(clean_details_sanitized) and not is_female_role_text(clean_details_sanitized):
                         c_gender = "MALE"
@@ -11173,14 +11209,124 @@ class SeriesBible:
                     else:
                         c_gender = "UNKNOWN"
 
-                    if "/" in name:
-                        names_to_decline = [p.strip() for p in name.split("/")]
+                    char_key = name
+                    if char_key not in self.data["characters"]:
+                        ci_char_key = next(
+                            (k for k in self.data["characters"].keys() if "->" not in k and k.lower() == name.lower()),
+                            None,
+                        )
+                        if ci_char_key:
+                            char_key = ci_char_key
+
+                    if char_key not in self.data["characters"]:
+                        if isinstance(details, dict):
+                            entry_payload = copy.deepcopy(details)
+                            entry_payload["description"] = clean_details
+                            self.data["characters"][char_key] = entry_payload
+                        else:
+                            self.data["characters"][char_key] = {"description": clean_details}
                     else:
-                        names_to_decline = [name]
+                        existing_entry = self.data["characters"][char_key]
+                        existing_desc = existing_entry.get("description", "") if isinstance(existing_entry, dict) else str(existing_entry)
+                        existing_lower = existing_desc.lower()
+                        existing_gender_raw = str(existing_entry.get("gender") or "").strip().upper() if isinstance(existing_entry, dict) else ""
+                        existing_prio_raw = str(existing_entry.get("priority") or "").strip().upper() if isinstance(existing_entry, dict) else ""
+                        existing_ent_cat = str(existing_entry.get("entity_category") or "").strip().upper() if isinstance(existing_entry, dict) else ""
+
+                        existing_is_verified = (
+                            bool(isinstance(existing_entry, dict) and (existing_entry.get("has_verified_gender") or existing_prio_raw == "P0"))
+                            or "zweryfikowan" in existing_lower
+                            or "anilist" in existing_lower
+                        )
+                        existing_is_heuristic = "(wyodrębniono z relacji" in existing_lower or "wyodrębniono z relacji" in existing_lower
+                        incoming_is_verified = bool(isinstance(details, dict) and details.get("has_verified_gender")) or "zweryfikowan" in clean_details.lower() or "anilist" in clean_details.lower()
+                        existing_is_collective_or_nonhuman = (
+                            "rola zbiorowa" in existing_lower
+                            or (bool(existing_ent_cat) and existing_ent_cat != EntityCategory.ANTHROPONYM.value)
+                        )
+
+                        if existing_is_verified and not incoming_is_verified:
+                            # P0 Priority (R3.3): verified entry cannot be overridden by unverified text relation heuristic
+                            continue
+
+                        if existing_is_collective_or_nonhuman and not incoming_is_verified:
+                            # Standard 14.x-0c: never promote collective roles or non-human entities
+                            continue
+
+                        if not existing_is_heuristic:
+                            # Protect confirmed gender against downgrading or overwriting (both male and female)
+                            is_definite_female = any(w in clean_details.lower() for w in ["córka", "cesarzowa", "chatun", "żona", "małżonka", "matka", "księżniczka", "królowa"])
+                            has_confirmed_male = (
+                                existing_gender_raw == "MALE"
+                                or any(w in existing_lower for w in ["mężczyzna", "męsk", "male", "nakaz form męskich", "wymóg form męskich"])
+                            ) and not is_definite_female
+                            is_incoming_female = (
+                                c_gender == "FEMALE"
+                                or any(w in clean_details.lower() for w in ["kobieta", "żeńsk", "female", "służąca", "nauczycielka", "dziewczyna", "cesarzowa", "chatun", "córka", "żona"])
+                            )
+                            if has_confirmed_male and is_incoming_female and not incoming_is_verified:
+                                continue
+
+                            has_confirmed_female = (
+                                existing_gender_raw == "FEMALE"
+                                or any(w in existing_lower for w in ["kobieta", "żeńsk", "female", "dziewczyna", "nakaz form żeńskich", "wymóg form żeńskich", "nauczycielka"])
+                            )
+                            is_incoming_male = (
+                                c_gender == "MALE"
+                                or any(w in clean_details.lower() for w in ["mężczyzna", "męsk", "male", "chłopak"])
+                            )
+                            if has_confirmed_female and is_incoming_male and not incoming_is_verified:
+                                continue
+
+                            # If existing entry has rich directives/seiyū, do not overwrite with bare string
+                            has_rich_directives = any(w in existing_lower for w in ["nakaz", "seiyū", "wymóg form", "dyrektyw"])
+                            if has_rich_directives and not any(w in clean_details.lower() for w in ["nakaz", "wymóg"]):
+                                continue
+
+                        # Standard 14.x-0c: Promote unverified UNKNOWN/P2 entries cleanly while preserving dict metadata
+                        is_unverified_unknown = (
+                            existing_gender_raw in ("", "UNKNOWN")
+                            and not existing_is_verified
+                            and not existing_is_collective_or_nonhuman
+                        )
+                        if is_unverified_unknown and c_gender in ("MALE", "FEMALE"):
+                            entry_payload = copy.deepcopy(existing_entry) if isinstance(existing_entry, dict) else {}
+                            if isinstance(details, dict):
+                                for d_k, d_v in copy.deepcopy(details).items():
+                                    if d_k in ("aliases", "entity_category") and not d_v and entry_payload.get(d_k):
+                                        continue
+                                    entry_payload[d_k] = d_v
+                            entry_payload["name"] = char_key
+                            entry_payload["description"] = clean_details
+                            entry_payload["gender"] = c_gender
+                            entry_payload["grammatical_gender"] = "MASCULINE" if c_gender == "MALE" else "FEMININE"
+                            try:
+                                prev_conf = float(entry_payload.get("confidence") or 0.0)
+                            except (TypeError, ValueError):
+                                prev_conf = 0.0
+                            entry_payload["confidence"] = max(prev_conf, 0.95 if incoming_is_verified else 0.85)
+                            entry_payload["priority"] = "P0" if (existing_prio_raw == "P0" or incoming_is_verified) else "P1"
+                            entry_payload["has_verified_gender"] = True if incoming_is_verified else bool(entry_payload.get("has_verified_gender", False))
+                            if not entry_payload.get("aliases"):
+                                entry_payload["aliases"] = [char_key]
+                            if not entry_payload.get("entity_category"):
+                                entry_payload["entity_category"] = EntityCategory.ANTHROPONYM.value
+                            self.data["characters"][char_key] = entry_payload
+                        elif isinstance(details, dict):
+                            entry_payload = copy.deepcopy(details)
+                            entry_payload["description"] = clean_details
+                            self.data["characters"][char_key] = entry_payload
+                        else:
+                            self.data["characters"][char_key] = {"description": clean_details}
+
+                    if "/" in char_key:
+                        names_to_decline = [p.strip() for p in char_key.split("/")]
+                    else:
+                        names_to_decline = [char_key]
 
                     for single_n in names_to_decline:
                         if single_n and len(single_n) >= 3 and not any(ch in single_n for ch in "->/"):
-                            self.data["declensions"][single_n] = generate_polish_name_declension(single_n, c_gender)
+                            self.data.setdefault("declensions", {})[single_n] = generate_polish_name_declension(single_n, c_gender)
 
             if glossary:
                 for k, v in list(glossary.items()):

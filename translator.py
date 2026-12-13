@@ -7350,13 +7350,45 @@ class MultimodalTranslator:
         if jp_female_marker:
             alerts.append("[TELEMETRIA: odsłuch_f0_whisper=kobieta, weto_akustyczne, źródło=whisper_marker]")
             return "kobieta", alerts
+        _can_persist_f0_audio = bool(
+            spk_clean
+            and re.search(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9]", spk_clean)
+            and not canonical_gender
+            and not is_generic_actor_or_category(spk_clean)
+            and not is_nonhuman_actor
+            and not has_nonhuman_label
+        )
         if acoustic_gender == "kobieta" and not block_high_f0_fem:
             if phase1_is_male and not jp_female_marker:
                 alerts.append(f"[TELEMETRIA: mówca='{spk_clean}', płeć=mężczyzna, źródło=wizja_faza1, weto_krzyku_f0]")
                 return "mężczyzna", alerts
+            if _can_persist_f0_audio and not phase1_is_male and not is_boy_actor:
+                _sb_updated = True
+                if hasattr(self, "series_bible") and self.series_bible and hasattr(self.series_bible, "update_character_gender_from_audio"):
+                    _sb_res = self.series_bible.update_character_gender_from_audio(
+                        spk_clean,
+                        "FEMALE",
+                        source_label="f0_audio",
+                    )
+                    if _sb_res is False:
+                        _sb_updated = False
+                if _sb_updated:
+                    self._register_character_safe(spk_clean, "kobieta", role="f0_audio")
             alerts.append("[TELEMETRIA: odsłuch_f0_whisper=kobieta, weto_akustyczne, źródło=f0_audio]")
             return "kobieta", alerts
         if acoustic_gender == "mężczyzna":
+            if _can_persist_f0_audio and not phase1_is_female and not jp_female_marker:
+                _sb_updated = True
+                if hasattr(self, "series_bible") and self.series_bible and hasattr(self.series_bible, "update_character_gender_from_audio"):
+                    _sb_res = self.series_bible.update_character_gender_from_audio(
+                        spk_clean,
+                        "MALE",
+                        source_label="f0_audio",
+                    )
+                    if _sb_res is False:
+                        _sb_updated = False
+                if _sb_updated:
+                    self._register_character_safe(spk_clean, "mężczyzna", role="f0_audio")
             alerts.append("[TELEMETRIA: odsłuch_f0_whisper=mężczyzna, weto_akustyczne, źródło=f0_audio]")
             return "mężczyzna", alerts
 
