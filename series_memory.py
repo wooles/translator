@@ -3182,14 +3182,11 @@ TOPONYMIC_INSTITUTION_HEAD_NOUNS = {
 }
 
 _PREPS_GEN = {"do", "od", "z", "ze", "dla", "bez", "u", "koło", "obok", "blisko", "wokół", "dookoła", "pośród", "wśród", "spod", "zza", "znad", "wzdłuż", "podczas", "mimo", "według", "wskutek", "wobec", "naprzeciw"}
-_PREPS_LOC = {"w", "we", "na", "po", "o", "przy"}
+# Standard B1-1 (Z1-pure): Dual-governance prepositions ('na' -> Biernik directional vs Miejscownik static)
+# are excluded at rule level instead of maintaining a narrow exception word list.
+_PREPS_LOC = {"w", "we", "po", "o", "przy"}
 _PREPS_INST = {"za", "pod", "pode", "nad", "nade", "przed", "przede", "między", "pomiędzy", "poza"}
 _PREPS_DAT = {"dzięki", "przeciw", "przeciwko", "ku", "wbrew"}
-# Standard 14.x-0j-2 (Z1-pure): Masculine inanimate head nouns whose accusative == nominative after directional 'na'
-_NA_ACCUSATIVE_AMBIGUOUS_HEADS = frozenset({
-    "plac", "zamek", "most", "rynek", "dach", "dwór", "szczyt",
-    "dziedziniec", "taras", "stadion", "peron", "pokład", "korytarz",
-})
 _ALL_TOPONYM_PREPS = _PREPS_GEN | _PREPS_LOC | _PREPS_INST | _PREPS_DAT
 _PREP_PAT = "|".join(sorted(_ALL_TOPONYM_PREPS, key=len, reverse=True))
 _HEAD_PAT = "|".join([k.capitalize() for k in TOPONYMIC_INSTITUTION_HEAD_NOUNS])
@@ -3200,8 +3197,8 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
     Sanitizes nominative freezing of toponym and institution head nouns governed by Polish prepositions
     (Filar CLXXXIV / Zasada 15 AGENTS.md / 0.00 PLN).
     Ensures that generic category head nouns (miasto, wieża, gildia, akademia, cytadela, las, etc.)
-    inflect to the proper grammatical case governed by the preceding preposition (Dopełniacz, Miejscownik,
-    Narzędnik, Celownik), while preserving proper names/genitive modifiers and lowercase orthography.
+    inflect to the proper grammatical case governed by unambiguous prepositions (Dopełniacz, Miejscownik,
+    Narzędnik, Celownik), while preserving dual-governance 'na' phrases and proper names/genitive modifiers.
     """
     if not text:
         return ""
@@ -3212,7 +3209,7 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
         rest = m.group(3)
         prep_l = prep.lower()
         head_l = head.lower()
-        if prep_l == "na" and head_l in _NA_ACCUSATIVE_AMBIGUOUS_HEADS:
+        if prep_l not in _ALL_TOPONYM_PREPS:
             return m.group(0)
         d = KNOWN_HEAD_NOUN_DECLENSIONS.get(head_l)
         if not d:

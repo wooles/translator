@@ -1361,3 +1361,26 @@ def test_14x0k_2_gate_flags_dialogue_number_dropped_as_amber_and_allows_polish_n
     assert "'700'" in num_flags[0]["snippet"]
     assert res["status"] == "AMBER-SPOT"
     assert res["exit_code"] == 2
+
+
+def test_b1_1_na_directional_accusative_rule_covers_all_toponymic_heads():
+    """B1-1: Dual-governance 'na' stays untouched across all toponymic heads; unambiguous prepositions still inflect."""
+    preserved = [
+        "Ruszyli na plac Północy.",
+        "Ruszyli na miasto Światła.",
+        "Wypłynęli na morze Południa.",
+        "Wrócili na wieś Doliny.",
+        "Najechali na królestwo Północy.",
+        "Wtargnęli na pałac Wschodu.",
+        "Dotarli na port Zachodu.",
+        "Zeszli na loch Ciemności.",
+        "Weszli na klasztor Wzgórza.",
+        "Idziemy na plac i na port.",
+    ]
+    for sample in preserved:
+        assert sanitize_toponymic_preposition_governance(sample) == sample
+
+    assert sanitize_toponymic_preposition_governance("Weszli do zamek Północy.") == "Weszli do zamku Północy."
+    assert sanitize_toponymic_preposition_governance("Mieszkali w miasto Światła.") == "Mieszkali w mieście Światła."
+    assert sanitize_toponymic_preposition_governance("W las Północy.") == "W lesie Północy."
+
