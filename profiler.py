@@ -20,6 +20,7 @@ from google.genai import types
 from client_factory import format_friendly_api_error, patch_google_genai_schema_sanitizer
 from metadata import normalize_ascii_diacritics, normalize_actor_tag
 from series_memory import (
+    JAPANESE_MALE_NAME_SUFFIXES,
     POLISH_NON_VERB_LEM_SSOT,
     is_prepositional_non_verb_lem,
     is_valid_anthroponymic_phonotactics,
@@ -1961,15 +1962,10 @@ class SpaCyAnaphoraDiscourseAnalyzer:
             if t in FEMALE_STRONG_TITLES:
                 return "FEMALE", 5.0
 
-        # 2. Produktywne sufiksy imion japońskich
-        JP_MALE_SUFFIXES = (
-            "nosuke", "shirou", "tarou", "jirou", "yoshi", "hiko",
-            "suke", "maru", "zou", "hito", "masa", "nobu", "taka",
-            "rou", "ichi", "aki", "taro", "jiro", "shiro", "zo"
-        )
+        # 2. Produktywne sufiksy imion japońskich (SSOT z series_memory)
         for t in tokens:
             if len(t) >= 4:
-                for suf in JP_MALE_SUFFIXES:
+                for suf in JAPANESE_MALE_NAME_SUFFIXES:
                     if t.endswith(suf) and len(t) >= len(suf) + 2:
                         return "MALE", 5.0
 

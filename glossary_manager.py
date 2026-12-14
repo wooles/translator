@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Dict, List, Tuple, Any, Optional
 
+from series_memory import DESCRIPTOR_STEM_GROUPS
+
 GLOBAL_GLOSSARY_PATH = Path(__file__).parent / "global_glossary.json"
 
 DANGEROUS_POLISH_HOMOGRAPHS = {
@@ -198,35 +200,6 @@ class GlossaryManager:
 
         modified = text
         applied_fixes = []
-
-        DESCRIPTOR_STEM_GROUPS = [
-            r"prowincj",
-            r"prefektur",
-            r"gór|górz",
-            r"rzek|rzec",
-            r"jezior",
-            r"morz",
-            r"dolin",
-            r"wysp",
-            r"zatok|zatoc",
-            r"przełęcz",
-            r"zamk|zame",
-            r"twierdz",
-            r"świątyn",
-            r"chram",
-            r"bram",
-            r"miast|mieśc",
-            r"dystrykt|dystrykc",
-            r"ziem",
-            r"księstw",
-            r"królestw",
-            r"cesarstw",
-            r"państw",
-            r"kraj",
-            r"kronik|kronic",
-            r"księg|księdz",
-            r"traktat|traktac",
-        ]
 
         HONORIFIC_TITLE_PREFIX_STEMS = (
             r"małżon[kc]",

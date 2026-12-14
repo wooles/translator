@@ -98,7 +98,7 @@ from series_memory import (
     GENERIC_CATEGORY_TAGS, is_generic_actor_or_category as _sm_is_generic_actor_or_category, is_sign_entity, FEMALE_ROLE_KEYWORDS,
     MALE_ROLE_KEYWORDS, BOY_ROLE_KEYWORDS, EntityCategory, DeclensionParadigm,
     classify_entity_category, generate_polish_name_declension, is_plural_actor,
-    is_identity_english_title_glossary_leak
+    is_identity_english_title_glossary_leak, _ACTOR_MODE_TOKENS,
 )
 
 
@@ -3064,11 +3064,7 @@ def _attach_phase2_readonly_neighbor_context(
     return selected_copies
 
 
-_TECHNICAL_ACTOR_SUFFIXES = frozenset({
-    "i", "o", "os", "id", "voice", "offscreen", "phone", "radio", "flashback",
-    "mono", "thought", "past", "young", "sfx", "sign", "text",
-    "narration", "inner", "internal",
-})
+_TECHNICAL_ACTOR_SUFFIXES = _ACTOR_MODE_TOKENS
 _FEMALE_ONLY_COLLECTIVE_LABELS = frozenset({
     "sisters", "girls", "women", "siostry", "dziewczyny", "kobiety",
 })

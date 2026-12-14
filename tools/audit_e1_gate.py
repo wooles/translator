@@ -18,6 +18,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 from avt_formatter import is_ass_vector_drawing
 from series_memory import (
+    _AGE_VARIANT_PREFIXES,
+    _KINSHIP_RELATION_HEADS,
     POLISH_NON_VERB_CIE_SSOT,
     POLISH_NON_VERB_LEM_SSOT,
     is_prepositional_non_verb_cie,
@@ -747,19 +749,6 @@ _PARTICIPANT_SUFFIX_RE = re.compile(
     r"\s*[/\\]\s*(?:i|italics?|thoughts?|internal|flashback|vo|offscreen)\s*$",
     re.IGNORECASE,
 )
-_PARTICIPANT_AGE_PREFIXES = frozenset(
-    {
-        "young", "old", "child", "little", "kid", "teen", "adult",
-        "elder", "baby", "past", "future", "mini", "chibi",
-        "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
-    }
-)
-_PARTICIPANT_KIN_HEADS = frozenset(
-    {
-        "haha", "chichi", "mother", "father", "mom", "dad", "sister", "brother",
-        "son", "daughter", "wife", "husband", "matka", "ojciec", "siostra", "brat",
-    }
-)
 _PARTICIPANT_POISON_ALIASES = frozenset(
     {
         "no", "wa", "ga", "wo", "ni", "de", "to", "the", "of", "a", "an", "in", "on", "at",
@@ -767,7 +756,7 @@ _PARTICIPANT_POISON_ALIASES = frozenset(
         "man", "woman", "boy", "girl", "voice", "unknown", "narrator", "speaker",
         "other", "all", "everyone", "crowd",
     }
-) | _PARTICIPANT_AGE_PREFIXES | _PARTICIPANT_KIN_HEADS
+) | _AGE_VARIANT_PREFIXES | _KINSHIP_RELATION_HEADS
 
 
 def _normalize_participant_name(raw_name: str) -> str:
@@ -803,10 +792,10 @@ def _is_same_participant(
         if not k_low:
             continue
         k_toks = k_low.split()
-        is_age_var = len(k_toks) >= 2 and k_toks[0] in _PARTICIPANT_AGE_PREFIXES
+        is_age_var = len(k_toks) >= 2 and k_toks[0] in _AGE_VARIANT_PREFIXES
         is_kin_rel = (
             len(k_toks) >= 2
-            and k_toks[-1] in _PARTICIPANT_KIN_HEADS
+            and k_toks[-1] in _KINSHIP_RELATION_HEADS
             and ("no" in k_toks[1:-1] or k_toks[0].endswith(("'s", "s'")))
         )
         if not (len(k_toks) == 1 and k_low in _PARTICIPANT_POISON_ALIASES):
@@ -919,11 +908,11 @@ def _has_matching_bible_name_vocative_2p(
         if "->" in raw_k or any(sep in raw_k for sep in (";", "&", "+")):
             return True
         k_toks = _normalize_participant_name(raw_k).split()
-        if len(k_toks) >= 2 and k_toks[0] in _PARTICIPANT_AGE_PREFIXES:
+        if len(k_toks) >= 2 and k_toks[0] in _AGE_VARIANT_PREFIXES:
             return True
         if (
             len(k_toks) >= 2
-            and k_toks[-1] in _PARTICIPANT_KIN_HEADS
+            and k_toks[-1] in _KINSHIP_RELATION_HEADS
             and ("no" in k_toks[1:-1] or k_toks[0].endswith(("'s", "s'", "’s")))
         ):
             return True
@@ -1620,11 +1609,6 @@ def evaluate_episode_e1(
                     bible_summary_slug = _bslug
             reg = payload.get("character_registry") or {}
             if isinstance(reg, dict):
-                _e1_age_pfx = frozenset({
-                    "young", "old", "child", "little", "kid", "teen", "adult",
-                    "elder", "baby", "past", "future", "mini", "chibi",
-                    "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
-                })
                 _e1_non_var_p0_al: Dict[str, str] = {}
                 for char_name, char_data in reg.items():
                     if not isinstance(char_data, dict):
@@ -1634,7 +1618,7 @@ def evaluate_episode_e1(
                     bible_records[cname.lower()] = char_data
                     is_p0_rec = (char_data.get("priority") == "P0") or bool(char_data.get("has_verified_gender"))
                     _c_toks = cname.split()
-                    _is_age_var_c = (len(_c_toks) >= 2 and _c_toks[0].lower() in _e1_age_pfx)
+                    _is_age_var_c = (len(_c_toks) >= 2 and _c_toks[0].lower() in _AGE_VARIANT_PREFIXES)
                     if cname and gen in ("MALE", "FEMALE"):
                         bible_genders[cname.lower()] = (cname, gen)
                         bible_alias_gender_set.setdefault(cname.lower(), set()).add(gen)
@@ -1935,24 +1919,15 @@ def evaluate_episode_e1(
             except Exception:
                 pass
 
-    # #8c: RAM age-variant gender inheritance & adult-alias protection inside audit gate
-    _e1_age_prefixes = frozenset({
-        "young", "old", "child", "little", "kid", "teen", "adult",
-        "elder", "baby", "past", "future", "mini", "chibi",
-        "młody", "młoda", "stary", "stara", "mały", "mała", "przyszły", "przyszła",
-    })
-    _e1_kin_heads = frozenset({
-        "haha", "chichi", "mother", "father", "mom", "dad", "sister", "brother",
-        "son", "daughter", "wife", "husband", "matka", "ojciec", "siostra", "brat",
-    })
+    # #8c: RAM age-variant gender inheritance & adult-alias protection inside audit gate (SSOT z series_memory)
     _e1_stop_toks = frozenset({
         "no", "wa", "ga", "wo", "ni", "de", "to", "the", "of", "right", "left",
         "person", "people", "player", "players", "teammate", "dragon",
-    }) | _e1_age_prefixes | _e1_kin_heads
+    }) | _AGE_VARIANT_PREFIXES | _KINSHIP_RELATION_HEADS
 
     def _e1_extract_age_base(raw_name: str) -> Optional[str]:
         parts = str(raw_name or "").strip().split()
-        if len(parts) >= 2 and parts[0].lower() in _e1_age_prefixes:
+        if len(parts) >= 2 and parts[0].lower() in _AGE_VARIANT_PREFIXES:
             rest = " ".join(parts[1:]).strip()
             return rest if rest else None
         return None
@@ -1966,7 +1941,7 @@ def evaluate_episode_e1(
         _b_toks = _bk_orig.strip().split()
         _is_kin_rel = (
             len(_b_toks) >= 2
-            and _b_toks[-1].lower() in _e1_kin_heads
+            and _b_toks[-1].lower() in _KINSHIP_RELATION_HEADS
             and ("no" in [t.lower() for t in _b_toks[1:-1]] or _b_toks[0].lower().endswith(("'s", "s'")))
         )
         if not _is_kin_rel:

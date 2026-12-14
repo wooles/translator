@@ -1437,3 +1437,39 @@ def test_b1_2_prepositional_rules_eliminate_cie_and_lem_false_positives_for_unli
     assert has_sv_true and any(f.lower() == "zrobiłem" for f in forms_true)
 
 
+def test_b1_3_ssot_unification_and_z1_clean_entity_type():
+    """B1-3: SSOT unification across translator/glossary_manager/profiler/audit_e1_gate + Z1-pure SeriesBible.get_speaker_entity_type."""
+    from pathlib import Path
+    import series_memory
+    import translator
+    import glossary_manager
+    from tools import audit_e1_gate as gate
+
+    assert {"incoming", "outgoing", "subject line", "upper left", "upper right", "lower left", "lower right", "n", "p"}.issubset(
+        series_memory._ACTOR_MODE_TOKENS
+    )
+    assert translator._TECHNICAL_ACTOR_SUFFIXES >= series_memory._ACTOR_MODE_TOKENS
+
+    for dup_attr in (
+        "_PARTICIPANT_AGE_PREFIXES",
+        "_PARTICIPANT_KIN_HEADS",
+        "_MASC_NOUN_LEM_EXCEPTIONS",
+        "_PL_2P_CIE_WHITELIST",
+    ):
+        assert not hasattr(gate, dup_attr), f"Duplicate {dup_attr} must not exist in audit_e1_gate"
+    gate_src = Path(gate.__file__).read_text(encoding="utf-8")
+    assert "_e1_age_pfx" not in gate_src
+    assert "_e1_age_prefixes" not in gate_src
+    assert "_e1_kin_heads" not in gate_src
+
+    assert hasattr(series_memory, "DESCRIPTOR_STEM_GROUPS")
+    gm_src = Path(glossary_manager.__file__).read_text(encoding="utf-8")
+    assert "from series_memory import DESCRIPTOR_STEM_GROUPS" in gm_src
+    assert "DESCRIPTOR_STEM_GROUPS = [" not in gm_src
+
+    sm_src = Path(series_memory.__file__).read_text(encoding="utf-8")
+    for forbidden_lit in ("arneb", "arunebu"):
+        assert forbidden_lit not in sm_src.lower()
+
+
+

@@ -800,13 +800,15 @@ def _is_possessive_kinship_label(name: str) -> bool:
 
 # Standard 14.x-0i (B6): Z1-pure actor mode prefix/suffix tokens for '/' delimited ASS speaker tags
 _ACTOR_MODE_TOKENS = frozenset({
-    "id", "na", "ff", "fb", "int", "internal", "mono", "monologue",
+    "id", "na", "ff", "fb", "int", "internal", "inner", "mono", "monologue",
     "thought", "thoughts", "telepathy", "narration", "narr", "narrator",
-    "off", "offscreen", "vo", "voiceover", "phone", "radio", "tv",
+    "off", "offscreen", "vo", "voice", "voiceover", "phone", "radio", "tv",
     "past", "flashback", "flashforward", "young", "child", "adult",
     "italic", "italics", "default", "main", "top", "bottom",
     "left", "right", "center", "sfx", "sign", "echo", "whisper", "bg",
-    "i", "o", "os", "v", "m", "f", "t", "thinking", "overlap", "screen",
+    "i", "o", "os", "v", "m", "f", "t", "n", "p", "thinking", "overlap", "screen",
+    "incoming", "outgoing", "subject line",
+    "upper left", "upper right", "lower left", "lower right",
 })
 
 
@@ -4582,6 +4584,36 @@ def sanitize_sensory_pleonasm(text: str) -> str:
     return res
 
 
+DESCRIPTOR_STEM_GROUPS: Tuple[str, ...] = (
+    r"prowincj",
+    r"prefektur",
+    r"gór|górz",
+    r"rzek|rzec",
+    r"jezior",
+    r"morz",
+    r"dolin",
+    r"wysp",
+    r"zatok|zatoc",
+    r"przełęcz",
+    r"zamk|zame",
+    r"twierdz",
+    r"świątyn",
+    r"chram",
+    r"bram",
+    r"miast|mieśc",
+    r"dystrykt|dystrykc",
+    r"ziem",
+    r"księstw",
+    r"królestw",
+    r"cesarstw",
+    r"państw",
+    r"kraj",
+    r"kronik|kronic",
+    r"księg|księdz",
+    r"traktat|traktac",
+)
+
+
 def sanitize_toponymic_pleonasms_and_stuttering(text: str) -> str:
     """
     Sanitizes toponymic, administrative, geographical, and chronicle pleonasms
@@ -4603,36 +4635,7 @@ def sanitize_toponymic_pleonasms_and_stuttering(text: str) -> str:
     # 2. Repeated or multiple inflected/base category descriptors preceding a proper name
     # Accounts for Polish consonant alternations (k:c, k:cz, g:dz, r:rz, etc.):
     # - 'z deskryptora Deskryptor Nazwa' -> 'z deskryptora Nazwa'
-    CATEGORY_STEM_GROUPS = [
-        r"prowincj",
-        r"prefektur",
-        r"gór|górz",
-        r"rzek|rzec",
-        r"jezior",
-        r"morz",
-        r"dolin",
-        r"wysp",
-        r"zatok|zatoc",
-        r"przełęcz",
-        r"zamk|zame",
-        r"twierdz",
-        r"świątyn",
-        r"chram",
-        r"bram",
-        r"miast|mieśc",
-        r"dystrykt|dystrykc",
-        r"ziem",
-        r"księstw",
-        r"królestw",
-        r"cesarstw",
-        r"państw",
-        r"kraj",
-        r"kronik|kronic",
-        r"księg|księdz",
-        r"traktat|traktac",
-    ]
-
-    for grp in CATEGORY_STEM_GROUPS:
+    for grp in DESCRIPTOR_STEM_GROUPS:
         pat = re.compile(
             rf"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*(?:{grp})[a-ząćęłńóśźż]*)"
             rf"(?:(?:\s+|\\[Nnh]+)+[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*(?:{grp})[a-ząćęłńóśźż]*)+"
@@ -10282,8 +10285,8 @@ class SeriesBible:
             if k == cl_name or k in cl_name or cl_name in k:
                 return v
 
-        # Canonical known patterns across major anime / literature
-        if any(w in cl_name for w in ["louis arneb", "rui arunebu", "rui arnebu", "arneb", "arunebu", "żarłoczność", "zarlocznosc"]):
+        # Z1-pure generic collective entity descriptors
+        if any(w in cl_name for w in ["żarłoczność", "zarlocznosc"]):
             return "COLLECTIVE_VIRILE"
         char_desc = ""
         for k, v in chars_items:
