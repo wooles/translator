@@ -920,3 +920,31 @@ def test_14x0i_b5_e1_gate_en_leak_requires_en_signal_word_and_allows_romaji_stut
     assert len(en_leaks) == 1
     assert en_leaks[0]["ass_idx"] == 6
     assert "cannot believe" in en_leaks[0]["snippet"]
+
+
+def test_14x0i_b6_series_memory_actor_mode_prefix_suffix_and_slash_multi_speaker():
+    # Mode prefix before '/' -> extracts speaker name (second segment)
+    assert extract_clean_speaker_name("FF/NameA") == "NameA"
+    assert extract_clean_speaker_name("FB/NameA") == "NameA"
+    assert extract_clean_speaker_name("ID/NameA") == "NameA"
+    assert extract_clean_speaker_name("Internal/NameA") == "NameA"
+
+    # Mode suffix after '/' -> extracts speaker name (first segment)
+    assert extract_clean_speaker_name("NameA/ID") == "NameA"
+    assert extract_clean_speaker_name("NameA/Internal") == "NameA"
+    assert extract_clean_speaker_name("NameA/Telepathy") == "NameA"
+    assert extract_clean_speaker_name("NameA/I") == "NameA"
+    assert extract_clean_speaker_name("NameA (Flashback)/VO") == "NameA"
+
+    # Multi-speaker delimiter check for '/' vs mode tokens
+    assert _is_multi_speaker_delimited_tag("NameA/Internal") is False
+    assert _is_multi_speaker_delimited_tag("NameA/ID") is False
+    assert _is_multi_speaker_delimited_tag("NameA/Telepathy") is False
+    assert _is_multi_speaker_delimited_tag("FF/NameA") is False
+    assert _is_multi_speaker_delimited_tag("NameA/I") is False
+    assert _is_multi_speaker_delimited_tag("NameA/NameB") is True
+    assert _is_multi_speaker_delimited_tag("NameA / NameB") is True
+    assert _is_multi_speaker_delimited_tag("NameA; NameB") is True
+    assert _is_multi_speaker_delimited_tag("NameA & NameB") is True
+    assert _is_multi_speaker_delimited_tag("NameA + NameB") is True
+    assert _is_multi_speaker_delimited_tag("Kowalski, Jan") is False

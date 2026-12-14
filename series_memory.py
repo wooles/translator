@@ -798,19 +798,37 @@ def _is_possessive_kinship_label(name: str) -> bool:
     return False
 
 
+# Standard 14.x-0i (B6): Z1-pure actor mode prefix/suffix tokens for '/' delimited ASS speaker tags
+_ACTOR_MODE_TOKENS = frozenset({
+    "id", "na", "ff", "fb", "int", "internal", "mono", "monologue",
+    "thought", "thoughts", "telepathy", "narration", "narr", "narrator",
+    "off", "offscreen", "vo", "voiceover", "phone", "radio", "tv",
+    "past", "flashback", "flashforward", "young", "child", "adult",
+    "italic", "italics", "default", "main", "top", "bottom",
+    "left", "right", "center", "sfx", "sign", "echo", "whisper", "bg",
+    "i", "o", "os", "v", "m", "f", "t", "thinking", "overlap", "screen",
+})
+
+
 def _is_multi_speaker_delimited_tag(tag: str) -> bool:
     """
     Returns True when an actor label explicitly joins multiple speakers using
-    multi-speaker delimiters (';', '&', or '+'), excluding commas used in surname-first forms.
+    multi-speaker delimiters (';', '&', '+', or '/' when no segment is a technical mode token),
+    excluding commas used in surname-first forms.
     """
     if not tag or not isinstance(tag, str):
         return False
     stripped = tag.strip()
-    if not any(sep in stripped for sep in (";", "&", "+")):
-        return False
-    parts = [p.strip() for p in re.split(r"\s*[;&+]\s*", stripped) if p.strip()]
-    alpha_parts = [p for p in parts if any(c.isalpha() for c in p)]
-    return len(alpha_parts) >= 2
+    if any(sep in stripped for sep in (";", "&", "+")):
+        parts = [p.strip() for p in re.split(r"\s*[;&+]\s*", stripped) if p.strip()]
+        alpha_parts = [p for p in parts if any(c.isalpha() for c in p)]
+        return len(alpha_parts) >= 2
+    if "/" in stripped:
+        parts = [p.strip() for p in stripped.split("/") if p.strip()]
+        alpha_parts = [p for p in parts if any(c.isalpha() for c in p)]
+        if len(alpha_parts) >= 2 and all(p.lower() not in _ACTOR_MODE_TOKENS for p in alpha_parts):
+            return True
+    return False
 
 
 def resolve_possessive_relation_gender(
@@ -2494,12 +2512,22 @@ def is_sign_entity(name: str) -> bool:
 def extract_clean_speaker_name(name: str) -> str:
     """
     Sanitizes ASS speaker names by stripping style overrides, parenthetical notes,
-    and trailing context indicators (bracketed styles and tags).
+    and leading/trailing mode indicators (e.g. 'FF/NameA', 'NameA/Internal', '(Flashback)').
     """
     if not name:
         return ""
-    # Strip ASS style suffix (e.g. \Italic, /Italic, \Default, \Narration)
-    clean = re.split(r"[\\\/]", str(name))[0].strip()
+    raw_str = str(name)
+    # Handle ASS mode prefix/suffix around '/' or '\' (Standard 14.x-0i B6)
+    if "/" in raw_str or "\\" in raw_str:
+        parts = [p.strip() for p in re.split(r"[\\\/]", raw_str)]
+        clean = parts[0]
+        if len(parts) >= 2 and clean.lower() in _ACTOR_MODE_TOKENS:
+            for cand in parts[1:]:
+                if cand and cand.lower() not in _ACTOR_MODE_TOKENS:
+                    clean = cand
+                    break
+    else:
+        clean = raw_str.strip()
     # Strip parenthetical or bracketed additions (e.g. (Flashback), [Off-screen], (young))
     clean = re.sub(r"[\(\[].*?[\)\]]", "", clean)
     clean = re.sub(r"[\(\[].*$", "", clean).strip()
@@ -7787,8 +7815,14 @@ class SeriesBible:
                     c_val = {"description": str(c_val)}
                     self.data["characters"][char_name] = c_val
 
-                # Standard 14.x-0f-2: Force multi-speaker delimited actor tags (;, &, +) to collective UNKNOWN/P2 in RAM
-                if _is_multi_speaker_delimited_tag(char_name):
+                # Standard 14.x-0f-2 + 14.x-0i (B6): Force multi-speaker delimited actor tags (;, &, +, or unverified /) to collective UNKNOWN/P2 in RAM
+                is_verified_p0_slash_dual = (
+                    "/" in char_name
+                    and not any(sep in char_name for sep in (";", "&", "+"))
+                    and str(c_val.get("priority") or "").upper() == "P0"
+                    and bool(c_val.get("has_verified_gender"))
+                )
+                if _is_multi_speaker_delimited_tag(char_name) and not is_verified_p0_slash_dual:
                     c_val["name"] = char_name
                     c_val["gender"] = "UNKNOWN"
                     c_val["grammatical_gender"] = "UNKNOWN"
