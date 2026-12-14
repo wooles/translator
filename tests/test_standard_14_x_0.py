@@ -21,8 +21,10 @@ from series_memory import (
     EntityCategory,
     SeriesBible,
     _is_multi_speaker_delimited_tag,
+    extract_clean_speaker_name,
     generate_polish_name_declension,
 )
+from style_matrix import EventRole, StyleMatrixReport, analyze_subtitles
 from translator import (
     MultimodalTranslator,
     _extract_tv_directive_from_desc,
@@ -732,3 +734,74 @@ def test_14x0h_unverified_2p_gender_scene_boundary_stop_and_long_turn_fallback(t
     res_long_mix = _eval_seq("0h2_long_mix", lines_long_mix, [], dossiers_4)
     u2p_mix = [f for f in res_long_mix["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
     assert len(u2p_mix) == 1
+
+
+def test_14x0i_b1_b2_style_matrix_signs_pos_move_and_compact_karaoke_styles():
+    subs = pysubs2.SSAFile()
+    subs.info["PlayResX"] = "1920"
+    subs.info["PlayResY"] = "1080"
+    for st in (
+        "Default",
+        "Main",
+        "Znaki",
+        "Plansza",
+        "CustomPlate",
+        "ED2EN1",
+        "ED2EN2",
+        "OP1JP",
+        "OP1PL",
+        "OPRomaji",
+        "EDKanji",
+        "OP1Kara",
+        "EditorNote",
+        "Open",
+        "Opera",
+        "Option",
+    ):
+        subs.styles[st] = pysubs2.SSAStyle()
+
+    subs.events = [
+        # B1: Polish sign style in bottom quarter with \pos + typographic tags -> SIGN_LOCATIONAL
+        pysubs2.SSAEvent(start=1000, end=3000, style="Znaki", name="", text=r"{\pos(960,942)\fnArial\fs130}Tablica informacyjna"),
+        # B1: Non-dialogue custom style in bottom quarter with \pos + typographic tags -> SIGN_LOCATIONAL
+        pysubs2.SSAEvent(start=3500, end=5500, style="CustomPlate", name="", text=r"{\pos(960,950)\fnSans\fs90\bord2}Stacja główna"),
+        # B1: Non-dialogue custom style in bottom quarter with \move + typographic tags -> SIGN_LOCATIONAL
+        pysubs2.SSAEvent(start=6000, end=8000, style="CustomPlate", name="", text=r"{\move(900,920,960,940)\fad(100,100)}Napis przesuwny"),
+        # B1: Upper 75% \move -> SIGN_LOCATIONAL
+        pysubs2.SSAEvent(start=8500, end=10500, style="Default", name="", text=r"{\move(400,200,450,220)}Ruchomy szyld"),
+        # B1 negative control: Regular Default dialogue with \pos near bottom without sign styling -> DIALOGUE_BOTTOM
+        pysubs2.SSAEvent(start=11000, end=13000, style="Default", name="HeroA", text=r"{\pos(960,950)}Zwykła kwestia dialogowa."),
+        # B1 negative control: Regular Default dialogue with \pos + \fad near bottom -> DIALOGUE_BOTTOM
+        pysubs2.SSAEvent(start=13500, end=15500, style="Default", name="HeroA", text=r"{\pos(960,950)\fad(150,150)}Kwestia z przejściem."),
+        # B2: Compact karaoke styles -> SONG_LYRICS
+        pysubs2.SSAEvent(start=16000, end=18000, style="ED2EN1", name="", text="Singing in the twilight sky"),
+        pysubs2.SSAEvent(start=18500, end=20500, style="ED2EN2", name="", text="Following the distant star"),
+        pysubs2.SSAEvent(start=21000, end=23000, style="OP1JP", name="", text="Hikari no mukou e"),
+        pysubs2.SSAEvent(start=23500, end=25500, style="OP1PL", name="", text="Ku dalekiemu światłu"),
+        pysubs2.SSAEvent(start=26000, end=28000, style="OPRomaji", name="", text="Kaze no naka de"),
+        pysubs2.SSAEvent(start=28500, end=30500, style="EDKanji", name="", text="夜空の向こう"),
+        pysubs2.SSAEvent(start=31000, end=33000, style="OP1Kara", name="", text="Kimi to aruku"),
+        # B2 negative controls: must NOT become SONG_LYRICS
+        pysubs2.SSAEvent(start=33500, end=35500, style="EditorNote", name="", text="Uwaga techniczna."),
+        pysubs2.SSAEvent(start=36000, end=38000, style="Main", name="HeroA", text="To jest normalny dialog."),
+        pysubs2.SSAEvent(start=38500, end=40500, style="Open", name="HeroA", text="Otwarte drzwi."),
+        pysubs2.SSAEvent(start=41000, end=43000, style="Opera", name="HeroA", text="Idziemy do opery."),
+        pysubs2.SSAEvent(start=43500, end=45500, style="Option", name="HeroA", text="Wybierz jedną opcję."),
+    ]
+    report = analyze_subtitles(subs)
+
+    assert report.event_roles[0] == EventRole.SIGN_LOCATIONAL
+    assert report.event_roles[1] == EventRole.SIGN_LOCATIONAL
+    assert report.event_roles[2] == EventRole.SIGN_LOCATIONAL
+    assert report.event_roles[3] == EventRole.SIGN_LOCATIONAL
+    assert report.event_roles[4] == EventRole.DIALOGUE_BOTTOM
+    assert report.event_roles[5] == EventRole.DIALOGUE_BOTTOM
+
+    for idx in range(6, 13):
+        assert report.event_roles[idx] == EventRole.SONG_LYRICS, f"Expected SONG_LYRICS at idx={idx} ({subs.events[idx].style})"
+
+    assert report.event_roles[13] == EventRole.STAFF_METADATA
+    assert report.event_roles[14] == EventRole.DIALOGUE_BOTTOM
+    assert report.event_roles[15] != EventRole.SONG_LYRICS
+    assert report.event_roles[16] != EventRole.SONG_LYRICS
+    assert report.event_roles[17] != EventRole.SONG_LYRICS

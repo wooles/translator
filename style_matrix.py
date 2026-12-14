@@ -13,7 +13,10 @@ from typing import Dict, List, Optional, Set, Tuple
 import pysubs2
 
 _SONG_STYLE_RE = re.compile(
-    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*)(?:$|[\s_\-\(\)\[\]])|(?:opening|ending|song|lyrics?|insert|karaoke)",
+    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*)(?:$|[\s_\-\(\)\[\]])"
+    r"|(?:^|[\s_\-\(\)\[\]])(?!(?:open|eden)(?:$|[\s_\-\(\)\[\]]))"
+    r"(?:op|ed)\d*(?:en|pl|jp|jpn|eng|pol|rom|romaji|kanji|kara|karaoke|sub|tl|lyrics?)\d*(?:$|[\s_\-\(\)\[\]])"
+    r"|(?:opening|ending|song|lyrics?|insert|karaoke)",
     re.IGNORECASE,
 )
 _SONG_ACTOR_RE = re.compile(
@@ -24,11 +27,19 @@ _SONG_ACTOR_RE = re.compile(
 # Standard 13.x-4c: Structural ALL CAPS sign invariant (excludes single-letter pronoun 'I' and 1-letter dialogue)
 _SINGLE_PRONOUN_I_RE = re.compile(r"^[«„\"\'(\[\s]*I[—–\-….,!?;:\"\')\]\s]*$")
 _SIGN_OR_TECH_STYLE_RE = re.compile(
-    r"\b(?:sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?|title|titles|eptitle|card)\b",
+    r"(?<![a-ząćęłńóśźż])(?:sign|signs|caption|captions|typeset|typesetting|board|poster|"
+    r"szyld|szyldy|napisy?|napisy_ekranowe|title|titles|eptitle|card|"
+    r"znak|znaki|plansza|plansze|tablica|tabliczka|tytul|tytuł|tytuly|tytuły|ekran)(?![a-ząćęłńóśźż])",
     re.IGNORECASE,
 )
 _SIGN_OR_TECH_ACTOR_RE = re.compile(
-    r"^(?:sign|signs|txt|text|title|titles|eptitle|board|screen|caption|captions|napis|szyld|credits|staff)$",
+    r"^(?:sign|signs|txt|text|title|titles|eptitle|board|screen|caption|captions|"
+    r"napis|napisy|napisy_ekranowe|szyld|szyldy|znak|znaki|plansza|plansze|"
+    r"tablica|tabliczka|tytul|tytuł|tytuly|tytuły|ekran|credits|staff)$",
+    re.IGNORECASE,
+)
+_SIGN_TYPOGRAPHIC_TAG_RE = re.compile(
+    r"\\(?:fn|fax|fay|fscx|fscy|fs(?![a-z])|alpha|1a|3a|c&H|1c&H|fade?\(|blur|bord|t\()",
     re.IGNORECASE,
 )
 _DIALOGUE_STYLE_TOKEN_RE = re.compile(
@@ -48,9 +59,15 @@ _NON_SPEAKER_TOP_ACTORS = frozenset({
     "caption", "captions", "note", "notes", "staff", "credits",
     "ts", "typeset", "typesetting", "sfx", "board", "poster",
     "graphic", "graphic sign", "screen", "on-screen", "top",
+    "znak", "znaki", "szyld", "szyldy", "plansza", "plansze",
+    "tablica", "tabliczka", "tytul", "tytuł", "tytuly", "tytuły",
+    "ekran", "napis", "napisy", "napisy_ekranowe",
 })
 _NON_SPEAKER_TOP_ACTOR_RE = re.compile(
-    r"\b(?:text|txt|sign|signs|title|titles|eptitle|caption|captions|note|notes|staff|credits|typeset|typesetting|sfx|board|poster|graphic)\b",
+    r"(?<![a-ząćęłńóśźż])(?:text|txt|sign|signs|title|titles|eptitle|caption|captions|"
+    r"note|notes|staff|credits|typeset|typesetting|sfx|board|poster|graphic|"
+    r"znak|znaki|szyld|szyldy|plansza|plansze|tablica|tabliczka|"
+    r"tytul|tytuł|tytuly|tytuły|ekran|napisy?|napisy_ekranowe)(?![a-ząćęłńóśźż])",
     re.IGNORECASE,
 )
 
@@ -172,12 +189,7 @@ class StyleProfile:
 
         # 4. Signs / Typeset / Captions / Titles
         is_explicit_sign = (
-            bool(
-                re.search(
-                    r"\b(sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?|title|titles|eptitle)\b",
-                    name_lower,
-                )
-            )
+            bool(_SIGN_OR_TECH_STYLE_RE.search(name_lower))
             or name_lower.startswith("caption")
             or "on-screen" in name_lower
             or name_lower == "ts"
@@ -300,38 +312,53 @@ class StyleMatrixReport:
         if has_frz or has_clip:
             return EventRole.SIGN_LOCATIONAL, "Tekst transformowany perspektywicznie (\\frz/\\clip)"
 
-        # 3. Explicit caption styles with \\pos (e.g. Caption-14, Caption-15, signs)
+        # 3. Explicit caption styles with \pos / \move (e.g. Caption-14, signs, Polish sign styles)
         is_sub = bool(re.search(r"\bsubtitles?\b", style_lower))
         is_caption_style = (
-            bool(
-                re.search(
-                    r"\b(sign|signs|caption|captions|typeset|typesetting|board|poster|szyld|napisy?|title|titles|eptitle)\b",
-                    style_lower,
-                )
-            )
+            bool(_SIGN_OR_TECH_STYLE_RE.search(style_lower))
             or style_lower.startswith("caption")
             or "on-screen" in style_lower
             or style_lower == "ts"
         )
-        is_caption_actor = bool(re.search(r"\b(sign|signs|caption|board|napis|title|titles|eptitle)\b", actor_lower))
+        is_caption_actor = bool(
+            re.search(
+                r"(?<![a-ząćęłńóśźż])(?:sign|signs|caption|captions|board|napisy?|napisy_ekranowe|"
+                r"szyld|szyldy|znak|znaki|plansza|plansze|tablica|tabliczka|"
+                r"tytul|tytuł|tytuly|tytuły|ekran|title|titles|eptitle)(?![a-ząćęłńóśźż])",
+                actor_lower,
+            )
+        )
 
         if (is_caption_style or is_caption_actor) and not is_sub:
             if has_pos or has_move:
-                return EventRole.SIGN_LOCATIONAL, f"Szyld/Tabliczka kotwiczona (styl='{style_name}', \\pos)"
+                return EventRole.SIGN_LOCATIONAL, f"Szyld/Tabliczka kotwiczona (styl='{style_name}', \\pos/\\move)"
             return EventRole.SIGN_OVERLAY, f"Napis ekranowy (styl='{style_name}')"
 
-        # 4. Pure \pos tag inspection
-        if has_pos:
-            # Check coordinate: if near bottom center, could be dialogue repositioning
-            # But if styled as Caption or in upper 2/3 of screen, it is a locational sign
-            m_pos = re.search(r"\\pos\(\s*([\d\.]+)\s*,\s*([\d\.]+)\s*\)", text_raw)
+        # 4. Pure \pos / \move tag inspection (Standard 14.x-0i B1)
+        if has_pos or has_move:
+            y_coord: Optional[float] = None
+            m_pos = re.search(r"\\pos\(\s*(-?[\d\.]+)\s*,\s*(-?[\d\.]+)\s*\)", text_raw)
             if m_pos:
                 try:
                     y_coord = float(m_pos.group(2))
-                    if y_coord < (self.play_res_y * 0.75) and not is_sub:
-                        return EventRole.SIGN_LOCATIONAL, f"Obiekt w kadrze (\\pos y={y_coord:.0f} < 75%)"
                 except Exception:
-                    pass
+                    y_coord = None
+            if y_coord is None and has_move:
+                m_move = re.search(
+                    r"\\move\(\s*(-?[\d\.]+)\s*,\s*(-?[\d\.]+)\s*,\s*(-?[\d\.]+)\s*,\s*(-?[\d\.]+)",
+                    text_raw,
+                )
+                if m_move:
+                    try:
+                        y_coord = min(float(m_move.group(2)), float(m_move.group(4)))
+                    except Exception:
+                        y_coord = None
+            if y_coord is not None and y_coord < (self.play_res_y * 0.75) and not is_sub:
+                return EventRole.SIGN_LOCATIONAL, f"Obiekt w kadrze (\\pos/\\move y={y_coord:.0f} < 75%)"
+            if not is_sub and not _DIALOGUE_STYLE_TOKEN_RE.search(style_lower):
+                ass_override_blocks = "".join(re.findall(r"\{[^}]*\}", text_raw))
+                if _SIGN_TYPOGRAPHIC_TAG_RE.search(ass_override_blocks):
+                    return EventRole.SIGN_LOCATIONAL, f"Znak ekranowy w dolnej strefie (styl='{style_name}', \\pos/\\move + tagi typograficzne)"
 
         # 5. Episode / Title card pattern
         clean_text = re.sub(r"\{[^\}]*\}", "", text_raw).strip()
