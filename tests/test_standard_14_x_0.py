@@ -23,12 +23,14 @@ from audit_e1_gate import (
     evaluate_episode_e1,
 )
 from avt_formatter import _is_proper_name_pair_split, split_subtitle_syntactically
+from profiler import _sanitize_brief_declension_summary, format_lean_episode_brief
 from series_memory import (
     EntityCategory,
     SeriesBible,
     _is_multi_speaker_delimited_tag,
     extract_clean_speaker_name,
     generate_polish_name_declension,
+    sanitize_toponymic_preposition_governance,
 )
 from style_matrix import EventRole, StyleMatrixReport, analyze_subtitles
 from translator import (
@@ -948,3 +950,68 @@ def test_14x0i_b6_series_memory_actor_mode_prefix_suffix_and_slash_multi_speaker
     assert _is_multi_speaker_delimited_tag("NameA & NameB") is True
     assert _is_multi_speaker_delimited_tag("NameA + NameB") is True
     assert _is_multi_speaker_delimited_tag("Kowalski, Jan") is False
+
+
+def test_14x0j_1_profiler_brief_prefers_bible_declensions_and_sanitizes_foreign_glyphs():
+    profile_stub = {
+        "show_name": "SynthSeries",
+        "name_declensions": [
+            {
+                "character_name": "Klara",
+                "declension_summary": "M: Klara, D: Klary, C: Klarze, B: Klarę, N: Klarq, Ms: Klarze, W: Klaro",
+            },
+            {
+                "character_name": "Mira",
+                "declension_summary": "M: Mira, D: Miry, C: Mirze, B: Mirē, N: Mirā, Ms: Mirze, W: Miro",
+            },
+            {
+                "character_name": "Quin",
+                "declension_summary": "M: Quin, D: Quina, C: Quinowi, B: Quina, N: Quinem, Ms: Quinie, W: Quinie",
+            },
+        ],
+    }
+    bible_decls = {
+        "klara": {
+            "M": "Klara",
+            "D": "Klary",
+            "C": "Klarze",
+            "B": "Klarę",
+            "N": "Klarą",
+            "Ms": "Klarze",
+            "W": "Klaro",
+        }
+    }
+
+    brief_with_bible = format_lean_episode_brief(profile_stub, bible_declensions=bible_decls)
+    assert "N: Klarą" in brief_with_bible
+    assert "Klarq" not in brief_with_bible
+    assert "B: Mirę, N: Mirą" in brief_with_bible
+    assert "Mirā" not in brief_with_bible
+    assert "M: Quin, D: Quina, C: Quinowi, B: Quina, N: Quinem" in brief_with_bible
+
+    # Without bible_declensions: both N: Klarq and N: Klarā are repaired deterministically to N: Klarą
+    assert (
+        _sanitize_brief_declension_summary(
+            "Klara",
+            "M: Klara, D: Klary, C: Klarze, B: Klarę, N: Klarq, Ms: Klarze, W: Klaro",
+            bible_declensions=None,
+        )
+        == "M: Klara, D: Klary, C: Klarze, B: Klarę, N: Klarą, Ms: Klarze, W: Klaro"
+    )
+    assert (
+        _sanitize_brief_declension_summary(
+            "Klara",
+            "M: Klara, D: Klary, C: Klarze, B: Klarę, N: Klarā, Ms: Klarze, W: Klaro",
+            bible_declensions=None,
+        )
+        == "M: Klara, D: Klary, C: Klarze, B: Klarę, N: Klarą, Ms: Klarze, W: Klaro"
+    )
+    # Name legitimately containing 'q' keeps 'q' intact even in N:/B:
+    assert (
+        _sanitize_brief_declension_summary(
+            "Tariq",
+            "M: Tariq, D: Tariqa, B: Tariq, N: Tariq",
+            bible_declensions=None,
+        )
+        == "M: Tariq, D: Tariqa, B: Tariq, N: Tariq"
+    )

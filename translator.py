@@ -13757,7 +13757,18 @@ class MultimodalTranslator:
             cache_path=profile_cache_path,
             existing_glossary=existing_bible_glossary,
         )
-        episode_profile_str = format_lean_episode_brief(episode_profile) if episode_profile else ""
+        episode_profile_str = (
+            format_lean_episode_brief(
+                episode_profile,
+                bible_declensions=(
+                    self.series_bible.data.get("declensions")
+                    if getattr(self, "series_bible", None) and isinstance(getattr(self.series_bible, "data", None), dict)
+                    else None
+                ),
+            )
+            if episode_profile
+            else ""
+        )
 
         if self.flight_recorder:
             try:
@@ -14003,6 +14014,11 @@ class MultimodalTranslator:
             format_lean_episode_brief(
                 episode_profile,
                 include_glossary=not (_is_zero_cache_lean and bool(glossary_str)),
+                bible_declensions=(
+                    self.series_bible.data.get("declensions")
+                    if getattr(self, "series_bible", None) and isinstance(getattr(self.series_bible, "data", None), dict)
+                    else None
+                ),
             )
             if episode_profile
             else ""

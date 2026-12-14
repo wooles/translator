@@ -307,10 +307,93 @@ def format_episode_profile_for_prompt(profile: Optional[EpisodeProfile]) -> str:
     return "\n".join(lines)
 
 
+_BRIEF_DECL_CASE_ORDER = ("M", "D", "C", "B", "N", "Ms", "W")
+_BRIEF_DECL_FOREIGN_END_MAP = {
+    "ā": ("ą", "a"),
+    "Ā": ("Ą", "A"),
+    "ă": ("ą", "a"),
+    "Ă": ("Ą", "A"),
+    "ã": ("ą", "a"),
+    "Ã": ("Ą", "A"),
+    "ē": ("ę", "e"),
+    "Ē": ("Ę", "E"),
+    "ẽ": ("ę", "e"),
+    "Ẽ": ("Ę", "E"),
+}
+_BRIEF_DECL_FOREIGN_FLAT_MAP = {
+    "â": "a", "Â": "A",
+    "ä": "a", "Ä": "A",
+    "ĕ": "e", "Ĕ": "E",
+    "ī": "i", "Ī": "I",
+    "ō": "o", "Ō": "O",
+    "ū": "u", "Ū": "U",
+}
+_BRIEF_DECL_LETTER_RE = re.compile(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]")
+_BRIEF_DECL_NB_CASE_RE = re.compile(r"(\b[NB]\s*:\s*)([^,;\n]+)")
+
+
+def _clean_brief_declension_glyphs(char_name: str, text: str) -> str:
+    """Deterministic Z1-pure sanitizer for foreign diacritics and N:/B: trailing 'q'->'ą' typos."""
+    if not text:
+        return ""
+    name_low = str(char_name or "").lower()
+    chars = list(str(text))
+    n_len = len(chars)
+    for idx, ch in enumerate(chars):
+        if ch.lower() in name_low:
+            continue
+        if ch in _BRIEF_DECL_FOREIGN_END_MAP:
+            end_rep, mid_rep = _BRIEF_DECL_FOREIGN_END_MAP[ch]
+            next_is_letter = (idx + 1 < n_len) and bool(_BRIEF_DECL_LETTER_RE.match(chars[idx + 1]))
+            chars[idx] = mid_rep if next_is_letter else end_rep
+        elif ch in _BRIEF_DECL_FOREIGN_FLAT_MAP:
+            chars[idx] = _BRIEF_DECL_FOREIGN_FLAT_MAP[ch]
+    cleaned = "".join(chars)
+
+    if "q" not in name_low:
+        def _fix_nb_trailing_q(m: re.Match) -> str:
+            val_fixed = re.sub(r"([a-ząćęłńóśźż])q\b", r"\1ą", m.group(2))
+            return m.group(1) + val_fixed
+
+        cleaned = _BRIEF_DECL_NB_CASE_RE.sub(_fix_nb_trailing_q, cleaned)
+    return cleaned
+
+
+def _sanitize_brief_declension_summary(
+    char_name: str,
+    summary: str,
+    bible_declensions: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Standard 14.x-0j-1 (Z1-pure):
+    Step A: Prefer verified case paradigm from series_bible.declensions (exact or case-insensitive match).
+    Step B: Sanitize non-Polish diacritic glyphs and N:/B: trailing 'q'->'ą' visual typos.
+    """
+    c_name_clean = str(char_name or "").strip()
+    if c_name_clean and isinstance(bible_declensions, dict):
+        matched_entry = bible_declensions.get(c_name_clean)
+        if not isinstance(matched_entry, dict):
+            c_low = c_name_clean.lower()
+            for bk, bv in bible_declensions.items():
+                if str(bk or "").strip().lower() == c_low and isinstance(bv, dict):
+                    matched_entry = bv
+                    break
+        if isinstance(matched_entry, dict):
+            case_parts = []
+            for case_k in _BRIEF_DECL_CASE_ORDER:
+                case_val = matched_entry.get(case_k)
+                if case_val is not None and str(case_val).strip():
+                    case_parts.append(f"{case_k}: {str(case_val).strip()}")
+            if case_parts:
+                return _clean_brief_declension_glyphs(c_name_clean, ", ".join(case_parts))
+    return _clean_brief_declension_glyphs(c_name_clean, str(summary or ""))
+
+
 def format_lean_episode_brief(
     profile: Any,
     character_audio_transcriptions: Optional[Dict[str, str]] = None,
     include_glossary: bool = True,
+    bible_declensions: Optional[Dict[str, Any]] = None,
     **kwargs,
 ) -> str:
     """Formats episode profile into a lean, ultra-focused brief (< 400-500 words) to prevent cognitive saturation."""
@@ -442,12 +525,18 @@ def format_lean_episode_brief(
         lines.append("• Odmiana Imion i Tytułów:")
         if isinstance(decls, dict):
             for c_name, summary in list(decls.items())[:6]:
-                lines.append(f"  - {c_name}: {summary}")
+                clean_sum = _sanitize_brief_declension_summary(
+                    str(c_name or ""), str(summary or ""), bible_declensions=bible_declensions
+                )
+                lines.append(f"  - {c_name}: {clean_sum}")
         else:
             for decl in decls[:6]:
                 c_name = _get(decl, "character_name")
                 summary = _get(decl, "declension_summary")
-                lines.append(f"  - {c_name}: {summary}")
+                clean_sum = _sanitize_brief_declension_summary(
+                    str(c_name or ""), str(summary or ""), bible_declensions=bible_declensions
+                )
+                lines.append(f"  - {c_name}: {clean_sum}")
 
     gloss = _get(profile, "glossary")
     if include_glossary and gloss:
