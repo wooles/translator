@@ -1384,3 +1384,56 @@ def test_b1_1_na_directional_accusative_rule_covers_all_toponymic_heads():
     assert sanitize_toponymic_preposition_governance("Mieszkali w miasto Światła.") == "Mieszkali w mieście Światła."
     assert sanitize_toponymic_preposition_governance("W las Północy.") == "W lesie Północy."
 
+
+def test_b1_2_prepositional_rules_eliminate_cie_and_lem_false_positives_for_unlisted_nouns():
+    """B1-2: Syntactic prepositional rules classify -cie/-łem nouns safely without brittle wordlists, preserving real verbs."""
+    import re
+    import profiler
+    from series_memory import (
+        POLISH_NON_VERB_CIE_SSOT,
+        POLISH_NON_VERB_LEM_SSOT,
+        is_prepositional_non_verb_cie,
+        is_prepositional_non_verb_lem,
+    )
+    from tools import audit_e1_gate as gate
+
+    assert {"zespołem", "wydziałem", "ciałem"}.issubset(POLISH_NON_VERB_LEM_SSOT)
+    assert {"szczęście", "skrócie", "wszechświecie", "życie"}.issubset(POLISH_NON_VERB_CIE_SSOT)
+
+    # Syntactic prepositional detection on completely unlisted/synthetic nouns
+    for txt, tok in [
+        ("Wszystko błyszczało w krysztalocie.", "krysztalocie"),
+        ("Kot siedział na parapecie.", "parapecie"),
+        ("To stało na nowym parapecie.", "parapecie"),
+    ]:
+        m = re.search(rf"\b{tok}\b", txt)
+        assert m and is_prepositional_non_verb_cie(txt, m.start())
+
+    for txt, tok in [
+        ("Z całym zespołem daliśmy radę.", "zespołem"),
+        ("Przed nowym fotelem stał stół.", "fotelem"),
+        ("Pod ciężkim czółnem płynęła woda.", "czółnem"),
+    ]:
+        m = re.search(rf"\b{tok}\b", txt)
+        assert m and is_prepositional_non_verb_lem(txt, m.start())
+
+    # True verbs must NOT trigger prepositional non-verb rules
+    m_v2 = re.search(r"\bWidzieliście\b", "Widzieliście to?")
+    m_v1 = re.search(r"\bZrobiłem\b", "Zrobiłem to sam.")
+    m_v1_prep = re.search(r"\brozmawiałem\b", "Z tym przyjacielem rozmawiałem wczoraj.")
+    assert m_v2 and not is_prepositional_non_verb_cie("Widzieliście to?", m_v2.start())
+    assert m_v1 and not is_prepositional_non_verb_lem("Zrobiłem to sam.", m_v1.start())
+    assert m_v1_prep and not is_prepositional_non_verb_lem("Z tym przyjacielem rozmawiałem wczoraj.", m_v1_prep.start())
+
+    # Audit E1 gate 1P helper + profiler Self-Virility morphology
+    assert gate._has_1p_gendered_verb("Z całym zespołem poszły na patrol.") is False
+    assert gate._has_1p_gendered_verb("Zrobiłem to sam.") is True
+    assert gate._find_matched_2p_pl_token("Widzieliście to?") == "Widzieliście"
+    assert gate._find_matched_2p_pl_token("W krysztalocie było jasno.") is None
+
+    has_sv_false, _, forms_false = profiler.verify_self_virility_morphology("Rozmawiali o tym z całym zespołem.")
+    assert not has_sv_false and forms_false == []
+    has_sv_true, _, forms_true = profiler.verify_self_virility_morphology("Zrobiłem to sam wczoraj.")
+    assert has_sv_true and any(f.lower() == "zrobiłem" for f in forms_true)
+
+

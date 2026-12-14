@@ -3230,6 +3230,97 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
     return _RE_TOPONYMIC_PREP_GOV.sub(_repl_toponym_prep, text)
 
 
+# Standard B1-2 (Z1-pure SSOT): Unified Polish non-verb noun/adverb inventories on -łem and -cie
+POLISH_NON_VERB_LEM_SSOT: frozenset[str] = frozenset({
+    "admirałem", "aniołem", "archaniołem", "arcydziełem", "arsenałem", "artykułem",
+    "badałem", "banałem", "bublem", "bydłem", "bąblem", "ciałem", "ciepłem", "ciosłem",
+    "cokołem", "cwałem", "cymbałem", "czołem", "czółnem", "cłem", "detalem", "diabłem",
+    "domysłem", "dołem", "działem", "dziełem", "dziwadłem", "dzięciołem", "festiwalem",
+    "figlem", "finałem", "gardłem", "generałem", "godłem", "gruczołem", "góralem",
+    "hasłem", "ideałem", "imadłem", "kadzidłem", "kaflem", "kanałem", "kapitałem",
+    "kaprałem", "karakułem", "kardynałem", "kartoflem", "karłem", "kawałem", "kneblem",
+    "kotłem", "kowadłem", "kowalem", "kozłem", "kołem", "kościołem", "kropidłem",
+    "kryminałem", "kryształem", "krzesłem", "królem", "kręglem", "kubłem", "kuflem",
+    "kłem", "maglem", "malowidłem", "mamidłem", "marszałkiem", "masłem", "materiałem",
+    "matołem", "meblem", "medalem", "metalem", "minerałem", "mozołem", "mułem",
+    "mydełem", "mydłem", "nabiałem", "namysłem", "nawałem", "oddziałem", "odstrzałem",
+    "ogółem", "opałem", "oryginałem", "orłem", "ostrzałem", "osłem", "piedestałem",
+    "piekłem", "podziałem", "pomięsłem", "pomysłem", "popiołem", "portalem",
+    "postrzałem", "posłem", "potencjałem", "powałem", "powidłem", "prawidłem",
+    "protokołem", "przedziałem", "przemysłem", "przestrzałem", "prześcieradłem",
+    "przydziałem", "przęsłem", "pudłem", "pyłem", "półfinałem", "pędzlem", "płem",
+    "radykałem", "rosołem", "rozdziałem", "rozmysłem", "rozumem", "ryglem", "rytuałem",
+    "rywalem", "rzemiosłem", "sadłem", "serialem", "sidłem", "siodłem", "skandalem",
+    "skoblem", "skrzydłem", "sokołem", "stadłem", "stołem", "straszydłem", "strzałem",
+    "sygnałem", "szałem", "szczeblem", "szczegółem", "szkłem", "szpitalem", "tiulem",
+    "trybunałem", "tytułem", "tyłem", "tłem", "udziałem", "ulem", "umysłem", "upałem",
+    "wandalem", "wałem", "widziadłem", "wiosłem", "wołem", "wróblem", "współudziałem",
+    "wydziałem", "wymysłem", "wystrzałem", "wędzidłem", "węglem", "węgłem", "węzłem",
+    "zamysłem", "zapałem", "zawałem", "zespołem", "zmysłem", "zwierciadłem", "złem",
+    "ćwierćfinałem", "światłem", "źdźbłem", "źródłem", "żaglem", "żywiołem", "żądłem",
+})
+
+POLISH_NON_VERB_CIE_SSOT: frozenset[str] = frozenset({
+    "akcie", "aparacie", "aspekcie", "aucie", "balecie", "bicie", "bilecie", "bracie",
+    "buncie", "bycie", "błocie", "całkowicie", "chętnie", "cięcie", "dokumencie",
+    "efekcie", "facecie", "fakcie", "formacie", "froncie", "gabinecie", "grzbiecie",
+    "internecie", "interwale", "istocie", "jednocześnie", "jelicie", "klimacie",
+    "kobiecie", "kocie", "kolecie", "komitecie", "komplecie", "koncercie", "konkrecie",
+    "kontakcie", "kontekście", "kontynencie", "kopycie", "korycie", "krycie",
+    "kształcie", "kwadracie", "kwiecie", "kwieciście", "kącie", "labiryncie", "lecie",
+    "liście", "locie", "mieście", "momencie", "moście", "mycie", "nabicie", "nabycie",
+    "najście", "należycie", "namiocie", "napięcie", "nareszcie", "necie", "obficie",
+    "obiekcie", "objęcie", "obrocie", "obycie", "oczywiście", "odbicie", "odczucie",
+    "odkrycie", "odlocie", "okrycie", "oparcie", "osobiście", "otwarcie", "pakcie",
+    "pakiecie", "picie", "pocie", "poczucie", "podbicie", "pojęcie", "porcie",
+    "poszycie", "powiecie", "powrocie", "prawomocnie", "prezencie", "prezydencie",
+    "projekcie", "przebicie", "przecięcie", "przelocie", "przeżycie", "przybycie",
+    "przyjęcie", "przylocie", "punkcie", "półwiecze", "płocie", "respekcie",
+    "rezultacie", "robocie", "rozbicie", "rzeczywiście", "rzęsiście", "sekrecie",
+    "skrócie", "sowicie", "sparcie", "spicie", "spożycie", "starcie", "studencie",
+    "stulecie", "suficie", "swecie", "szczycie", "szczęście", "szkielecie", "szycie",
+    "tekście", "temacie", "toalecie", "trakcie", "trzecie", "tycie", "tysiąclecie",
+    "ubicie", "uczucie", "ujęcie", "ukrycie", "uroczyście", "utracie", "wicie",
+    "wieczyście", "wreszcie", "wsparcie", "wszechświecie", "wybicie", "wycie",
+    "wyciągnięcie", "wyczucie", "wylocie", "zabicie", "zajęcie", "zamiecie", "zbycie",
+    "zdjęcie", "zdobycie", "zenicie", "zeszycie", "ziemiście", "znakomicie", "zużycie",
+    "złocie", "świcie", "świecie", "życie", "życiem", "żywo",
+})
+
+_PREP_BEFORE_CIE_NOUN_RE = re.compile(
+    r"(?:^|(?<!\w))(?:w|we|na|o|po|przy|bez|beze|do|od|ode|za|przez|przed|przede|nad|nade|pod|pode|z|ze|dla|ku|wobec|mimo|podczas)\s+"
+    r"(?:(?!(?:tym|nim|czym|kim|wszystkim|sobie|tobie|mnie|was|nas|niej|nich)\b)[a-ząćęłńóśźż]{3,}(?:ym|im|ej|ą)\s+)?$",
+    re.IGNORECASE,
+)
+_PREP_BEFORE_LEM_NOUN_RE = re.compile(
+    r"(?:^|(?<!\w))(?:z|ze|przed|przede|pod|pode|nad|nade|za|między|pomiędzy|poza)\s+"
+    r"(?:(?!(?:tym|nim|czym|kim|wszystkim)\b)[a-ząćęłńóśźż]{3,}(?:ym|im)\s+)?$",
+    re.IGNORECASE,
+)
+
+
+def is_prepositional_non_verb_cie(text: str, match_start: int) -> bool:
+    """
+    Returns True if the token ending in -cie at `match_start` is governed by a preceding Polish
+    preposition (with optional agreeing adjective/determiner modifier), indicating a noun rather than a 2P verb.
+    """
+    if not text or match_start <= 0:
+        return False
+    prefix = text[:match_start].replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    return bool(_PREP_BEFORE_CIE_NOUN_RE.search(prefix))
+
+
+def is_prepositional_non_verb_lem(text: str, match_start: int) -> bool:
+    """
+    Returns True if the token ending in -łem at `match_start` is governed by a preceding instrumental
+    preposition (with optional agreeing adjective modifier), indicating a noun rather than a 1sg verb.
+    """
+    if not text or match_start <= 0:
+        return False
+    prefix = text[:match_start].replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    return bool(_PREP_BEFORE_LEM_NOUN_RE.search(prefix))
+
+
 def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[str, str]:
     """
     Generates 7 grammatical cases for Japanese / foreign anime character names

@@ -19,7 +19,11 @@ from google import genai
 from google.genai import types
 from client_factory import format_friendly_api_error, patch_google_genai_schema_sanitizer
 from metadata import normalize_ascii_diacritics, normalize_actor_tag
-from series_memory import is_valid_anthroponymic_phonotactics
+from series_memory import (
+    POLISH_NON_VERB_LEM_SSOT,
+    is_prepositional_non_verb_lem,
+    is_valid_anthroponymic_phonotactics,
+)
 from model_resolver import (
     is_gemini_4_or_hydrogen_model,
     build_thinking_config,
@@ -1823,15 +1827,10 @@ def verify_self_virility_morphology(text_or_lines: Union[str, List[Any]]) -> Tup
     if cond_1sg:
         matched.extend(cond_1sg)
 
-    # 3. Formy oznajmujące 1. os. lp. męskiej na -łem (z wykluczeniem rzeczowników narzędnikowych)
-    NON_VERB_INSTRUMENTALS = {
-        "ciałem", "kołem", "strzałem", "działem", "szałem", "orłem", "królem",
-        "tytułem", "artykułem", "minerałem", "ideałem", "materiałem", "radykałem",
-        "postrzałem", "podziałem", "popiołem", "żywiołem", "aniołem", "diabłem"
-    }
-    past_1sg = re.findall(r"\b\w+(?:ałem|iłem|yłem|ełem|ołem|ułem|ąłem|edłem|głem|azłem)\b", clean, re.IGNORECASE)
-    for p in past_1sg:
-        if p.lower() not in NON_VERB_INSTRUMENTALS:
+    # 3. Formy oznajmujące 1. os. lp. męskiej na -łem (SSOT + reguła przyimka narzędnika)
+    for m in re.finditer(r"\b\w+(?:ałem|iłem|yłem|ełem|ołem|ułem|ąłem|edłem|głem|azłem)\b", clean, re.IGNORECASE):
+        p = m.group(0)
+        if p.lower() not in POLISH_NON_VERB_LEM_SSOT and not is_prepositional_non_verb_lem(clean, m.start()):
             matched.append(p)
 
     # 4. Formy męskoosobowe 1. os. lm. na -liśmy oraz -libyśmy

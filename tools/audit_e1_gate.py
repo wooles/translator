@@ -17,6 +17,12 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 from avt_formatter import is_ass_vector_drawing
+from series_memory import (
+    POLISH_NON_VERB_CIE_SSOT,
+    POLISH_NON_VERB_LEM_SSOT,
+    is_prepositional_non_verb_cie,
+    is_prepositional_non_verb_lem,
+)
 from whisper_disambiguator import WhisperDisambiguator
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -90,101 +96,6 @@ _PRESENT_LAM_EXCEPTIONS = frozenset(
         "pałam",
         "zapałam",
     }
-)
-
-_MASC_NOUN_LEM_EXCEPTIONS = frozenset(
-    {
-        "ciałem",
-        "dziełem",
-        "szkłem",
-        "masłem",
-        "czołem",
-        "kołem",
-        "złem",
-        "tłem",
-        "pyłem",
-        "tyłem",
-        "światłem",
-        "piekłem",
-        "hasłem",
-        "godłem",
-        "orłem",
-        "posłem",
-        "osłem",
-        "węzłem",
-        "żądłem",
-        "siodłem",
-        "skrzydłem",
-        "krzesłem",
-        "gardłem",
-        "pędzlem",
-        "działem",
-        "diabłem",
-        "kozłem",
-        "węgłem",
-        "mydłem",
-        "źdźbłem",
-        "ciepłem",
-        "bydłem",
-        "mydełem",
-        "nabiałem",
-        "udziałem",
-        "współudziałem",
-        "oddziałem",
-        "podziałem",
-        "rozdziałem",
-        "przedziałem",
-        "materiałem",
-        "potencjałem",
-        "kapitałem",
-        "kanałem",
-        "kryształem",
-        "arsenałem",
-        "rytuałem",
-        "sygnałem",
-        "oryginałem",
-        "trybunałem",
-        "ideałem",
-        "finałem",
-        "półfinałem",
-        "ćwierćfinałem",
-        "generałem",
-        "admirałem",
-        "kardynałem",
-        "kaprałem",
-        "strzałem",
-        "wystrzałem",
-        "postrzałem",
-        "przestrzałem",
-        "zapałem",
-        "upałem",
-        "szałem",
-        "nawałem",
-        "kawałem",
-        "wałem",
-        "cwałem",
-        "banałem",
-        "opałem",
-        "aniołem",
-        "archaniołem",
-        "kościołem",
-        "stołem",
-        "wołem",
-        "mozołem",
-        "żywiołem",
-        "gruczołem",
-        "ogółem",
-        "szczegółem",
-        "dołem",
-        "mułem",
-        "tytułem",
-        "artykułem",
-    }
-)
-
-_INST_PREP_BEFORE_LEM_NOUN_RE = re.compile(
-    r"(?:^|(?<!\w))(?:z|ze|za|nad|nade|pod|pode|przed|przede|między|pomiędzy|poza)\s+$",
-    re.IGNORECASE,
 )
 
 _FEM_1P_RE = re.compile(
@@ -500,9 +411,9 @@ def _has_1p_gendered_verb(pl_clean_no_quotes: str) -> bool:
         return False
     for m in _PL_1P_GENDERED_VERB_RE.finditer(pl_clean_no_quotes):
         w_low = m.group(1).lower()
-        if w_low in _PRESENT_LAM_EXCEPTIONS or w_low in _MASC_NOUN_LEM_EXCEPTIONS:
+        if w_low in _PRESENT_LAM_EXCEPTIONS or w_low in POLISH_NON_VERB_LEM_SSOT:
             continue
-        if w_low.endswith("łem") and _INST_PREP_BEFORE_LEM_NOUN_RE.search(pl_clean_no_quotes[: m.start()]):
+        if w_low.endswith("łem") and is_prepositional_non_verb_lem(pl_clean_no_quotes, m.start()):
             continue
         return True
     return False
@@ -518,41 +429,6 @@ _PL_2P_PRES_IMP_RE = re.compile(
     r"patrzcie|chodźcie|czekajcie|przestańcie|mówcie|zostawcie|powiedzcie|zróbcie|dajcie|pomóżcie|"
     r"zadzwońcie|dołączycie|przeniesiecie|pożałujecie|ćwiczycie|kłócicie)\b",
     re.IGNORECASE,
-)
-_PL_2P_CIE_WHITELIST = frozenset(
-    {
-        "życie",
-        "życiem",
-        "świecie",
-        "mieście",
-        "momencie",
-        "oczywiście",
-        "wreszcie",
-        "nareszcie",
-        "całkowicie",
-        "uczucie",
-        "wyczucie",
-        "odbicie",
-        "krycie",
-        "ukrycie",
-        "odkrycie",
-        "bycie",
-        "picie",
-        "bicie",
-        "mycie",
-        "szycie",
-        "tycie",
-        "wycie",
-        "sparcie",
-        "otwarcie",
-        "starcie",
-        "oparcie",
-        "przecięcie",
-        "zajęcie",
-        "zdjęcie",
-        "pojęcie",
-        "przyjęcie",
-    }
 )
 _EN_2P_PL_DUAL_EVIDENCE_RE = re.compile(
     r"\b(?:you\s+guys|you\s+all(?!\s+right\b)|you['’](?:d|ll|re|ve)\s+all(?!\s+right\b)|y['’]?all|all\s+of\s+you|"
@@ -835,8 +711,12 @@ def _find_matched_2p_pl_token(pl_clean_no_quotes: str) -> Optional[str]:
     for pat in (_PL_2P_PAST_COND_RE, _PL_2P_PRES_IMP_RE, _PL_2P_PRON_RE):
         for m in pat.finditer(masked):
             tok = m.group(1)
-            if tok.lower() not in _PL_2P_CIE_WHITELIST:
-                return tok
+            tok_low = tok.lower()
+            if tok_low in POLISH_NON_VERB_CIE_SSOT:
+                continue
+            if tok_low.endswith("cie") and is_prepositional_non_verb_cie(masked, m.start()):
+                continue
+            return tok
     return None
 
 
@@ -2199,16 +2079,26 @@ def evaluate_episode_e1(
         actor_rec = bible_records.get(actor_low, {})
         ent_cat = str(actor_rec.get("entity_category") or actor_rec.get("entity_type") or "").upper()
         is_nonhuman = bool(actor_rec.get("is_non_human")) or ent_cat in ("CHREMATONYM", "TOPONYM")
-        if is_nonhuman and _NONHUMAN_1P2P_RE.search(pl_clean):
-            amber_flags.append(
-                {
-                    "code": "NONHUMAN_PERSONAL_FORM",
-                    "line_id": lid,
-                    "ass_idx": ass_idx,
-                    "snippet": f"actor={actor}: {_snippet(pl_clean, 80)}",
-                    "detail": f"Non-human entity '{actor}' rendered with personal inflection.",
-                }
-            )
+        if is_nonhuman:
+            has_nonhuman_1p2p = False
+            for m_nh in _NONHUMAN_1P2P_RE.finditer(pl_clean):
+                w_nh = m_nh.group(0).lower()
+                if w_nh in POLISH_NON_VERB_LEM_SSOT or (
+                    w_nh.endswith("łem") and is_prepositional_non_verb_lem(pl_clean, m_nh.start())
+                ):
+                    continue
+                has_nonhuman_1p2p = True
+                break
+            if has_nonhuman_1p2p:
+                amber_flags.append(
+                    {
+                        "code": "NONHUMAN_PERSONAL_FORM",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"actor={actor}: {_snippet(pl_clean, 80)}",
+                        "detail": f"Non-human entity '{actor}' rendered with personal inflection.",
+                    }
+                )
 
         # RED 6: GENDER_1P_MISMATCH (verified P0 actor vs unambiguous 1st person)
         verified_gen = None
@@ -2237,9 +2127,9 @@ def evaluate_episode_e1(
         elif verified_gen == "FEMALE":
             for m in _MASC_1P_RE.finditer(pl_clean):
                 word = m.group(1).lower()
-                if word in _MASC_NOUN_LEM_EXCEPTIONS:
+                if word in POLISH_NON_VERB_LEM_SSOT:
                     continue
-                if _INST_PREP_BEFORE_LEM_NOUN_RE.search(pl_clean[: m.start()]):
+                if is_prepositional_non_verb_lem(pl_clean, m.start()):
                     continue
                 red_flags.append(
                     {
