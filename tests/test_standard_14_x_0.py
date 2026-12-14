@@ -19,6 +19,7 @@ from audit_e1_gate import (
     _PL_FORMAL_TV_RE,
     _PL_INFORMAL_TV_RE,
     _find_corrupted_n_prefix_token,
+    _find_dropped_dialogue_number,
     _has_corrupted_double_backslash_n,
     evaluate_episode_e1,
 )
@@ -1297,3 +1298,66 @@ def test_14x0k_1_unverified_2p_gender_suppresses_fp_on_verified_bible_name_vocat
         "Wait, Kowalski, haven't you gone in the water yet?",
     )
     assert len([f for f in res_ambig["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]) == 1
+
+
+def test_14x0k_2_gate_flags_dialogue_number_dropped_as_amber_and_allows_polish_numeral_words(tmp_path):
+    # Direct unit checks for helper boundaries
+    assert _find_dropped_dialogue_number("Huh? Uh, um... 700?", "Hę?") == "700"
+    assert _find_dropped_dialogue_number("Over 20,000 points.", "Ponad 20 tysięcy punktów.") is None
+    assert _find_dropped_dialogue_number("At least 18 years old.", "Co najmniej osiemnaście lat.") is None
+    assert _find_dropped_dialogue_number("At least 18 years old.", "Miał osiemnastu uczniów.") is None
+    assert _find_dropped_dialogue_number("There were 100 people.", "Była tam setka osób.") is None
+    assert _find_dropped_dialogue_number("It's 12:30 already.", "Już wpół do pierwszej.") is None
+    assert _find_dropped_dialogue_number("I'm 100% sure.", "Jestem całkowicie pewien.") is None
+    assert _find_dropped_dialogue_number("On the 10th floor.", "Na dziesiątym piętrze.") is None
+    assert _find_dropped_dialogue_number("Floor 21st corridor.", "Korytarz piętra.") is None
+    assert _find_dropped_dialogue_number("Check Ep. 12 and #14 (v2).", "Sprawdź notatki.") is None
+    assert _find_dropped_dialogue_number("Width is 10.5 meters.", "Szerokość jest mała.") is None
+
+    # Full evaluate_episode_e1 verification (Case 1: 700 -> "Hę?" emits AMBER-SPOT, valid cases -> 0 flags)
+    en_p = tmp_path / "k2_num.en.ass"
+    pl_p = tmp_path / "k2_num.pl.ass"
+    ev_p = tmp_path / "k2_num_events.jsonl"
+
+    pairs = [
+        ("Huh? Uh, um... 700?", "Hę?"),
+        ("Over 20,000 points.", "Ponad 20 tysięcy punktów."),
+        ("At least 18 years old.", "Co najmniej osiemnaście lat."),
+        ("There were 100 people.", "Była tam setka osób."),
+        ("It's 12:30 already.", "Już wpół do pierwszej."),
+        ("I'm 100% sure.", "Jestem całkowicie pewien."),
+        ("On the 10th floor.", "Na dziesiątym piętrze."),
+    ]
+    s_en = pysubs2.SSAFile()
+    s_pl = pysubs2.SSAFile()
+    records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-hydrogen"}}},
+    ]
+    for idx, (en_t, pl_t) in enumerate(pairs):
+        st, en = 1000 + idx * 3500, 3800 + idx * 3500
+        s_en.append(pysubs2.SSAEvent(start=st, end=en, style="Default", name="SpeakerA", text=en_t))
+        s_pl.append(pysubs2.SSAEvent(start=st, end=en, style="Default", name="SpeakerA", text=pl_t))
+        records.append(
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": idx,
+                    "start_ms": st,
+                    "end_ms": en,
+                    "actor": "SpeakerA",
+                    "en_text": en_t,
+                    "linter_pl": pl_t,
+                },
+            }
+        )
+    s_en.save(str(en_p))
+    s_pl.save(str(pl_p))
+    ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+
+    res = evaluate_episode_e1(events_path=ev_p, pl_path=pl_p, en_path=en_p)
+    num_flags = [f for f in res["amber_flags"] if f.get("code") == "DIALOGUE_NUMBER_DROPPED"]
+    assert len(num_flags) == 1
+    assert num_flags[0]["ass_idx"] == 1
+    assert "'700'" in num_flags[0]["snippet"]
+    assert res["status"] == "AMBER-SPOT"
+    assert res["exit_code"] == 2

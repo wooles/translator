@@ -336,6 +336,30 @@ _ROMAJI_PROPER_CONNECTORS = frozenset({
     "no", "ni", "wa", "ga", "wo", "de", "to", "san", "kun", "chan", "sama", "senpai",
 })
 _STUTTER_PROPER_TOKEN_RE = re.compile(r"^(?:[A-Z]-)+[A-Z][a-z]+(?:-[a-z]+)?$")
+# Standard 14.x-0k-2 (Z1-pure): Numeric omission guard (EN >= 10 missing as digit or Polish numeral word in PL)
+_EN_NUM_TOKEN_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+")
+_EN_NUM_PREFIX_EXCLUDE_RE = re.compile(
+    r"(?:[:#]\s*|(?:^|[^A-Za-z0-9])(?:No\.|no\.|Nr\.?|nr\.?|ep\.?|Ep\.?|EP|vol\.?|Vol\.?|ch\.?|Ch\.?)\s*|[A-Za-z]-|(?:^|[^A-Za-z])[vV])$"
+)
+_PL_NUMBER_WORD_RE = re.compile(
+    r"\b(?:"
+    r"dziesię[ćc]|dziesiąt|"
+    r"jedena[śs]c|jedenast|dwana[śs]c|dwunast|trzyna[śs]c|trzynast|"
+    r"czterna[śs]c|czternast|piętna[śs]c|piętnast|szesna[śs]c|szesnast|"
+    r"siedemna[śs]c|siedemnast|osiemna[śs]c|osiemnast|dziewiętna[śs]c|dziewiętnast|"
+    r"dwadzie[śs]c|dwudziest|trzydzie[śs]c|trzydziest|czterdzie[śs]c|czterdziest|"
+    r"pięćdziesi|pięćdziesię|sześćdziesi|sześćdziesię|siedemdziesi|siedemdziesię|"
+    r"osiemdziesi|osiemdziesię|dziewięćdziesi|dziewięćdziesię|"
+    r"st[ou](?:krot|letn)?\b|stoma\b|setk|setek\b|dwust[ua]|dwustoma\b|dwieście|"
+    r"trzyst[au]|czteryst[au]|pięćset|pięciuset|sześćset|sześciuset|"
+    r"siedemset|siedmiuset|osiemset|ośmiuset|dziewięćset|dziewięciuset|"
+    r"tysiąc|tysięc|tysięczn|milion|miliard|"
+    r"kilkana[śs]c|kilkanast|kilkunast|kilkadziesi|kilkudziesi|kilkaset|kilkuset|"
+    r"paręna[śs]c|parunast|parędziesi|paruset|paręset|"
+    r"tuzin|kop[ęa]\b|połow|pół|ćwierć|setn|milionow"
+    r")",
+    re.IGNORECASE,
+)
 _BROKEN_ASS_TAG_BOTH_RE = re.compile(
     r"\b([ib][01][a-ząćęłńóśźż]{2,}[ib][01])\b",
     re.IGNORECASE,
@@ -736,6 +760,54 @@ def _is_en_leak_candidate(
             return False
 
     return bool(_EN_LEAK_SIGNAL_WORD_RE.search(pl_pure))
+
+
+def _find_dropped_dialogue_number(en_pure: str, pl_pure: str) -> Optional[str]:
+    """
+    Standard 14.x-0k-2 (Z1-pure): Detects integer values >= 10 present in EN dialogue
+    (including thousands-grouped forms like 20,000) that disappear completely from PL
+    without leaving any digit or Polish numeral word.
+    Excludes times (12:30), ordinals (10th), percentages (100%), decimals (10.5),
+    and prefixed episode/model codes (S01E10, EP12, No. 10, #12, v2).
+    """
+    if not en_pure or not pl_pure:
+        return None
+
+    candidate_nums: List[str] = []
+    for m in _EN_NUM_TOKEN_RE.finditer(en_pure):
+        raw_num = m.group(0)
+        prefix = en_pure[: m.start()]
+        suffix = en_pure[m.end() :]
+
+        if prefix and prefix[-1].isalnum():
+            continue
+        if re.search(r"[\d][.,]$", prefix):
+            continue
+        if _EN_NUM_PREFIX_EXCLUDE_RE.search(prefix):
+            continue
+        if re.match(r"^(?::\d|\.\d|,\d)", suffix):
+            continue
+        if re.match(r"^(?:st|nd|rd|th)\b", suffix, re.IGNORECASE):
+            continue
+        if re.match(r"^\s*%", suffix):
+            continue
+        if suffix and suffix[0].isalpha():
+            continue
+
+        try:
+            num_val = int(raw_num.replace(",", ""))
+        except ValueError:
+            continue
+        if num_val >= 10:
+            candidate_nums.append(raw_num)
+
+    if not candidate_nums:
+        return None
+    if re.search(r"\d", pl_pure):
+        return None
+    if _PL_NUMBER_WORD_RE.search(pl_pure):
+        return None
+    return candidate_nums[0]
 
 
 def _find_broken_ass_tag_token(no_tags: str, en_ref: str = "") -> Optional[str]:
@@ -2487,6 +2559,20 @@ def evaluate_episode_e1(
                         "detail": f"Untranslated English sentence leaked to dialogue ASS#{ass_idx}.",
                     }
                 )
+
+            # Rule 4d (14.x-0k-2): DIALOGUE_NUMBER_DROPPED (AMBER-SPOT)
+            if not is_vec_drawing and pl_pure_for_red.strip() and en_pure_for_red.strip():
+                dropped_num = _find_dropped_dialogue_number(en_pure_for_red, pl_pure_for_red)
+                if dropped_num:
+                    amber_flags.append(
+                        {
+                            "code": "DIALOGUE_NUMBER_DROPPED",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx} (EN num={dropped_num!r} missing in PL): EN={_snippet(en_pure_for_red, 45)} -> PL={_snippet(pl_pure_for_red, 45)}",
+                            "detail": f"Numeric value '{dropped_num}' from EN dialogue disappeared in PL ASS#{ass_idx} without digit or Polish numeral word.",
+                        }
+                    )
 
         # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity, + B2 ellipsis gap + K10 Italics->Default)
         actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()
