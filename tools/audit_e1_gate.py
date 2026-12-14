@@ -1416,6 +1416,26 @@ _SONG_ACTOR_GATE_RE = re.compile(
     r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*|opening|ending|song|songs|lyrics?|insert(?:[\s_-]+song)?|karaoke|romaji|theme)(?:$|[\s_\-\(\)\[\]])",
     re.IGNORECASE,
 )
+_SONG_STYLE_GATE_RE = re.compile(
+    r"(?:^|[\s_\-\(\)\[\]])(?:op\d*|ed\d*)(?:$|[\s_\-\(\)\[\]])"
+    r"|(?:^|[\s_\-\(\)\[\]])(?!(?:open|eden)(?:$|[\s_\-\(\)\[\]]))"
+    r"(?:op|ed)\d*(?:en|pl|jp|jpn|eng|pol|rom|romaji|kanji|kara|karaoke|sub|tl|lyrics?)\d*(?:$|[\s_\-\(\)\[\]])"
+    r"|(?:opening|ending|song|lyrics?|insert|karaoke)",
+    re.IGNORECASE,
+)
+
+
+def _is_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
+    """Returns True when event is explicitly a song / OP / ED lyric line."""
+    if le_entry is not None and le_entry.get("is_song"):
+        return True
+    actor_raw = (getattr(ev, "name", "") or "").strip()
+    if actor_raw and _SONG_ACTOR_GATE_RE.search(actor_raw):
+        return True
+    style_low = (getattr(ev, "style", "") or "").strip().lower()
+    if style_low and _SONG_STYLE_GATE_RE.search(style_low):
+        return True
+    return False
 
 
 def _is_sign_or_song_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
@@ -2367,22 +2387,49 @@ def evaluate_episode_e1(
                     }
                 )
 
-        if _is_sign_or_song_event(ev, le_entry):
-            continue
-
-        # Resolve English reference line once for continuity + RED checks
+        # Resolve English reference line once for sign truncation, continuity, and RED checks
         en_raw_curr = str((le_entry.get("en_text") if le_entry else None) or "")
         if not en_raw_curr and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
             en_raw_curr = en_dialogues[lid].text or ""
         elif not en_raw_curr and en_dialogues:
             best_ov_en = ""
-            best_ov_ms = 0
+            best_score = (0, -1, 0)
+            st_curr_low = (getattr(ev, "style", "") or "").strip().lower()
             for en_ev in en_dialogues:
+                if _is_vector_drawing_event(en_ev):
+                    continue
                 ov_ms = min(int(ev.end), int(en_ev.end)) - max(int(ev.start), int(en_ev.start))
-                if ov_ms > best_ov_ms:
-                    best_ov_ms = ov_ms
-                    best_ov_en = en_ev.text or ""
+                if ov_ms > 0:
+                    st_en_low = (getattr(en_ev, "style", "") or "").strip().lower()
+                    exact_bounds = 1 if (int(ev.start) == int(en_ev.start) and int(ev.end) == int(en_ev.end)) else 0
+                    score = (ov_ms, int(st_en_low == st_curr_low), exact_bounds)
+                    if score > best_score:
+                        best_score = score
+                        best_ov_en = en_ev.text or ""
             en_raw_curr = best_ov_en
+
+        if _is_sign_or_song_event(ev, le_entry):
+            if (not is_credits_staff) and (not is_vec_drawing) and (not _is_song_event(ev, le_entry)):
+                en_pure_sign = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
+                pl_pure_sign = _pure_onscreen_text(raw_text)
+                is_raw_vec_en = bool(re.match(r"^\s*m\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+[lbsc]\b", en_pure_sign))
+                if (not is_raw_vec_en) and len(en_pure_sign) >= 60 and 0 < len(pl_pure_sign) < 0.30 * len(en_pure_sign):
+                    amber_flags.append(
+                        {
+                            "code": "SIGN_OVER_TRUNCATION",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": (
+                                f"ASS#{ass_idx} EN({len(en_pure_sign)}) -> PL({len(pl_pure_sign)}): "
+                                f"EN={_snippet(en_pure_sign, 45)} -> PL={_snippet(pl_pure_sign, 45)}"
+                            ),
+                            "detail": (
+                                f"Long on-screen sign/letter over-truncated in ASS#{ass_idx}: "
+                                f"EN({len(en_pure_sign)}) -> PL({len(pl_pure_sign)}) (<30% of source)."
+                            ),
+                        }
+                    )
+            continue
 
         if not is_credits_staff:
             # Rule 4a (12.3.1a): CONTROL_CHAR_LEAK (RED)

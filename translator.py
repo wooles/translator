@@ -3250,6 +3250,77 @@ def _append_phase2_numeric_hygiene_rule(
     return f"{base}\n{rule_note}" if base else rule_note
 
 
+def compute_long_sign_char_limit(en_text: str) -> int:
+    """Computes safe Polish character budget for on-screen signs/letters (>= 50 EN chars) without spoken 17 CPS truncation."""
+    en_clean = re.sub(r"\{[^}]*\}", "", str(en_text or ""))
+    en_clean = re.sub(r"</?[^>]+>", "", en_clean).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    en_clean = re.sub(r"\s+", " ", en_clean).strip()
+    return max(int(len(en_clean) * 1.15), 60)
+
+
+def _prepare_long_sign_f2_items(batch_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Standard B1-5 / P19 0l-2 (Z1-pure): For is_sign items with >= 50 clean EN chars,
+    suppresses the spoken duration*17 CPS budget cap on the F2 payload copy and annotates
+    a content-preserving char limit max(int(len(en_clean) * 1.15), 60).
+    """
+    prepared: List[Dict[str, Any]] = []
+    for it in batch_items:
+        if not isinstance(it, dict):
+            prepared.append(it)
+            continue
+        it_copy = dict(it)
+        if it_copy.get("is_sign"):
+            en_clean = re.sub(r"\{[^}]*\}", "", str(it_copy.get("en") or ""))
+            en_clean = re.sub(r"</?[^>]+>", "", en_clean).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+            en_clean = re.sub(r"\s+", " ", en_clean).strip()
+            if len(en_clean) >= 50:
+                safe_limit = max(int(len(en_clean) * 1.15), 60)
+                it_copy["duration_s"] = None
+                it_copy["condensation_directive"] = ""
+                it_copy["cps_warning"] = ""
+                it_copy["sign_char_limit"] = safe_limit
+                note = (
+                    f"Długi napis ekranowy/list ({len(en_clean)} zn.): zachowaj pełną treść informacyjną i fakty; "
+                    f"bezpieczny limit do {safe_limit} znaków (NIE stosuj mówionego cięcia 17 CPS!)."
+                )
+                prev_sub = str(it_copy.get("visual_subtext") or "").strip()
+                if note not in prev_sub:
+                    it_copy["visual_subtext"] = f"{prev_sub} | {note}".strip(" |") if prev_sub else note
+        prepared.append(it_copy)
+    return prepared
+
+
+def _append_phase2_long_sign_budget_rule(
+    focused_rules_str: str,
+    batch_items: List[Dict[str, Any]],
+) -> str:
+    """Appends F2 guidance protecting long on-screen signs/letters (>= 50 EN chars) from spoken CPS truncation."""
+    if not batch_items:
+        return focused_rules_str or ""
+    long_sign_specs: List[str] = []
+    for it in batch_items:
+        if not isinstance(it, dict) or not it.get("is_sign"):
+            continue
+        en_clean = re.sub(r"\{[^}]*\}", "", str(it.get("en") or ""))
+        en_clean = re.sub(r"</?[^>]+>", "", en_clean).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+        en_clean = re.sub(r"\s+", " ", en_clean).strip()
+        if len(en_clean) >= 50:
+            safe_limit = int(it.get("sign_char_limit") or max(int(len(en_clean) * 1.15), 60))
+            long_sign_specs.append(f"#{it.get('id')} (oryginał {len(en_clean)} zn. -> limit do {safe_limit} zn.)")
+    if not long_sign_specs:
+        return focused_rules_str or ""
+    base = (focused_rules_str or "").strip()
+    rule_note = (
+        "DŁUGIE NAPISY EKRANOWE / LISTY (is_sign): Dla pozycji "
+        + ", ".join(long_sign_specs)
+        + " NIE stosuj mówionego budżetu 17 CPS ani limitu czasu wyświetlania — zachowaj pełną treść informacyjną i fakty bez streszczania."
+    )
+    if rule_note in base:
+        return base
+    return f"{base}\n{rule_note}" if base else rule_note
+
+
 def _truncate_on_word_boundary(text: str, limit: int) -> str:
     """Truncates text to <= limit chars without splitting a word, appending ellipsis."""
     s = re.sub(r"\s+", " ", str(text or "")).strip()
@@ -10425,8 +10496,13 @@ class MultimodalTranslator:
             notes = ""
             vtype = detect_event_visual_type(event, ts_prefix, style_report=getattr(self, "style_report", None))
             cps, is_fast = calculate_cps(clean_en, event.start, event.end)
-            cps_warn = f"Tempo CPS: {cps:.1f} (czas {(event.end - event.start)/1000.0:.1f}s)" if is_fast else ""
-            condensation_dir = calculate_condensation_directive(clean_en, event.start, event.end)
+            clean_en_len_sign = len(re.sub(r"\s+", " ", str(clean_en or "")).strip())
+            if vtype.get("is_sign") and clean_en_len_sign >= 50:
+                cps_warn = ""
+                condensation_dir = ""
+            else:
+                cps_warn = f"Tempo CPS: {cps:.1f} (czas {(event.end - event.start)/1000.0:.1f}s)" if is_fast else ""
+                condensation_dir = calculate_condensation_directive(clean_en, event.start, event.end)
 
             visual_sub = ""
             lit_mean = ""
@@ -12376,9 +12452,11 @@ class MultimodalTranslator:
         t0_p2 = time.perf_counter()
         _cons_diag = cons_group.get("scene_diagnosis") or {}
         _cons_tone = str(_cons_diag.get("dominant_tone") or "") if isinstance(_cons_diag, dict) else ""
-        focused_rules = get_focused_rules_for_batch(verifier_items, max_rules=5 if len(verifier_items) > 40 else 3)
-        focused_rules = _append_phase2_linebreak_hygiene_rule(focused_rules, verifier_items)
-        focused_rules = _append_phase2_numeric_hygiene_rule(focused_rules, verifier_items)
+        verifier_items_prepared = _prepare_long_sign_f2_items(verifier_items)
+        focused_rules = get_focused_rules_for_batch(verifier_items_prepared, max_rules=5 if len(verifier_items_prepared) > 40 else 3)
+        focused_rules = _append_phase2_linebreak_hygiene_rule(focused_rules, verifier_items_prepared)
+        focused_rules = _append_phase2_numeric_hygiene_rule(focused_rules, verifier_items_prepared)
+        focused_rules = _append_phase2_long_sign_budget_rule(focused_rules, verifier_items_prepared)
         focused_rules = _append_phase2_genre_tone_rule(
             focused_rules,
             episode_profile=cons_group.get("episode_profile"),
@@ -12395,7 +12473,7 @@ class MultimodalTranslator:
         _v_pool, _f2_tls = self._enter_f2_retry_observer(c_idx)
         try:
             refined_lines = self.verifier.verify_batch(
-                batch_items=verifier_items,
+                batch_items=verifier_items_prepared,
                 scene_summary=cons_group.get("scene_desc") or "",
                 episode_profile_str=cons_group.get("episode_profile_str") or "",
                 user_feedback_str=cons_group.get("user_feedback_str") or "",
@@ -12615,9 +12693,11 @@ class MultimodalTranslator:
                         except Exception:
                             logger.debug("Rozwiązanie aktywnej sekwencji dramaturgicznej F2 nieudane", exc_info=True)
 
-                    phase2_focused_rules = get_focused_rules_for_batch(verifier_batch_items, max_rules=5 if len(verifier_batch_items) > 40 else 3)
-                    phase2_focused_rules = _append_phase2_linebreak_hygiene_rule(phase2_focused_rules, verifier_batch_items)
-                    phase2_focused_rules = _append_phase2_numeric_hygiene_rule(phase2_focused_rules, verifier_batch_items)
+                    verifier_batch_prepared = _prepare_long_sign_f2_items(verifier_batch_items)
+                    phase2_focused_rules = get_focused_rules_for_batch(verifier_batch_prepared, max_rules=5 if len(verifier_batch_prepared) > 40 else 3)
+                    phase2_focused_rules = _append_phase2_linebreak_hygiene_rule(phase2_focused_rules, verifier_batch_prepared)
+                    phase2_focused_rules = _append_phase2_numeric_hygiene_rule(phase2_focused_rules, verifier_batch_prepared)
+                    phase2_focused_rules = _append_phase2_long_sign_budget_rule(phase2_focused_rules, verifier_batch_prepared)
                     phase2_focused_rules = _append_phase2_genre_tone_rule(
                         phase2_focused_rules,
                         episode_profile=episode_profile,
@@ -12636,7 +12716,7 @@ class MultimodalTranslator:
                     )
                     try:
                         refined_lines = self.verifier.verify_batch(
-                            batch_items=verifier_batch_items,
+                            batch_items=verifier_batch_prepared,
                             scene_summary=f2_scene_summary,
                             episode_profile_str=episode_profile_str,
                             user_feedback_str=user_feedback_str,

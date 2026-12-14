@@ -1515,5 +1515,88 @@ def test_b1_4_sentence_start_rule_and_long_sign_no_18_cpl_column():
     assert len(desc_lines) <= 10, f"Expected <= 10 lines for 280-char description, got {len(desc_lines)}: {desc_lines}"
 
 
+def test_b1_5_long_sign_budget_and_sign_over_truncation_gate(tmp_path):
+    """B1-5 / P19 0l-2: Long signs >= 50 EN chars avoid 17 CPS cap in F2 payload; gate flags <30% truncation as AMBER-SPOT."""
+    from translator import (
+        _append_phase2_long_sign_budget_rule,
+        _prepare_long_sign_f2_items,
+        compute_long_sign_char_limit,
+    )
+
+    en_letter_108 = (
+        "To the student council president: please stay after afternoon classes today "
+        "to review the spring budget report."
+    )
+    assert len(en_letter_108) >= 100
+    expected_limit = compute_long_sign_char_limit(en_letter_108)
+    assert expected_limit == max(int(len(en_letter_108) * 1.15), 60)
+
+    f2_items = _prepare_long_sign_f2_items([
+        {
+            "id": 1,
+            "is_sign": True,
+            "duration_s": 1.34,
+            "en": en_letter_108,
+            "pl": "Do przewodniczącego samorządu: zostań po lekcjach, aby omówić raport budżetowy.",
+            "condensation_directive": "HARD_CONDENSE: MAX 22 CHARS!",
+            "cps_warning": "Tempo CPS: 65.0 (czas 1.3s)",
+            "visual_subtext": "",
+        }
+    ])
+    assert f2_items[0]["duration_s"] is None
+    assert f2_items[0]["condensation_directive"] == ""
+    assert f2_items[0]["cps_warning"] == ""
+    assert f2_items[0]["sign_char_limit"] == expected_limit
+    assert str(expected_limit) in f2_items[0]["visual_subtext"]
+
+    rules_str = _append_phase2_long_sign_budget_rule("", f2_items)
+    assert "DŁUGIE NAPISY EKRANOWE / LISTY" in rules_str
+    assert str(expected_limit) in rules_str
+
+    # Gate SIGN_OVER_TRUNCATION: 108 EN -> 19 PL triggers AMBER-SPOT; full >= 40 PL stays GREEN
+    def _run_sign_case(tag: str, pl_text: str):
+        en_p = tmp_path / f"{tag}.en.ass"
+        pl_p = tmp_path / f"{tag}.pl.ass"
+        ev_p = tmp_path / f"{tag}_events.jsonl"
+        s_en = pysubs2.SSAFile()
+        s_pl = pysubs2.SSAFile()
+        s_en.append(pysubs2.SSAEvent(start=1000, end=2340, style="Sign", name="Sign", text=en_letter_108))
+        s_pl.append(pysubs2.SSAEvent(start=1000, end=2340, style="Sign", name="Sign", text=pl_text))
+        s_en.save(str(en_p))
+        s_pl.save(str(pl_p))
+        ev_p.write_text(
+            "\n".join([
+                json.dumps({"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-hydrogen"}}}),
+                json.dumps({
+                    "stage": "line_evolution",
+                    "payload": {
+                        "line_id": 0,
+                        "start_ms": 1000,
+                        "end_ms": 2340,
+                        "is_sign": True,
+                        "en_text": en_letter_108,
+                        "linter_pl": pl_text,
+                    },
+                }),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        return evaluate_episode_e1(events_path=ev_p, pl_path=pl_p, en_path=en_p)
+
+    res_trunc = _run_sign_case("trunc", "Czekaj po lekcjach!")
+    trunc_flags = [f for f in res_trunc["amber_flags"] if f.get("code") == "SIGN_OVER_TRUNCATION"]
+    assert len(trunc_flags) == 1
+    assert "EN(" in trunc_flags[0]["snippet"]
+    assert res_trunc["status"] == "AMBER-SPOT"
+
+    res_full = _run_sign_case(
+        "full",
+        "Do przewodniczącego samorządu: proszę zostać dzisiaj po popołudniowych lekcjach, aby omówić raport budżetu wiosennego.",
+    )
+    assert [f for f in res_full["amber_flags"] if f.get("code") == "SIGN_OVER_TRUNCATION"] == []
+    assert res_full["status"] == "GREEN"
+
+
+
 
 
