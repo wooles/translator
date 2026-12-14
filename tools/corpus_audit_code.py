@@ -39,7 +39,7 @@ from avt_formatter import (
 )
 from corpus_index import load_subtitles_with_fallback
 import series_memory
-from series_memory import _is_multi_speaker_delimited_tag, normalize_actor_tag
+from series_memory import _ACTOR_MODE_TOKENS, _is_multi_speaker_delimited_tag, normalize_actor_tag
 import style_matrix
 from style_matrix import EventRole, analyze_subtitles
 import audit_e1_gate as e1_gate
@@ -145,10 +145,14 @@ def _is_unhandled_multi_speaker_actor(tag: str) -> bool:
     if "/" in s:
         parts = [p.strip() for p in s.split("/") if p.strip()]
         if len(parts) >= 2:
-            right_low = parts[-1].lower()
-            if len(parts) == 2 and right_low in _TECH_SLASH_SUFFIXES:
+            # Exclude single-speaker tags with mode prefix/suffix handled by extract_clean_speaker_name (B6)
+            non_mode_parts = [
+                p for p in parts
+                if p.lower() not in _TECH_SLASH_SUFFIXES and p.lower() not in _ACTOR_MODE_TOKENS
+            ]
+            if len(non_mode_parts) <= 1:
                 return False
-            alpha_long = [p for p in parts if len(re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", p)) >= 2]
+            alpha_long = [p for p in non_mode_parts if len(re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", p)) >= 2]
             if len(alpha_long) >= 2:
                 return True
     if _MULTI_JOINER_WORD_RE.search(s):
@@ -206,13 +210,16 @@ def _audit_single_ass_formatter_line(
         return
 
     out_plain = _strip_ass_for_integrity(out_str)
+    # Standard 14.x-0i (B7): distinguish legitimate dialogue-dash spacing ('-X' -> '- X') from true text mutation
+    in_cmp = re.sub(r"\s+", " ", re.sub(r"(^|\s)[-–—]\s*", r"\1- ", in_plain)).strip()
+    out_cmp = re.sub(r"\s+", " ", re.sub(r"(^|\s)[-–—]\s*", r"\1- ", out_plain)).strip()
     # Allow intentional dual-speaker turn dash normalization ("A. - B." -> "- A.\N- B.")
     is_dual_norm = (
         out_plain.startswith("- ")
         and not in_plain.startswith(("-", "–", "—"))
         and re.sub(r"\s*[-–—]\s*", " ", in_plain).strip() == re.sub(r"\s*[-–—]\s*", " ", out_plain).strip()
     )
-    if out_plain != in_plain and not is_dual_norm:
+    if out_cmp != in_cmp and not is_dual_norm:
         bucket.add("FORMATTER_TEXT_MUTATION", series_folder, {
             "episode_id": episode_id,
             "ev_idx": ev_idx,
@@ -557,6 +564,18 @@ def run_corpus_code_audit(
             if pl_path.suffix.lower() == ".ass":
                 report_pl = _audit_style_matrix_file(subs_pl, series_folder, episode_id, "PL", bucket)
 
+            # Pre-collect episode-level bare capitalized N-words for B4 consistency
+            ep_cap_n_counts: Counter = Counter()
+            ep_bare_cap_n_words: Set[str] = set()
+            for _ev_n in subs_pl.events:
+                if _ev_n.is_comment:
+                    continue
+                _nt_n = _ASS_TAG_RE.sub("", _ev_n.text or "")
+                for _mn in re.finditer(r"(?<!\\N)(?<!\\n)\b(N[a-ząćęłńóśźż]{2,})\b", _nt_n):
+                    _w_n = _mn.group(1)
+                    ep_cap_n_counts[_w_n] += 1
+                    ep_bare_cap_n_words.add(_w_n)
+
             pl_dialogue_events: List[pysubs2.SSAEvent] = []
             for ev_idx, ev in enumerate(subs_pl.events):
                 if ev.is_comment:
@@ -607,7 +626,11 @@ def run_corpus_code_audit(
                     honorific_leak_counts[m_hon.group(1).lower()] += 1
 
                 corrupted_n_tok = e1_gate._find_corrupted_n_prefix_token(
-                    no_tags, le_entry=None, known_names_lower=None, en_ref=""
+                    no_tags,
+                    le_entry=None,
+                    known_names_lower=None,
+                    en_ref="",
+                    episode_cap_n_counts=ep_cap_n_counts,
                 )
                 if corrupted_n_tok:
                     bucket.add("E1_CORRUPTED_N_PREFIX_FP", series_folder, {
@@ -618,7 +641,11 @@ def run_corpus_code_audit(
                     })
 
                 if e1_gate._has_corrupted_double_backslash_n(
-                    no_tags, known_names_lower=None, en_ref="", le_entry=None
+                    no_tags,
+                    known_names_lower=None,
+                    en_ref="",
+                    le_entry=None,
+                    episode_bare_cap_n_words=ep_bare_cap_n_words,
                 ):
                     bucket.add("E1_DOUBLE_NN_STRAY_FP", series_folder, {
                         "episode_id": episode_id,
@@ -648,21 +675,11 @@ def run_corpus_code_audit(
                         for pev, eev in _align_en_pl_dialogues(pl_dialogue_events, en_dialogue_events, tol_ms=500):
                             pl_pure = e1_gate._pure_onscreen_text(pev.text or "")
                             en_pure = e1_gate._pure_onscreen_text(eev.text or "")
-                            if (
-                                len(pl_pure) >= 15
-                                and pl_pure.strip().lower() == en_pure.strip().lower()
-                                and not e1_gate._POLISH_DIACRITIC_RE.search(pl_pure)
-                            ):
-                                en_leak_alpha = re.findall(r"[A-Za-z]+", pl_pure)
-                                is_pure_proper = bool(en_leak_alpha) and all(
-                                    w[0].isupper() and any(c.islower() for c in w[1:])
-                                    for w in en_leak_alpha
-                                )
-                                if len(en_leak_alpha) >= 3 and not is_pure_proper:
-                                    bucket.add("E1_EN_LEAK_FP_CANDIDATE", series_folder, {
-                                        "episode_id": episode_id,
-                                        "text": pl_pure[:100],
-                                    })
+                            if e1_gate._is_en_leak_candidate(pl_pure, en_pure):
+                                bucket.add("E1_EN_LEAK_FP_CANDIDATE", series_folder, {
+                                    "episode_id": episode_id,
+                                    "text": pl_pure[:100],
+                                })
 
                         # Long-turn neighbor gap validation on named EN dialogue events (14.x-0h thresholds)
                         named_en = [e for e in en_dialogue_events if (e.name or "").strip()]

@@ -316,11 +316,14 @@ def test_corpus_audit_style_matrix_and_actor_tags(tmp_path):
     corpus_audit_code._audit_style_matrix_file(subs_song, "SeriesSong", "ep02", "PL", bucket)
     assert bucket.counts["STYLE_MATRIX_SONG_AS_DIALOGUE"] == 1
 
-    # 3. Unhandled multi-speaker actor tags vs handled ones
-    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA / OsobaB") is True
+    # 3. Unhandled multi-speaker actor tags vs handled ones (B6 + B7)
+    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA / OsobaB") is False  # Handled by B6
     assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA and OsobaB") is True
-    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA; OsobaB") is False  # Already handled by 14.x-0f-2
-    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA/I") is False  # Single-speaker monologue suffix
+    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA; OsobaB") is False  # Handled by 14.x-0f-2
+    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA/I") is False  # Single-speaker mode suffix
+    assert corpus_audit_code._is_unhandled_multi_speaker_actor("FF/OsobaA") is False  # Single-speaker mode prefix (B6)
+    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA/Internal") is False  # Mode suffix (B6)
+    assert corpus_audit_code._is_unhandled_multi_speaker_actor("OsobaA/Telepathy") is False  # Mode suffix (B6)
 
 
 def test_corpus_audit_e1_regex_stress_and_markdown_report_generation(tmp_path):
@@ -329,7 +332,7 @@ def test_corpus_audit_e1_regex_stress_and_markdown_report_generation(tmp_path):
         tmp_path / "SeriesDelta" / "Ep01.ass",
         [
             (1000, 3500, "Default", "SpeakerA", "Czy możesz tutaj zaczekać, skoro już przyszłaś?"),
-            (4000, 7000, "Default", "SpeakerA / SpeakerB", "Słyszeliście, co powiedziałyśmy na tym spotkaniu?"),
+            (4000, 7000, "Default", "SpeakerA and SpeakerB", "Słyszeliście, co powiedziałyśmy na tym spotkaniu?"),
             (7500, 10000, "Default", "SpeakerC (phone)", "Wtedy Marek-san zapytał o drogę na dworzec."),
             (10500, 13000, "Default", "SpeakerA", "Długie milczenie Nady Lian było karą dla Króla Lata."),
         ],
@@ -462,3 +465,67 @@ def test_corpus_extract_timeout_logs_status_timeout_cleans_partial_and_continues
 
     state_rows = [json.loads(l) for l in (out_dir / "extract_state.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     assert [r["status"] for r in state_rows] == ["timeout", "ok"]
+
+
+def test_14x0i_b7_corpus_audit_dash_normalization_and_b5_en_leak_sync(tmp_path):
+    # 1. Legal initial dialogue-dash normalization ('-Tekst' -> '- Tekst') must yield 0 FORMATTER_TEXT_MUTATION
+    bucket = corpus_audit_code._FindingBucket(max_examples=10)
+    corpus_audit_code._audit_single_ass_formatter_line(
+        r"-Pierwsza kwestia.\N-Druga kwestia.",
+        "SeriesDash",
+        "ep01",
+        0,
+        bucket,
+    )
+    corpus_audit_code._audit_single_ass_formatter_line(
+        r"–Zaczekaj chwilę.\N–Już idę.",
+        "SeriesDash",
+        "ep01",
+        1,
+        bucket,
+    )
+    assert bucket.counts.get("FORMATTER_TEXT_MUTATION", 0) == 0
+
+    # 2. Audit 4 EN_LEAK_FP_CANDIDATE in --mode full synced with B5 (skips vocalizations/foreign/stutter, keeps real EN)
+    out_dir = tmp_path / "b7_out"
+    pl_ass = _make_ass(
+        tmp_path / "SeriesSync" / "Ep01.pl.ass",
+        [
+            (1000, 3000, "Default", "SpeakerA", "La la la la la la..."),
+            (3500, 5500, "Default", "SpeakerA", "Eins, zwei, drei!"),
+            (6000, 8000, "Default", "SpeakerA", "A-Akira Takahashi."),
+            (8500, 11000, "Default", "SpeakerA", "I cannot believe you did that right now."),
+        ],
+    )
+    en_ass = _make_ass(
+        tmp_path / "SeriesSync" / "Ep01.en.ass",
+        [
+            (1000, 3000, "Default", "SpeakerA", "La la la la la la..."),
+            (3500, 5500, "Default", "SpeakerA", "Eins, zwei, drei!"),
+            (6000, 8000, "Default", "SpeakerA", "A-Akira Takahashi."),
+            (8500, 11000, "Default", "SpeakerA", "I cannot believe you did that right now."),
+        ],
+    )
+    index_path = tmp_path / "b7_index.jsonl"
+    rec = {
+        "record_key": str(pl_ass).lower(),
+        "episode_id": "ep_sync_01",
+        "series_id": "ser_sync_01",
+        "series_folder": "SeriesSync",
+        "video_path": None,
+        "video_ext": None,
+        "ext_pl_path": str(pl_ass),
+        "ext_en_path": str(en_ass),
+        "pattern": "EXT_PL_PLUS_EXT_EN",
+    }
+    index_path.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    findings = corpus_audit_code.run_corpus_code_audit(
+        index_path=index_path,
+        out_dir=out_dir,
+        mode="full",
+        limit_episodes=0,
+        max_examples=10,
+    )
+    assert findings["counts"].get("E1_EN_LEAK_FP_CANDIDATE", 0) == 1
+    assert "cannot believe" in findings["examples"]["E1_EN_LEAK_FP_CANDIDATE"][0]["text"]
