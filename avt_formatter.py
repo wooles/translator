@@ -146,16 +146,23 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
         return re.sub(r"\n{2,}", "\n", out_str)
 
     # If event has explicit \pos(x,y)/\move(...) coordinates or side alignment, enforce narrow line limit (max 18 chars)
+    # Standard 14.x-0j-3: centered {\an5} without \pos/\move uses sign width (34 CPL) instead of tight 18 CPL
     is_tight_pos = (
         (r"\pos" in ts_prefix)
         or (r"\move" in ts_prefix)
-        or (r"\an" in ts_prefix and "an8" not in ts_prefix and "an2" not in ts_prefix)
+        or (
+            r"\an" in ts_prefix
+            and "an8" not in ts_prefix
+            and "an2" not in ts_prefix
+            and "an5" not in ts_prefix
+        )
     )
-    is_positioned_sign = is_tight_pos or is_sign
+    is_centered_sign = (r"\an5" in ts_prefix) and not is_tight_pos
+    is_positioned_sign = is_tight_pos or is_sign or is_centered_sign
 
     if is_tight_pos:
         max_line_len = min(max_line_len, 18)
-    elif is_sign:
+    elif is_sign or is_centered_sign:
         max_line_len = min(max_line_len, 34)
 
     # 1. PRESERVE EXPLICIT 2-LINE DIVISION & DUAL-SPEAKER DIALOGUES (Filar LVII / Netflix AVT)

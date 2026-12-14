@@ -1049,3 +1049,18 @@ def test_14x0j_2_toponym_prep_governance_preserves_directional_accusative_after_
         sanitize_toponymic_preposition_governance("Wyszli z zamek Północy.")
         == "Wyszli z zamku Północy."
     )
+
+
+def test_14x0j_3_avt_formatter_an5_without_pos_uses_34_cpl_two_lines():
+    # Centered {\an5} without \pos/\move uses 34 CPL -> clean 2-line split
+    msg = r"{\an5}ALARM: ZBIERZMY SIĘ. SZYBKO. BEZ KONTAKTU DO SPOTKANIA."
+    out = split_subtitle_syntactically(msg, is_ass=True, is_sign=True)
+    assert out.startswith(r"{\an5}")
+    assert out.count(r"\N") == 1, f"Expected 2 lines, got: {out}"
+    parts = out[len(r"{\an5}"):].split(r"\N")
+    assert all(len(p) <= 34 for p in parts), f"Expected <= 34 CPL per line, got: {parts}"
+
+    # {\pos(120,80)\an5} STILL enforces tight 18 CPL wrapping
+    msg_pos = r"{\pos(120,80)\an5}ALARM: ZBIERZMY SIĘ. SZYBKO. BEZ KONTAKTU DO SPOTKANIA."
+    out_pos = split_subtitle_syntactically(msg_pos, is_ass=True, is_sign=True)
+    assert out_pos.count(r"\N") >= 2, f"Expected tight 18 CPL multi-line wrap for \\pos+\\an5, got: {out_pos}"
