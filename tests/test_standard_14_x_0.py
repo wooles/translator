@@ -1153,3 +1153,147 @@ def test_14x0j_4_gate_downgrades_srt_no_actor_track_to_info_and_keeps_red_for_as
     assert res_ass["status"] == "RED"
     assert res_ass["exit_code"] == 1
     assert not [f for f in res_ass.get("info_flags", []) if f.get("code") == "SRT_NO_ACTOR_TRACK"]
+
+
+def test_14x0k_1_unverified_2p_gender_suppresses_fp_on_verified_bible_name_vocative_and_guards_contradiction(tmp_path):
+    def _run_case(tag: str, pl_line: str, en_line: str):
+        en_p = tmp_path / f"{tag}.en.ass"
+        pl_p = tmp_path / f"{tag}.pl.ass"
+        ev_p = tmp_path / f"{tag}_events.jsonl"
+
+        lines_en = [
+            (1000, 3000, "Default", "Marek", "Let's check the lake first."),
+            (4000, 6000, "Default", "Elena", "Sure, let's go."),
+            (7000, 10000, "Default", "SpeakerF", en_line),
+        ]
+        lines_pl = [
+            (1000, 3000, "Default", "Marek", "Sprawdźmy najpierw jezioro."),
+            (4000, 6000, "Default", "Elena", "Jasne, chodźmy."),
+            (7000, 10000, "Default", "SpeakerF", pl_line),
+        ]
+
+        s_en = pysubs2.SSAFile()
+        s_pl = pysubs2.SSAFile()
+        le_recs = []
+        for idx, ((st, en, stl, act, txt_en), (_, _, _, _, txt_pl)) in enumerate(zip(lines_en, lines_pl)):
+            s_en.append(pysubs2.SSAEvent(start=st, end=en, style=stl, name=act, text=txt_en))
+            s_pl.append(pysubs2.SSAEvent(start=st, end=en, style=stl, name=act, text=txt_pl))
+            le_recs.append(
+                {
+                    "stage": "line_evolution",
+                    "payload": {
+                        "line_id": idx,
+                        "start_ms": st,
+                        "end_ms": en,
+                        "actor": act,
+                        "en_text": txt_en,
+                        "telemetry_tag": f"[Mówca: {act} ({'MASCULINE' if act == 'Marek' else 'FEMININE'}) | Scena: POLYLOGUE (n=3)]",
+                        "linter_pl": txt_pl,
+                    },
+                }
+            )
+        s_en.save(str(en_p))
+        s_pl.save(str(pl_p))
+
+        records = [
+            {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-hydrogen"}}},
+            {
+                "stage": "series_bible",
+                "payload": {
+                    "character_registry": {
+                        "SpeakerF": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True, "aliases": ["SpeakerF"]},
+                        "Elena Kowalski": {
+                            "gender": "FEMALE",
+                            "priority": "P0",
+                            "has_verified_gender": True,
+                            "aliases": ["Elena", "Kowalski"],
+                        },
+                        "Marek Kowalski": {
+                            "gender": "MALE",
+                            "priority": "P0",
+                            "has_verified_gender": True,
+                            "aliases": ["Marek", "Kowalski"],
+                        },
+                    },
+                    "declensions": {
+                        "Elena": {"M": "Elena", "D": "Eleny", "C": "Elenie", "B": "Elenę", "N": "Eleną", "Ms": "Elenie", "W": "Eleno"},
+                        "Marek": {"M": "Marek", "D": "Marka", "C": "Markowi", "B": "Marka", "N": "Markiem", "Ms": "Marku", "W": "Marku"},
+                    },
+                },
+            },
+            {
+                "stage": "profile_prepass",
+                "payload": {
+                    "profile": {
+                        "character_dossiers": [
+                            {"name": "SpeakerF", "gender": "FEMALE"},
+                            {"name": "Elena", "gender": "FEMALE"},
+                            {"name": "Marek", "gender": "MALE"},
+                        ],
+                        "dramatic_sequences": [
+                            {
+                                "sequence_name": "LakesidePolylogue",
+                                "time_range": "00:00:00 - 00:00:30",
+                                "female_only_scene": False,
+                                "male_only_scene": False,
+                                "topology_type": "POLYLOGUE",
+                                "characters_present": ["SpeakerF", "Elena", "Marek"],
+                            }
+                        ],
+                    }
+                },
+            },
+            *le_recs,
+        ]
+        ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+        return evaluate_episode_e1(events_path=ev_p, pl_path=pl_p, en_path=en_p)
+
+    # Case 1 (FP suppression): explicit verified female name in vocative position -> 0 UNVERIFIED_2P_GENDER (GREEN)
+    res_fem_nom = _run_case(
+        "c1_fem_nom",
+        r"Chwila, Elena, jeszcze\Nnie weszłaś do wody, co?",
+        "Wait, Elena, you haven't gone in the water yet, have you?",
+    )
+    assert not [f for f in res_fem_nom["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
+    assert res_fem_nom["status"] == "GREEN"
+    assert res_fem_nom["exit_code"] == 0
+
+    res_fem_voc = _run_case(
+        "c1_fem_voc",
+        "Eleno! Jeszcze nie weszłaś do wody?",
+        "Elena! Haven't you gone in the water yet?",
+    )
+    assert not [f for f in res_fem_voc["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]
+    assert res_fem_voc["status"] == "GREEN"
+
+    # Case 2 (Contradiction guard): male name vocative + feminine 2P verb -> STILL flagged!
+    res_contra = _run_case(
+        "c2_contra",
+        r"Chwila, Marek, jeszcze\Nnie weszłaś do wody, co?",
+        "Wait, Marek, you haven't gone in the water yet, have you?",
+    )
+    assert len([f for f in res_contra["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]) == 1
+    assert res_contra["status"] == "AMBER-SPOT"
+
+    # Case 3 (Preposition guard): prepositional phrase "z Eleną" is NOT a vocative -> STILL flagged!
+    res_prep = _run_case(
+        "c3_prep",
+        "Rozmawiałeś z Eleną o tym?",
+        "Did you talk with Elena about that?",
+    )
+    assert len([f for f in res_prep["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]) == 1
+
+    res_prep_comma = _run_case(
+        "c3_prep_comma",
+        "Rozmawiałeś, z Eleną, o tym?",
+        "Did you talk, with Elena, about that?",
+    )
+    assert len([f for f in res_prep_comma["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]) == 1
+
+    # Case 4 (Ambiguous shared surname guard): "Kowalski" belongs to both M & F -> STILL flagged!
+    res_ambig = _run_case(
+        "c4_ambig",
+        r"Chwila, Kowalski, jeszcze\Nnie wszedłeś do wody?",
+        "Wait, Kowalski, haven't you gone in the water yet?",
+    )
+    assert len([f for f in res_ambig["amber_flags"] if f.get("code") == "UNVERIFIED_2P_GENDER"]) == 1

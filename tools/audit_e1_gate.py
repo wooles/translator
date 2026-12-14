@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import argparse
 import bisect
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import pysubs2
 
@@ -355,6 +355,32 @@ _EXPLICIT_MASC_VOCATIVE_2P_RE = re.compile(
 _EXPLICIT_FEM_VOCATIVE_2P_RE = re.compile(
     r"\b(?:siostrzyczko|siostro|dziewczynko|córko|córeczko|mamo|mamusiu|matko|babciu|ciociu|kuzynko|królowo|księżniczko|mistrzyni|panienko)\b",
     re.IGNORECASE,
+)
+_VOCATIVE_PREP_PREFIX_RE = re.compile(
+    r"(?:^|\s|[(\[„\"'—–-])(?:z|ze|o|dla|do|od|przez|u|przed|przede|za|nad|nade|pod|pode|na|w|we|po|bez|obok|koło|przeciw|przeciwko|ku|wobec|mimo|według)\s+$",
+    re.IGNORECASE,
+)
+_VOCATIVE_LIST_AFTER_PREP_RE = re.compile(
+    r"(?:^|\s)(?:z|ze|o|dla|do|od|przez|u|przed|przede|za|nad|pod|na|w|po|bez|obok|koło)\s+[A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+,\s+$",
+    re.IGNORECASE,
+)
+_VOCATIVE_HONORIFIC_LEAD_TOKENS = frozenset(
+    {
+        "pan", "pani", "panie", "panna", "panno", "lady", "lord", "lordzie",
+        "mistrzu", "mistrzyni", "książę", "księżniczko", "królu", "królowo",
+        "kapitanie", "doktorze", "profesorze", "generale", "siostro", "bracie",
+        "ciociu", "wujku",
+    }
+)
+_VOCATIVE_START_RE = re.compile(
+    r"(?:^|[.!?…]\s+|^\s*[-–—]\s*|\\N\s*[-–—]?\s*)"
+    r"([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})(?:\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}))?\s*[,!?]"
+)
+_VOCATIVE_MID_RE = re.compile(
+    r",\s*([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})(?:\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}))?\s*[,!?]"
+)
+_VOCATIVE_END_RE = re.compile(
+    r",\s*([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})(?:\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}))?\s*(?:[.!?…]+(?=\s|$)|$)"
 )
 _COURTLY_WASZA_TITLE_RE = re.compile(
     r"\bwasz(?:a|ą|ej|ego|emu|ym|e)\s+"
@@ -864,6 +890,270 @@ def _is_same_participant(
         return False
     return bool(spk_owners & cand_owners)
 
+
+def _vocative_variants_for_token(tok: str, gender: str) -> Set[str]:
+    """Generates Polish vocative/nominative surface variants (lowercase, len >= 3) for a single name token."""
+    t = str(tok or "").strip().lower()
+    if len(t) < 3 or not t.isalpha():
+        return set()
+    forms: Set[str] = {t}
+    if gender == "FEMALE":
+        if t.endswith("a") and len(t) >= 4:
+            stem = t[:-1]
+            forms.add(stem + "o")
+            forms.add(stem + "u")
+    elif gender == "MALE":
+        if t.endswith("ek") and len(t) >= 4:
+            forms.add(t[:-2] + "ku")
+            if t.endswith("iek") and len(t) >= 5:
+                forms.add(t[:-3] + "ćku")
+            forms.add(t + "u")
+        elif t.endswith("ec") and len(t) >= 4:
+            forms.add(t[:-2] + "cu")
+            forms.add(t[:-2] + "cze")
+        elif t.endswith("eł") and len(t) >= 4:
+            forms.add(t[:-2] + "le")
+        elif t.endswith("a") and len(t) >= 4:
+            forms.add(t[:-1] + "o")
+            forms.add(t[:-1] + "u")
+        elif t.endswith(("k", "g", "ch", "h", "cz", "sz", "rz", "dz", "dż", "ż", "c", "ć", "j", "l", "ń", "ś", "ź")):
+            forms.add(t + "u")
+        elif t.endswith("x"):
+            forms.add(t[:-1] + "ksie")
+            forms.add(t + "ie")
+            forms.add(t + "u")
+        elif t.endswith("t"):
+            forms.add(t[:-1] + "cie")
+        elif t.endswith("d"):
+            forms.add(t[:-1] + "dzie")
+        elif t.endswith("r"):
+            forms.add(t + "ze")
+        elif t.endswith("ł"):
+            forms.add(t[:-1] + "le")
+        elif t.endswith(("s", "z", "n", "m", "p", "b", "f", "w")):
+            forms.add(t + "ie")
+            forms.add(t + "u")
+    return {
+        f for f in forms
+        if len(f) >= 3 and f not in _PARTICIPANT_POISON_ALIASES
+    }
+
+
+def _has_matching_bible_name_vocative_2p(
+    pl_clean_no_quotes: str,
+    verb_gender_2p: str,
+    spk_names_u: Sequence[str],
+    bible_records: Dict[str, Any],
+    bible_genders: Dict[str, Tuple[Any, str]],
+    bible_alias_p0_gender: Dict[str, str],
+    profiler_genders: Dict[str, Tuple[Any, str]],
+    declensions_map: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    Standard 14.x-0k-1 (Z1-pure): Checks whether pl_clean_no_quotes contains an explicit
+    punctuation-delimited vocative name/alias with unambiguous verified gender matching
+    verb_gender_2p (excluding current speaker tokens, prepositional objects, and ambiguous surnames).
+    """
+    if not pl_clean_no_quotes or verb_gender_2p not in ("MASCULINE", "FEMININE"):
+        return False
+
+    decl_by_low: Dict[str, Dict[str, Any]] = {}
+    if isinstance(declensions_map, dict):
+        for dk, dv in declensions_map.items():
+            if dk and isinstance(dv, dict):
+                decl_by_low[str(dk).strip().lower()] = dv
+
+    def _is_ignored_composite(raw_k: str) -> bool:
+        if "->" in raw_k or any(sep in raw_k for sep in (";", "&", "+")):
+            return True
+        k_toks = _normalize_participant_name(raw_k).split()
+        if len(k_toks) >= 2 and k_toks[0] in _PARTICIPANT_AGE_PREFIXES:
+            return True
+        if (
+            len(k_toks) >= 2
+            and k_toks[-1] in _PARTICIPANT_KIN_HEADS
+            and ("no" in k_toks[1:-1] or k_toks[0].endswith(("'s", "s'", "’s")))
+        ):
+            return True
+        return False
+
+    entity_tokens: List[Tuple[str, str, Set[str], Set[str]]] = []
+    seen_rec_keys: Set[str] = set()
+
+    for raw_k, rec in (bible_records or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        k_str = str(raw_k or "").strip()
+        k_low = k_str.lower()
+        seen_rec_keys.add(k_low)
+        if not k_str or _is_ignored_composite(k_str):
+            continue
+        ent_cat = str(rec.get("entity_category") or "").strip().upper()
+        if ent_cat and ent_cat != "ANTHROPONYM":
+            continue
+        gen = str(rec.get("gender") or "").strip().upper()
+        if gen not in ("MALE", "FEMALE"):
+            gen = str((bible_genders or {}).get(k_low, (None, ""))[1] or "").strip().upper()
+        if gen not in ("MALE", "FEMALE"):
+            continue
+        has_conf = rec.get("confidence") is not None
+        try:
+            conf_val = float(rec.get("confidence") or 0.0) if has_conf else 1.0
+        except (TypeError, ValueError):
+            conf_val = 0.0
+        prio_val = str(rec.get("priority") or "").strip().upper()
+        is_verified_rec = bool(
+            rec.get("has_verified_gender")
+            or prio_val in ("P0", "P1")
+            or (conf_val >= 0.80 and prio_val != "P2")
+            or ("priority" not in rec and "has_verified_gender" not in rec and conf_val >= 0.80)
+        )
+        if not is_verified_rec:
+            continue
+
+        owner_norm = _normalize_participant_name(str(rec.get("name") or k_str))
+        if not owner_norm:
+            continue
+        base_toks: Set[str] = set()
+        decl_toks: Set[str] = set()
+        raw_surfaces = [k_str, str(rec.get("name") or "").strip()]
+        for al in rec.get("aliases") or []:
+            al_s = str(al or "").strip()
+            if al_s and not _is_ignored_composite(al_s):
+                raw_surfaces.append(al_s)
+        for surf in raw_surfaces:
+            if not surf:
+                continue
+            for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", surf):
+                wl = w.lower()
+                if wl not in _PARTICIPANT_POISON_ALIASES:
+                    base_toks.add(wl)
+            d_ent = decl_by_low.get(surf.lower())
+            if isinstance(d_ent, dict):
+                d_gen = str(d_ent.get("gender") or "").strip().upper()
+                if not d_gen or d_gen == gen:
+                    for case_k in ("M", "W"):
+                        c_val = str(d_ent.get(case_k) or "").strip()
+                        for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", c_val):
+                            wl = w.lower()
+                            if wl not in _PARTICIPANT_POISON_ALIASES:
+                                (base_toks if case_k == "M" else decl_toks).add(wl)
+        if base_toks or decl_toks:
+            entity_tokens.append((owner_norm, gen, base_toks, decl_toks))
+
+    for k_low, (orig_k, bg_gen) in (bible_genders or {}).items():
+        if k_low in seen_rec_keys:
+            continue
+        if bg_gen not in ("MALE", "FEMALE") or _is_ignored_composite(str(orig_k or k_low)):
+            continue
+        owner_norm = _normalize_participant_name(str(orig_k or k_low))
+        b_toks = {
+            w.lower()
+            for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", str(orig_k or k_low))
+            if w.lower() not in _PARTICIPANT_POISON_ALIASES
+        }
+        if owner_norm and b_toks:
+            entity_tokens.append((owner_norm, bg_gen, b_toks, set()))
+
+    for al_low, p0_gen in (bible_alias_p0_gender or {}).items():
+        if p0_gen not in ("MALE", "FEMALE") or _is_ignored_composite(str(al_low or "")):
+            continue
+        owner_norm = _normalize_participant_name(str(al_low or ""))
+        b_toks = {
+            w.lower()
+            for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", str(al_low or ""))
+            if w.lower() not in _PARTICIPANT_POISON_ALIASES
+        }
+        if owner_norm and b_toks:
+            entity_tokens.append((owner_norm, p0_gen, b_toks, set()))
+
+    for p_low, (p_orig, p_gen) in (profiler_genders or {}).items():
+        if p_low in seen_rec_keys or p_gen not in ("MALE", "FEMALE"):
+            continue
+        if _is_ignored_composite(str(p_orig or p_low)):
+            continue
+        owner_norm = _normalize_participant_name(str(p_orig or p_low))
+        b_toks = {
+            w.lower()
+            for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", str(p_orig or p_low))
+            if w.lower() not in _PARTICIPANT_POISON_ALIASES
+        }
+        if owner_norm and b_toks:
+            entity_tokens.append((owner_norm, p_gen, b_toks, set()))
+
+    if not entity_tokens:
+        return False
+
+    base_token_genders: Dict[str, Set[str]] = defaultdict(set)
+    for _owner_n, _gen, _btoks, _dtoks in entity_tokens:
+        for t in (_btoks | _dtoks):
+            base_token_genders[t].add(_gen)
+
+    variant_genders: Dict[str, Set[str]] = defaultdict(set)
+    variant_owners: Dict[str, Set[str]] = defaultdict(set)
+    for _owner_n, _gen, _btoks, _dtoks in entity_tokens:
+        for t in _btoks:
+            if len(base_token_genders.get(t, ())) != 1:
+                continue
+            for vf in _vocative_variants_for_token(t, _gen):
+                variant_genders[vf].add(_gen)
+                variant_owners[vf].add(_owner_n)
+        for dt in _dtoks:
+            if len(base_token_genders.get(dt, ())) != 1:
+                continue
+            variant_genders[dt].add(_gen)
+            variant_owners[dt].add(_owner_n)
+
+    unambig_vocatives: Dict[str, Tuple[str, Set[str]]] = {
+        vf: (next(iter(gs)), variant_owners[vf])
+        for vf, gs in variant_genders.items()
+        if len(gs) == 1
+    }
+    if not unambig_vocatives:
+        return False
+
+    found_genders: Set[str] = set()
+    for pat in (_VOCATIVE_START_RE, _VOCATIVE_MID_RE, _VOCATIVE_END_RE):
+        for m in pat.finditer(pl_clean_no_quotes):
+            tok1 = m.group(1)
+            tok2 = m.group(2)
+            tok1_start = m.start(1)
+            pre_ctx = pl_clean_no_quotes[:tok1_start]
+            if _VOCATIVE_PREP_PREFIX_RE.search(pre_ctx) or _VOCATIVE_LIST_AFTER_PREP_RE.search(pre_ctx):
+                continue
+
+            cand_keys: List[str] = []
+            t1_low = tok1.lower()
+            if tok2 is None:
+                if t1_low in unambig_vocatives:
+                    cand_keys.append(t1_low)
+            else:
+                t2_low = tok2.lower()
+                if t1_low in unambig_vocatives and t2_low in unambig_vocatives:
+                    cand_keys.extend((t1_low, t2_low))
+                elif t1_low in _VOCATIVE_HONORIFIC_LEAD_TOKENS and t2_low in unambig_vocatives:
+                    cand_keys.append(t2_low)
+                elif t1_low in unambig_vocatives and len(base_token_genders.get(t2_low, ())) != 1:
+                    cand_keys.append(t1_low)
+
+            for ck in cand_keys:
+                cand_gen, cand_owners = unambig_vocatives[ck]
+                if spk_names_u and any(
+                    _is_same_participant(spk_n, ow, bible_records)
+                    for spk_n in spk_names_u
+                    for ow in cand_owners
+                ):
+                    continue
+                found_genders.add(cand_gen)
+
+    if len(found_genders) != 1:
+        return False
+    sole_g = next(iter(found_genders))
+    return (
+        (sole_g == "MALE" and verb_gender_2p == "MASCULINE")
+        or (sole_g == "FEMALE" and verb_gender_2p == "FEMININE")
+    )
+
 _HONORIFIC_LEAK_RE = re.compile(
     r"(?:^|[\s„\"'(])([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}-(?:kun|chan|san|sama))\b",
     re.IGNORECASE,
@@ -1266,6 +1556,7 @@ def evaluate_episode_e1(
     profiler_genders: Dict[str, Tuple[str, str]] = {}
     bible_genders: Dict[str, Tuple[str, str]] = {}
     bible_records: Dict[str, Dict[str, Any]] = {}
+    bible_declensions: Dict[str, Any] = {}
     bible_alias_p0_gender: Dict[str, str] = {}
     bible_alias_gender_set: Dict[str, set] = {}
     raw_bible_relations: Dict[str, Any] = {}
@@ -1418,6 +1709,11 @@ def evaluate_episode_e1(
             rels_raw = payload.get("relations") or {}
             if isinstance(rels_raw, dict):
                 raw_bible_relations.update(rels_raw)
+            decls_raw = payload.get("declensions") or {}
+            if isinstance(decls_raw, dict):
+                for _dk, _dv in decls_raw.items():
+                    if _dk and isinstance(_dv, dict):
+                        bible_declensions[str(_dk).strip()] = _dv
         elif stage == "scene_discourse":
             sd_sum = payload.get("episode_scene_genders_summary") or {}
             if "anonymous_ratio" in sd_sum and sd_sum["anonymous_ratio"] is not None:
@@ -2656,6 +2952,17 @@ def evaluate_episode_e1(
                                 (verb_gender_2p == "MASCULINE" and bool(_EXPLICIT_MASC_VOCATIVE_2P_RE.search(pl_clean_no_quotes)))
                                 or (verb_gender_2p == "FEMININE" and bool(_EXPLICIT_FEM_VOCATIVE_2P_RE.search(pl_clean_no_quotes)))
                             )
+                            if not vocative_consistent_2p:
+                                vocative_consistent_2p = _has_matching_bible_name_vocative_2p(
+                                    pl_clean_no_quotes=pl_clean_no_quotes,
+                                    verb_gender_2p=verb_gender_2p,
+                                    spk_names_u=spk_names_u,
+                                    bible_records=bible_records,
+                                    bible_genders=bible_genders,
+                                    bible_alias_p0_gender=bible_alias_p0_gender,
+                                    profiler_genders=profiler_genders,
+                                    declensions_map=bible_declensions,
+                                )
 
                         if not sd_consistent_2p and not local_dyad_consistent and not vocative_consistent_2p:
                             amber_flags.append(
