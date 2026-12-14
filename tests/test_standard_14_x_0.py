@@ -1472,4 +1472,48 @@ def test_b1_3_ssot_unification_and_z1_clean_entity_type():
         assert forbidden_lit not in sm_src.lower()
 
 
+def test_b1_4_sentence_start_rule_and_long_sign_no_18_cpl_column():
+    """B1-4 + P19 0l-1: Sentence-start non-name rule covers pronouns/inflected verbs + long signs avoid 18 CPL columns."""
+    from avt_formatter import _is_sentence_start_non_name
+
+    # Function words and verbal forms at index 0 must not glue to following capitalized proper names
+    assert _is_sentence_start_non_name("Że") is True
+    assert _is_sentence_start_non_name("Tego") is True
+    assert _is_sentence_start_non_name("Mnie") is True
+    assert _is_sentence_start_non_name("Zrobiłem") is True
+    assert _is_sentence_start_non_name("Piotr") is False
+
+    assert _is_proper_name_pair_split(["Że"], ["Piotr", "poszedł"]) is False
+    assert _is_proper_name_pair_split(["Tego"], ["Marek", "nie", "wiedział"]) is False
+    assert _is_proper_name_pair_split(["Mnie"], ["Anna", "pomogła"]) is False
+    assert _is_proper_name_pair_split(["Zrobiłem"], ["Anna", "to", "sam"]) is False
+    assert _is_proper_name_pair_split(["Jan"], ["Kowalski", "przyszedł"]) is True
+
+    # P19 0l-1 (Case 1): 430-char chat block with {\an7} (no \pos) wraps cleanly <= 14 lines (not 24-29 narrow columns)
+    chat_430 = (
+        r"{\an7}"
+        + "To jest przykładowa wiadomość na czacie grupowym po lekcjach szkolnych. "
+        + "Uczniowie ustalają wspólną godzinę powrotu ze spotkania w bibliotece oraz "
+        + "przekazują sobie krótkie przypomnienia dotyczące jutrzejszych zajęć. "
+        + "Każdy uczestnik dopisuje swoje uwagi przed zamknięciem wątku i potwierdza udział, "
+        + "aby nikt nie spóźnił się na poranne przygotowania do szkolnego festiwalu wiosennego "
+        + "oraz koncertu finałowego."
+    )
+    out_chat = split_subtitle_syntactically(chat_430, max_line_len=38, is_ass=True, is_sign=True)
+    chat_lines = out_chat[len(r"{\an7}"):].split(r"\N")
+    assert len(chat_lines) <= 14, f"Expected <= 14 lines for 430-char chat, got {len(chat_lines)}: {chat_lines}"
+
+    # P19 0l-1 (Case 2): 280-char long description with explicit {\an7\pos(232,159)} wraps cleanly <= 10 lines
+    desc_280 = (
+        r"{\an7\pos(232,159)}"
+        + "Krótki opis nowej powieści obyczajowej przedstawiającej losy trojga przyjaciół "
+        + "próbujących pogodzić codzienne obowiązki z pracą w szkolnym klubie literackim, "
+        + "gdzie każde spotkanie przynosi nieoczekiwane rozmowy i ważne decyzje przed nadchodzącymi zawodami."
+    )
+    out_desc = split_subtitle_syntactically(desc_280, max_line_len=38, is_ass=True, is_sign=True)
+    desc_lines = out_desc[len(r"{\an7\pos(232,159)}"):].split(r"\N")
+    assert len(desc_lines) <= 10, f"Expected <= 10 lines for 280-char description, got {len(desc_lines)}: {desc_lines}"
+
+
+
 

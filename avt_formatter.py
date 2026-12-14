@@ -34,16 +34,96 @@ NO_BREAK_AFTER = {
     "i", "a", "że", "bo", "czy", "by", "jak", "gdy", "co", "nie", "lecz", "ale"
 }
 
-# Standard 14.x-0d: Common Polish sentence-initial non-name words (never paired as a proper name at index 0)
+# Standard 14.x-0d / B1-4 (Z1-pure): Closed Polish function words & auxiliaries + inflectional verb guard at index 0
 _SENTENCE_START_NON_NAME_WORDS = frozenset({
-    "nie", "tak", "ale", "czy", "jak", "gdy", "jeśli", "więc", "może",
-    "ten", "ta", "to", "on", "ona", "oni", "my", "wy", "ja", "ty",
-    "gdzie", "kiedy", "dlaczego", "skoro", "chyba", "jednak", "przecież",
-    "wtedy", "potem", "teraz", "zawsze", "nigdy", "właśnie",
-    "proszę", "wybacz", "przepraszam", "dziękuję", "słuchaj", "spójrz",
-    "pamiętaj", "wszyscy", "wszystko", "wiem", "mam", "muszę", "chcę",
-    "jestem", "jesteś", "był", "była", "będzie", "możesz", "musisz", "chcesz",
+    # Spójniki i partykuły
+    "i", "a", "ale", "lecz", "lub", "albo", "czy", "że", "żeby", "aby", "by", "iż",
+    "bo", "ponieważ", "gdyż", "skoro", "jeśli", "jeżeli", "gdy", "gdyby", "choć",
+    "chociaż", "zanim", "dopóki", "więc", "zatem", "toteż", "dlatego", "ani", "niż",
+    "jak", "jakby", "niby", "oby", "niech", "oto", "no", "nie", "tak", "nad", "pod",
+    "przed", "za", "po", "przy", "bez", "dla", "od", "do", "we", "ze", "na", "w", "z", "o", "u",
+    "ku", "przez", "wśród", "pośród", "obok", "koło", "mimo", "wobec", "wbrew", "dzięki",
+    "przeciw", "przeciwko", "między", "pomiędzy", "poza", "podczas", "według", "wskutek",
+    # Zaimki osobowe, zwrotne, wskazujące, dzierżawcze, względne i pytajne (pełne paradygmaty)
+    "ja", "mnie", "mi", "mną", "mię",
+    "ty", "cię", "ciebie", "ci", "tobie", "tobą",
+    "on", "jego", "go", "mu", "jemu", "nim", "niego", "niemu",
+    "ona", "jej", "ją", "niej", "nią",
+    "ono", "my", "nas", "nam", "nami", "wy", "was", "wam", "wami",
+    "oni", "one", "ich", "im", "nich", "nimi",
+    "się", "siebie", "sobie", "sobą",
+    "ten", "ta", "to", "tego", "temu", "tym", "tą", "tę", "tej", "ci", "te", "tych", "tymi",
+    "tamten", "tamta", "tamto", "tamtego", "tamtej", "tamtym", "tamtą", "tamtych",
+    "taki", "taka", "takie", "takiego", "takiej", "takim", "taką", "tacy", "takich", "takimi",
+    "mój", "moja", "moje", "mojego", "mojej", "moją", "moim", "moi", "moich", "moimi",
+    "twój", "twoja", "twoje", "twojego", "twojej", "twoją", "twoim", "twoi", "twoich", "twoimi",
+    "swój", "swoja", "swoje", "swojego", "swojej", "swoją", "swoim", "swoi", "swoich", "swoimi",
+    "nasz", "nasza", "nasze", "naszego", "naszej", "naszą", "naszym", "nasi", "naszych", "naszymi",
+    "wasz", "wasza", "wasze", "waszego", "waszej", "waszą", "waszym", "wasi", "waszych", "waszymi",
+    "kto", "kogo", "komu", "kim", "co", "czego", "czemu", "czym",
+    "ktoś", "kogoś", "komuś", "kimś", "coś", "czegoś", "czemuś", "czymś",
+    "nikt", "nikogo", "nikomu", "nikim", "nic", "niczego", "niczemu", "niczym",
+    "każdy", "każda", "każde", "każdego", "każdej", "każdym", "każdą", "każdyż",
+    "wszyscy", "wszystkie", "wszystkich", "wszystkim", "wszystko", "wszystkiego", "wszystkiemu", "wszystkimi",
+    "sam", "sama", "samo", "samego", "samej", "samym", "samą", "sami", "samych", "samymi",
+    "który", "która", "które", "którego", "której", "którym", "którą", "którzy", "których", "którymi",
+    "jaki", "jaka", "jakie", "jakiego", "jakiej", "jakim", "jaką", "jacy", "jakich", "jakimi",
+    "czyj", "czyja", "czyje", "czyjego", "czyjej", "czyim", "czyją", "czyich",
+    "inny", "inna", "inne", "innego", "innej", "innym", "inną", "inni", "innych", "innymi",
+    "jeden", "jedna", "jedno", "jednego", "jednej", "jednym", "jedną",
+    "dwa", "dwie", "dwóch", "dwaj", "trzy", "trzech", "cztery", "czterech", "pięć", "sześć",
+    "kilka", "kilku", "wiele", "wielu", "parę", "paru", "oba", "obie", "obaj", "obu", "obydwa", "obydwie",
+    # Przysłówki, partykuły dyskursu i czasowniki posiłkowe
+    "gdzie", "kiedy", "dlaczego", "czemu", "dokąd", "skąd", "którędy", "chyba", "może", "jednak",
+    "przecież", "wtedy", "potem", "teraz", "zawsze", "nigdy", "właśnie", "dzisiaj", "dziś",
+    "wczoraj", "jutro", "tutaj", "tu", "tam", "stąd", "zaraz", "nadal", "wciąż", "już", "jeszcze",
+    "tylko", "nawet", "również", "też", "także", "bardzo", "zbyt", "naprawdę", "dokładnie",
+    "oczywiście", "pewnie", "zresztą", "prawie", "niemal", "całkiem", "zupełnie", "trochę", "nieco",
+    "więcej", "mniej", "dużo", "mało", "często", "rzadko", "czasem", "czasami", "wcześniej",
+    "później", "wkrótce", "natychmiast", "razem", "osobno", "lepiej", "gorzej", "dobrze", "źle",
+    "świetnie", "prawda", "serio", "jasne", "dobra", "spoko", "nareszcie", "wreszcie", "niestety",
+    "hej", "och", "uch", "ech", "aha",
+    "jestem", "jesteś", "jest", "jesteśmy", "jesteście", "są",
+    "był", "była", "było", "byli", "były", "będzie", "będę", "będziesz", "będziemy", "będziecie", "będą", "być",
+    "mam", "masz", "ma", "mamy", "macie", "mają", "miał", "miała", "miało", "mieli", "miałem", "miałam",
+    "chcę", "chcesz", "chce", "chcemy", "chcecie", "chcą", "chciał", "chciała", "muszę", "musisz", "musi",
+    "musimy", "muszą", "mogę", "możesz", "możemy", "możecie", "mogą", "mógł", "mogła", "mogłem", "mogłam",
+    "wiem", "wiesz", "wie", "wiemy", "wiecie", "wiedzą", "widzę", "widzisz", "widzi", "widzimy",
+    "słyszę", "słyszysz", "słuchaj", "spójrz", "zobacz", "patrz", "czekaj", "chodź", "proszę", "wybacz",
+    "przepraszam", "dziękuję", "pamiętaj", "stało", "dzieje", "chodzi", "zależy", "brakuje", "wystarczy",
 })
+_SENTENCE_START_VERB_SUFFIX_RE = re.compile(
+    r"(?:łem|łam|łeś|łaś|liśmy|łyśmy|liście|łyście|łbym|łabym|łbyś|łabyś|bym|byś)$"
+)
+_SENTENCE_START_PL_VERB_END_RE = re.compile(
+    r"(?:emy|imy|acie|ecie|ąć|eć|ić|yć)$"
+)
+
+
+def _is_sentence_start_non_name(word: str) -> bool:
+    """
+    Standard B1-4 (Z1-pure): Returns True when a capitalized sentence-initial word
+    belongs to closed Polish function/auxiliary classes or carries unambiguous
+    verbal morphology (-łem/-łam/-łeś/-łaś/-liśmy/-łyśmy/-liście/-łyście/-bym/-byś/
+    -emy/-imy/-acie/-ecie or infinitive -ąć/-eć/-ić/-yć), so it is never glued
+    to an adjacent Title-Case proper name as a single first+last name pair.
+    """
+    w = (word or "").strip().lower()
+    if not w:
+        return False
+    if w in _SENTENCE_START_NON_NAME_WORDS:
+        return True
+    if len(w) >= 4 and _SENTENCE_START_VERB_SUFFIX_RE.search(w):
+        return True
+    if len(w) >= 4 and _SENTENCE_START_PL_VERB_END_RE.search(w):
+        # Require >= 5 chars for ASCII vowel endings (-emy/-imy/-acie/-ecie) to spare short foreign names
+        if w.endswith(("ć",)):
+            return True
+        if len(w) >= 5:
+            return True
+    return False
+
+
 _TITLE_CASE_PROPER_TOKEN_RE = re.compile(r"^[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż'’-]+$")
 _PROPER_SPLIT_PUNCT_END = frozenset(".!?,;:…—–-)]”»")
 
@@ -65,7 +145,7 @@ def _is_proper_name_pair_split(left_words: List[str], right_words: List[str]) ->
     r_tok = r_raw.strip("\"'„”«»()[]").rstrip(".!?,;:…—–-\"'„”«»()[]")
     if not (_TITLE_CASE_PROPER_TOKEN_RE.match(l_tok) and _TITLE_CASE_PROPER_TOKEN_RE.match(r_tok)):
         return False
-    if len(left_words) == 1 and l_tok.lower() in _SENTENCE_START_NON_NAME_WORDS:
+    if len(left_words) == 1 and _is_sentence_start_non_name(l_tok):
         return False
     return True
 
@@ -145,24 +225,28 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             return joined
         return re.sub(r"\n{2,}", "\n", out_str)
 
-    # If event has explicit \pos(x,y)/\move(...) coordinates or side alignment, enforce narrow line limit (max 18 chars)
-    # Standard 14.x-0j-3: centered {\an5} without \pos/\move uses sign width (34 CPL) instead of tight 18 CPL
-    is_tight_pos = (
-        (r"\pos" in ts_prefix)
-        or (r"\move" in ts_prefix)
-        or (
-            r"\an" in ts_prefix
-            and "an8" not in ts_prefix
-            and "an2" not in ts_prefix
-            and "an5" not in ts_prefix
-        )
+    # Standard P19 0l-1 / 14.x-0j-3:
+    # Enforce narrow 18 CPL wrapping ONLY when explicit \pos/\move coordinates exist AND clean text length <= 120.
+    # Pure alignment tags without \pos/\move (e.g. {\an7}, {\an1}, {\an3}, {\an9}) use 34 CPL,
+    # and long multi-sentence blocks (> 120 clean chars, e.g. chats or phone/book descriptions) wrap at <= 38 CPL.
+    raw_clean_len = len(clean_text_for_len(raw_content))
+    has_explicit_pos_or_move = (r"\pos" in ts_prefix) or (r"\move" in ts_prefix)
+    has_side_an = (
+        r"\an" in ts_prefix
+        and "an8" not in ts_prefix
+        and "an2" not in ts_prefix
+        and "an5" not in ts_prefix
     )
-    is_centered_sign = (r"\an5" in ts_prefix) and not is_tight_pos
-    is_positioned_sign = is_tight_pos or is_sign or is_centered_sign
+    is_long_sign_block = raw_clean_len > 120
+    is_tight_pos = has_explicit_pos_or_move and (not is_long_sign_block)
+    is_centered_sign = (r"\an5" in ts_prefix) and not has_explicit_pos_or_move
+    is_positioned_sign = is_tight_pos or is_sign or is_centered_sign or has_side_an
 
     if is_tight_pos:
         max_line_len = min(max_line_len, 18)
-    elif is_sign or is_centered_sign:
+    elif is_long_sign_block and is_positioned_sign:
+        max_line_len = min(max_line_len, 38)
+    elif is_sign or is_centered_sign or has_side_an:
         max_line_len = min(max_line_len, 34)
 
     # 1. PRESERVE EXPLICIT 2-LINE DIVISION & DUAL-SPEAKER DIALOGUES (Filar LVII / Netflix AVT)
