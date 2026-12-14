@@ -1064,3 +1064,92 @@ def test_14x0j_3_avt_formatter_an5_without_pos_uses_34_cpl_two_lines():
     msg_pos = r"{\pos(120,80)\an5}ALARM: ZBIERZMY SIĘ. SZYBKO. BEZ KONTAKTU DO SPOTKANIA."
     out_pos = split_subtitle_syntactically(msg_pos, is_ass=True, is_sign=True)
     assert out_pos.count(r"\N") >= 2, f"Expected tight 18 CPL multi-line wrap for \\pos+\\an5, got: {out_pos}"
+
+
+def test_14x0j_4_gate_downgrades_srt_no_actor_track_to_info_and_keeps_red_for_ass_with_actors(tmp_path):
+    # Case 1: Source track without actor column (converted .srt / empty Name & raw_actor="", anonymous_ratio=1.0)
+    en_srt_ass = tmp_path / "srt_ep.extracted.ass"
+    pl_srt_ass = tmp_path / "srt_ep.pl.ass"
+    ev_srt = tmp_path / "srt_ep_events.jsonl"
+
+    s_en_no_act = pysubs2.SSAFile()
+    s_en_no_act.append(pysubs2.SSAEvent(start=1000, end=3500, style="Default", name="", text="Everything looks calm tonight."))
+    s_en_no_act.save(str(en_srt_ass))
+
+    s_pl_no_act = pysubs2.SSAFile()
+    s_pl_no_act.append(pysubs2.SSAEvent(start=1000, end=3500, style="Default", name="", text="Dzisiejszej nocy wszystko jest spokojne."))
+    s_pl_no_act.save(str(pl_srt_ass))
+
+    srt_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": "source_ep.srt"}, "models": {"f1": "gemini-4-hydrogen"}}},
+        {
+            "stage": "scene_discourse",
+            "payload": {
+                "episode_scene_genders_summary": {"anonymous_ratio": 1.0},
+                "turns": [],
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "actor": "",
+                "raw_actor": "",
+                "en_text": "Everything looks calm tonight.",
+                "linter_pl": "Dzisiejszej nocy wszystko jest spokojne.",
+            },
+        },
+    ]
+    ev_srt.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in srt_records) + "\n", encoding="utf-8")
+
+    res_srt = evaluate_episode_e1(events_path=ev_srt, pl_path=pl_srt_ass, en_path=en_srt_ass)
+    assert res_srt["red_flags"] == []
+    assert res_srt["amber_flags"] == []
+    assert res_srt["status"] == "GREEN"
+    assert res_srt["exit_code"] == 0
+    info_srt = [f for f in res_srt.get("info_flags", []) if f.get("code") == "SRT_NO_ACTOR_TRACK"]
+    assert len(info_srt) == 1
+
+    # Case 2: Source .ass WITH non-empty actors and anonymous_ratio=0.65 -> STILL RED: HIGH_ANONYMOUS_RATIO
+    en_ass = tmp_path / "ass_ep.en.ass"
+    pl_ass = tmp_path / "ass_ep.pl.ass"
+    ev_ass = tmp_path / "ass_ep_events.jsonl"
+
+    s_en_act = pysubs2.SSAFile()
+    s_en_act.append(pysubs2.SSAEvent(start=1000, end=3500, style="Default", name="SpeakerA", text="Everything looks calm tonight."))
+    s_en_act.save(str(en_ass))
+
+    s_pl_act = pysubs2.SSAFile()
+    s_pl_act.append(pysubs2.SSAEvent(start=1000, end=3500, style="Default", name="SpeakerA", text="Dzisiejszej nocy wszystko jest spokojne."))
+    s_pl_act.save(str(pl_ass))
+
+    ass_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_ass)}, "models": {"f1": "gemini-4-hydrogen"}}},
+        {
+            "stage": "scene_discourse",
+            "payload": {
+                "episode_scene_genders_summary": {"anonymous_ratio": 0.65},
+                "turns": [],
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "actor": "SpeakerA",
+                "raw_actor": "SpeakerA",
+                "en_text": "Everything looks calm tonight.",
+                "linter_pl": "Dzisiejszej nocy wszystko jest spokojne.",
+            },
+        },
+    ]
+    ev_ass.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in ass_records) + "\n", encoding="utf-8")
+
+    res_ass = evaluate_episode_e1(events_path=ev_ass, pl_path=pl_ass, en_path=en_ass)
+    high_anon = [f for f in res_ass["red_flags"] if f.get("code") == "HIGH_ANONYMOUS_RATIO"]
+    assert len(high_anon) == 1
+    assert res_ass["status"] == "RED"
+    assert res_ass["exit_code"] == 1
+    assert not [f for f in res_ass.get("info_flags", []) if f.get("code") == "SRT_NO_ACTOR_TRACK"]

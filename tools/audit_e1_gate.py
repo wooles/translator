@@ -1549,9 +1549,33 @@ def evaluate_episode_e1(
                 }
             )
 
-    # RED 4 / AMBER: ANONYMOUS RATIO
+    # RED 4 / AMBER / INFO (Standard 14.x-0j-4): ANONYMOUS RATIO
+    en_has_any_actor = any(bool((getattr(ev_e, "name", "") or "").strip()) for ev_e in en_dialogues)
+    le_has_any_raw_actor = any(bool(str(le.get("raw_actor") or "").strip()) for le in line_evolutions.values())
+    is_srt_source_ext = (
+        en_p.suffix.lower() == ".srt"
+        or cli_init_subs_file.lower().endswith(".srt")
+    )
+    is_no_actor_source_track = (
+        bool(en_dialogues)
+        and not en_has_any_actor
+        and (is_srt_source_ext or (bool(line_evolutions) and not le_has_any_raw_actor))
+    )
     if anonymous_ratio is not None:
-        if anonymous_ratio >= 0.50:
+        if is_no_actor_source_track and anonymous_ratio >= 0.9999:
+            info_flags.append(
+                {
+                    "code": "SRT_NO_ACTOR_TRACK",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"anonymous_ratio={anonymous_ratio:.4f} (source track without actor column)",
+                    "detail": (
+                        f"Source subtitle track has no actor column (anonymous_ratio={anonymous_ratio:.2%}); "
+                        "downgraded from HIGH_ANONYMOUS_RATIO to informational notice."
+                    ),
+                }
+            )
+        elif anonymous_ratio >= 0.50:
             red_flags.append(
                 {
                     "code": "HIGH_ANONYMOUS_RATIO",
