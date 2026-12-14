@@ -1015,3 +1015,37 @@ def test_14x0j_1_profiler_brief_prefers_bible_declensions_and_sanitizes_foreign_
         )
         == "M: Tariq, D: Tariqa, B: Tariq, N: Tariq"
     )
+
+
+def test_14x0j_2_toponym_prep_governance_preserves_directional_accusative_after_na():
+    # Directional accusative after 'na' on ambiguous masculine inanimate heads must stay untouched
+    assert (
+        sanitize_toponymic_preposition_governance("Gracze proszeni są na plac w Strefie Pustkowi.")
+        == "Gracze proszeni są na plac w Strefie Pustkowi."
+    )
+    assert (
+        sanitize_toponymic_preposition_governance("Ruszyli na zamek Północy.")
+        == "Ruszyli na zamek Północy."
+    )
+    assert (
+        sanitize_toponymic_preposition_governance("Weszli na most Wschodni.")
+        == "Weszli na most Wschodni."
+    )
+
+    # Unambiguous prepositions ('do', 'w', 'z') must continue to inflect nominative-frozen head nouns
+    assert (
+        sanitize_toponymic_preposition_governance("Weszli do zamek Północy.")
+        == "Weszli do zamku Północy."
+    )
+    assert (
+        sanitize_toponymic_preposition_governance("Weszli do plac Północy.")
+        == "Weszli do placu Północy."
+    )
+    assert (
+        sanitize_toponymic_preposition_governance("W las Północy.")
+        == "W lesie Północy."
+    )
+    assert (
+        sanitize_toponymic_preposition_governance("Wyszli z zamek Północy.")
+        == "Wyszli z zamku Północy."
+    )

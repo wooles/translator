@@ -3185,6 +3185,11 @@ _PREPS_GEN = {"do", "od", "z", "ze", "dla", "bez", "u", "koło", "obok", "blisko
 _PREPS_LOC = {"w", "we", "na", "po", "o", "przy"}
 _PREPS_INST = {"za", "pod", "pode", "nad", "nade", "przed", "przede", "między", "pomiędzy", "poza"}
 _PREPS_DAT = {"dzięki", "przeciw", "przeciwko", "ku", "wbrew"}
+# Standard 14.x-0j-2 (Z1-pure): Masculine inanimate head nouns whose accusative == nominative after directional 'na'
+_NA_ACCUSATIVE_AMBIGUOUS_HEADS = frozenset({
+    "plac", "zamek", "most", "rynek", "dach", "dwór", "szczyt",
+    "dziedziniec", "taras", "stadion", "peron", "pokład", "korytarz",
+})
 _ALL_TOPONYM_PREPS = _PREPS_GEN | _PREPS_LOC | _PREPS_INST | _PREPS_DAT
 _PREP_PAT = "|".join(sorted(_ALL_TOPONYM_PREPS, key=len, reverse=True))
 _HEAD_PAT = "|".join([k.capitalize() for k in TOPONYMIC_INSTITUTION_HEAD_NOUNS])
@@ -3207,6 +3212,8 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
         rest = m.group(3)
         prep_l = prep.lower()
         head_l = head.lower()
+        if prep_l == "na" and head_l in _NA_ACCUSATIVE_AMBIGUOUS_HEADS:
+            return m.group(0)
         d = KNOWN_HEAD_NOUN_DECLENSIONS.get(head_l)
         if not d:
             return m.group(0)
