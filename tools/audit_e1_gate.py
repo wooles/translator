@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from collections import Counter
 import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import pysubs2
 
@@ -261,6 +262,80 @@ _CORRUPTED_N_VOWEL_PREFIX_RE = re.compile(
 _CORRUPTED_N_MIDSENTENCE_FALLBACK_RE = re.compile(
     r"(?<=[a-ząćęłńóśźż,]\s)(N([aeiouyóąę][a-ząćęłńóśźż]{3,}))\b"
 )
+# Standard 14.x-0i (B4): Z1-pure Path-2 filters for legitimate Polish N-words and vowel-initial Polish stems
+_PL_VALID_CAP_N_WORD_RE = re.compile(
+    r"^N(?:"
+    r"ie|aj|ad|a[bcdfghjklłmnprsśtwzźż]|auk|auc|"
+    r"ow(?:[yaeiąo]\b|ej\b|ego\b|emu\b|ym\b|ymi\b|ych\b|oś|ocz|in|ic|el|or|ot|sz|o[bcdfghjklłmnprsśtwzźż])|"
+    r"oc(?:$|y\b|ą\b|e\b|ach\b|ami\b|om\b|n|leg|ow)|"
+    r"asz|ikt|ic|igd|awet|atomiast|iestety|atural|auczyc|ajwyż|ajlep|ajpierw|ieśmiertel"
+    r")"
+)
+_PROPER_NAME_INTRO_RE = re.compile(
+    r"\b(?:pan|pani|panie|pana|panu|panią|lord|lorda|lordzie|lady|książę|księcia|"
+    r"król|króla|mistrz|mistrza|kapitan|kapitana|doktor|doktora|profesor|profesora|"
+    r"generał|generała|sierżant|sierżanta|klan|klanu|ród|rodu|wyspa|wyspy|"
+    r"miasto|miasta|wioska|wioski|szkoła|szkoły|królestwo|królestwa|imperium)\s+$",
+    re.IGNORECASE,
+)
+_PL_VOWEL_COMMON_STEM_RE = re.compile(
+    r"^(?:"
+    r"obchodz|obec|obiec|obok|obraz|obron|obudz|obywat|obowiąz|obaw|"
+    r"odwroc|odwróc|odpow|odsz|oddal|odda|odkry|odkąd|odmów|odmow|odnos|odniós|odnios|odpocz|odpus|odraz|odrzuc|odzysk|odby|"
+    r"oglad|ogląd|ogrom|ogn[iu]|ogień|ogien|ogrod|ogród|ogłos|oglos|"
+    r"okaz|okoł|okol|okrop|okres|okrut|okrad|okry|"
+    r"opow|oprócz|oprocz|opus|opiek|opier|opar|opóźn|opozn|"
+    r"ostat|osob|osób|ostrz|oszuk|oskarż|oskarz|osłon|oslon|osiąg|osiag|oszal|"
+    r"otworz|otwórz|otwart|otocz|otóż|otoz|otrzy|"
+    r"oznacz|oznajm|ozdob|"
+    r"oczyw|oczek|ochron|ocen|oczach|oczami|oczu|oczom|"
+    r"oficjal|ofiar|"
+    r"ojc|ojcz|"
+    r"olbrzym|"
+    r"omów|omow|omal|omij|"
+    r"oraz|organiz|"
+    r"owszem|owoc|"
+    r"ośmiel|oświadcz|oswiadcz|"
+    r"uciek|uciecz|uczuc|uczni|uczen|uczeń|uczciw|uczy|"
+    r"uda[łjwn]|uderz|udział|udzial|udziel|udowod|"
+    r"ufam|ufać|ufac|ufaj|"
+    r"ujrz|ujawn|ujm|"
+    r"ukry|ukaz|ukończ|ukoncz|ukrad|układ|uklad|"
+    r"ulic|ulg|ulub|"
+    r"umie|umar|umrz|umysł|umysl|umow|umów|umy[łstćj]|"
+    r"unios|uniós|unik|unos|unies|unicest|"
+    r"upad|upewn|upart|uprzejm|upłyn|uplyn|upraw|upoko|"
+    r"urat|urodz|urok|urząd|urzad|uruchom|urw|"
+    r"usłysz|uslysz|uspok|usiad|usiąd|usun|usuń|ustal|ustąp|ustap|ustrze|"
+    r"utrac|utrzym|utkn|utworz|utwórz|"
+    r"uważ|uwaz|uwierz|uwag|uwoln|uwielb|"
+    r"uzna|uzysk|uzbroj|"
+    r"używ|uzyw|uży[łjtc]|uśmiech|usmiech|"
+    r"idzi|idą|idę|inaczej|inn(?:ych|ego|emu|ym|ymi|ej|a|e|i|y|ą)$|informac|interes|istni|istot|"
+    r"absolut|akurat|albo|ależ|alez|"
+    r"ekip|ekran|element|emocj|energ|epok|etap"
+    r")[a-ząćęłńóśźż]*$"
+)
+# Standard 14.x-0i (B5): Z1-pure English function/auxiliary signal words & romaji/stutter guards for EN_LEAK
+_EN_LEAK_SIGNAL_WORD_RE = re.compile(
+    r"\b(?:"
+    r"the|is|are|was|were|have|has|had|will|would|should|could|can|cannot|"
+    r"don['’]t|doesn['’]t|didn['’]t|won['’]t|can['’]t|"
+    r"you|your|you['’]re|they|their|we|our|this|that|these|those|"
+    r"with|from|about|what|when|where|why|how|who|which|because|"
+    r"going|want|need|know|think|just|here|there|not|but|for|and|"
+    r"all|out|back|let|get|make|come|take|give|see|look|say|said|"
+    r"tell|told|please|sorry|thank|thanks|really|never|always|"
+    r"something|nothing|everything|someone|everyone|still|even|"
+    r"before|after|into|over|under|only|much|many|more|most|very|"
+    r"been|being|doing|done|must|might|may"
+    r")\b",
+    re.IGNORECASE,
+)
+_ROMAJI_PROPER_CONNECTORS = frozenset({
+    "no", "ni", "wa", "ga", "wo", "de", "to", "san", "kun", "chan", "sama", "senpai",
+})
+_STUTTER_PROPER_TOKEN_RE = re.compile(r"^(?:[A-Z]-)+[A-Z][a-z]+(?:-[a-z]+)?$")
 _BROKEN_ASS_TAG_BOTH_RE = re.compile(
     r"\b([ib][01][a-ząćęłńóśźż]{2,}[ib][01])\b",
     re.IGNORECASE,
@@ -492,8 +567,9 @@ def _has_corrupted_double_backslash_n(
     known_names_lower: Optional[set] = None,
     en_ref: str = "",
     le_entry: Optional[Dict[str, Any]] = None,
+    episode_bare_cap_n_words: Optional[set] = None,
 ) -> bool:
-    """Detects corrupted mid-sentence \\NN + lowercase while allowing legitimate \\N before capitalized N-words confirmed by le_entry and known names."""
+    """Detects corrupted mid-sentence \\NN + lowercase while allowing legitimate \\N before capitalized N-words confirmed by le_entry, Polish N-prefixes, and known/recurring names."""
     if not no_tags or r"\NN" not in no_tags:
         return False
     names_set = known_names_lower or set()
@@ -518,6 +594,11 @@ def _has_corrupted_double_backslash_n(
             continue
         if en_low and re.search(rf"\b{re.escape(cand_word)}\b", en_low):
             continue
+        if not has_le_ref:
+            if _PL_VALID_CAP_N_WORD_RE.match(full_n_word):
+                continue
+            if episode_bare_cap_n_words and full_n_word in episode_bare_cap_n_words:
+                continue
         return True
     return False
 
@@ -527,12 +608,13 @@ def _find_corrupted_n_prefix_token(
     le_entry: Optional[Dict[str, Any]],
     known_names_lower: Optional[set] = None,
     en_ref: str = "",
+    episode_cap_n_counts: Optional[Counter] = None,
 ) -> Optional[str]:
     """
-    Standard 13.x-8c: Detects corrupted post-EQG N+vowel token prefixes.
+    Standard 13.x-8c + 14.x-0i (B4): Detects corrupted post-EQG N+vowel token prefixes.
     Path 1 compares against le_entry ('linter_pl', 'phase2_pl', 'phase1_pl') for 100% precision.
-    Path 2 fallback (when le_ref unavailable) flags mid-sentence N+vowel tokens after lowercase/comma+space,
-    skipping known character names and words present in en_ref.
+    Path 2 fallback (when le_ref unavailable) filters productive Polish N-words, recurring episode names,
+    proper-name introducers, and requires a real Polish vowel-initial common stem after stripping 'N'.
     """
     if not no_tags or "N" not in no_tags:
         return None
@@ -554,13 +636,80 @@ def _find_corrupted_n_prefix_token(
     en_low = str(en_ref or "").lower()
     for m in _CORRUPTED_N_MIDSENTENCE_FALLBACK_RE.finditer(no_tags):
         full_tok = m.group(1)
+        stem = m.group(2)
         tok_low = full_tok.lower()
         if tok_low in names_set:
             continue
         if en_low and re.search(rf"\b{re.escape(tok_low)}\b", en_low):
             continue
+        if _PL_VALID_CAP_N_WORD_RE.match(full_tok):
+            continue
+        if episode_cap_n_counts and episode_cap_n_counts.get(full_tok, 0) >= 2:
+            continue
+        if _PROPER_NAME_INTRO_RE.search(no_tags[: m.start()]):
+            continue
+        if not _PL_VOWEL_COMMON_STEM_RE.match(stem):
+            continue
         return full_tok
     return None
+
+
+def _normalize_catchphrase_key(raw_phrase: Any) -> str:
+    norm_p = re.sub(r"\s+", " ", str(raw_phrase or "").strip().lower())
+    return re.sub(r"[.!?…,:;\"'„”]+$", "", norm_p).strip()
+
+
+def _is_en_leak_candidate(
+    pl_pure: str,
+    en_pure: str,
+    locked_verbatim_catchphrases: Optional[Sequence[str]] = None,
+) -> bool:
+    """
+    Standard 12.3.1a + 14.x-0e + 14.x-0i (B5): Strict untranslated English sentence detector.
+    Requires exact equality (len >= 15, >= 3 ASCII words, no Polish diacritics), excludes pure
+    Title-Case proper nouns (including romaji connectors & stuttered prefixes) and locked
+    verbatim catchphrases, and requires at least one English function/auxiliary signal word.
+    """
+    if not pl_pure or not en_pure:
+        return False
+    if (
+        len(pl_pure) < 15
+        or pl_pure.strip().lower() != en_pure.strip().lower()
+        or _POLISH_DIACRITIC_RE.search(pl_pure)
+    ):
+        return False
+    en_leak_alpha = re.findall(r"[A-Za-z]+", pl_pure)
+    if len(en_leak_alpha) < 3:
+        return False
+
+    raw_tokens = re.findall(r"[A-Za-z]+(?:-[A-Za-z]+)*", pl_pure)
+
+    def _is_proper_or_romaji_token(tok: str) -> bool:
+        if tok.lower() in _ROMAJI_PROPER_CONNECTORS:
+            return True
+        if _STUTTER_PROPER_TOKEN_RE.match(tok):
+            return True
+        parts = tok.split("-")
+        return all(
+            (p.lower() in _ROMAJI_PROPER_CONNECTORS)
+            or (len(p) >= 2 and p[0].isupper() and any(c.islower() for c in p[1:]))
+            for p in parts
+        )
+
+    if raw_tokens and all(_is_proper_or_romaji_token(t) for t in raw_tokens):
+        return False
+
+    if locked_verbatim_catchphrases:
+        pl_cp_norm = _normalize_catchphrase_key(pl_pure)
+        if pl_cp_norm and any(
+            pl_cp_norm == cp
+            or (len(pl_cp_norm) >= 12 and pl_cp_norm in cp)
+            or (len(cp) >= 12 and cp in pl_cp_norm)
+            for cp in locked_verbatim_catchphrases
+        ):
+            return False
+
+    return bool(_EN_LEAK_SIGNAL_WORD_RE.search(pl_pure))
 
 
 def _find_broken_ass_tag_token(no_tags: str, en_ref: str = "") -> Optional[str]:
@@ -1122,10 +1271,6 @@ def evaluate_episode_e1(
     raw_bible_relations: Dict[str, Any] = {}
     dramatic_sequences: List[Dict[str, Any]] = []
     locked_verbatim_catchphrases: set = set()
-
-    def _normalize_catchphrase_key(raw_phrase: Any) -> str:
-        norm_p = re.sub(r"\s+", " ", str(raw_phrase or "").strip().lower())
-        return re.sub(r"[.!?…,:;\"'„”]+$", "", norm_p).strip()
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
     cli_keep_honorifics: Optional[bool] = None
@@ -1818,13 +1963,22 @@ def evaluate_episode_e1(
     # OBS-48 (Standard 12.3.2): Check vector drawing integrity BEFORE sign/song skipping
     red_flags.extend(_check_vector_drawing_integrity(pl_dialogues, en_dialogues))
 
-    # Known character single-token names for \NN proper-noun disambiguation (13.x-6b)
+    # Known character single-token names for \NN proper-noun disambiguation (13.x-6b + 14.x-0i B4)
     known_char_tokens_lower: set = set()
     for _k_src in (bible_genders.keys(), bible_alias_p0_gender.keys(), profiler_genders.keys()):
         for _kn in _k_src:
             for _kt in str(_kn or "").strip().lower().split():
                 if _kt:
                     known_char_tokens_lower.add(_kt)
+
+    episode_cap_n_counts: Counter = Counter()
+    episode_bare_cap_n_words: set = set()
+    for _ev_n in pl_dialogues:
+        _nt_n = _strip_ass_blocks(_ev_n.text or "")
+        for _mn in re.finditer(r"(?<!\\N)(?<!\\n)\b(N[a-ząćęłńóśźż]{2,})\b", _nt_n):
+            _w_n = _mn.group(1)
+            episode_cap_n_counts[_w_n] += 1
+            episode_bare_cap_n_words.add(_w_n)
 
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):
@@ -1913,6 +2067,7 @@ def evaluate_episode_e1(
                     known_names_lower=known_char_tokens_lower,
                     en_ref=en_hint_bs,
                     le_entry=le_entry,
+                    episode_bare_cap_n_words=episode_bare_cap_n_words,
                 )
             ):
                 red_flags.append(
@@ -1924,12 +2079,13 @@ def evaluate_episode_e1(
                         "detail": f"Stray backslash or broken escaped tag in ASS#{ass_idx}.",
                     }
                 )
-            # RED (Standard 13.x-8c): CORRUPTED_N_PREFIX (post-EQG N+vowel prefix corruption)
+            # RED (Standard 13.x-8c + 14.x-0i B4): CORRUPTED_N_PREFIX (post-EQG N+vowel prefix corruption)
             corrupted_n_tok = _find_corrupted_n_prefix_token(
                 no_tags,
                 le_entry,
                 known_names_lower=known_char_tokens_lower,
                 en_ref=en_hint_bs,
+                episode_cap_n_counts=episode_cap_n_counts,
             )
             if corrupted_n_tok:
                 red_flags.append(
@@ -2000,35 +2156,17 @@ def evaluate_episode_e1(
                     }
                 )
 
-            # Rule 4c (12.3.1a): EN_LEAK (RED) — strict untranslated English sentence guard
-            if (
-                len(pl_pure_for_red) >= 15
-                and pl_pure_for_red.strip().lower() == en_pure_for_red.strip().lower()
-                and not _POLISH_DIACRITIC_RE.search(pl_pure_for_red)
-            ):
-                en_leak_alpha = re.findall(r"[A-Za-z]+", pl_pure_for_red)
-                # Exclude sequences consisting solely of Title-Case proper nouns (e.g. "Marcus, Elena, Aurelia!")
-                is_pure_proper_names = bool(en_leak_alpha) and all(
-                    w[0].isupper() and any(c.islower() for c in w[1:])
-                    for w in en_leak_alpha
+            # Rule 4c (12.3.1a + 14.x-0i B5): EN_LEAK (RED) — strict untranslated English sentence guard
+            if _is_en_leak_candidate(pl_pure_for_red, en_pure_for_red, locked_verbatim_catchphrases):
+                red_flags.append(
+                    {
+                        "code": "EN_LEAK",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": _snippet(pl_pure_for_red, 90),
+                        "detail": f"Untranslated English sentence leaked to dialogue ASS#{ass_idx}.",
+                    }
                 )
-                pl_cp_norm = _normalize_catchphrase_key(pl_pure_for_red)
-                is_locked_catchphrase = bool(pl_cp_norm) and any(
-                    pl_cp_norm == cp
-                    or (len(pl_cp_norm) >= 12 and pl_cp_norm in cp)
-                    or (len(cp) >= 12 and cp in pl_cp_norm)
-                    for cp in locked_verbatim_catchphrases
-                )
-                if len(en_leak_alpha) >= 3 and not is_pure_proper_names and not is_locked_catchphrase:
-                    red_flags.append(
-                        {
-                            "code": "EN_LEAK",
-                            "line_id": lid,
-                            "ass_idx": ass_idx,
-                            "snippet": _snippet(pl_pure_for_red, 90),
-                            "detail": f"Untranslated English sentence leaked to dialogue ASS#{ass_idx}.",
-                        }
-                    )
 
         # Dialogue-only AMBER: LOWERCASE_AFTER_SENTENCE_END (with bottom/top track & speaker continuity, + B2 ellipsis gap + K10 Italics->Default)
         actor = str((le_entry.get("actor") if le_entry else None) or getattr(ev, "name", "") or "").strip()

@@ -15,7 +15,13 @@ _TOOLS_DIR = str(Path(__file__).resolve().parent.parent / "tools")
 if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
-from audit_e1_gate import _PL_FORMAL_TV_RE, _PL_INFORMAL_TV_RE, evaluate_episode_e1
+from audit_e1_gate import (
+    _PL_FORMAL_TV_RE,
+    _PL_INFORMAL_TV_RE,
+    _find_corrupted_n_prefix_token,
+    _has_corrupted_double_backslash_n,
+    evaluate_episode_e1,
+)
 from avt_formatter import _is_proper_name_pair_split, split_subtitle_syntactically
 from series_memory import (
     EntityCategory,
@@ -840,3 +846,77 @@ def test_14x0i_b3_avt_formatter_cleans_space_before_tag_newline_and_balances_cpl
     parts_90 = out_90.split(r"\N")
     assert len(parts_90) == 2
     assert max(len(p) for p in parts_90) <= 48, f"Expected balanced min-max split, got: {parts_90}"
+
+
+def test_14x0i_b4_e1_gate_n_prefix_and_double_nn_path2_zero_fp_and_preserves_real_corruptions():
+    # Path 2 (no le_ref): valid Polish capitalized N-words and synthetic foreign proper names -> 0 FP
+    for clean_line in (
+        "Ten wielki wojownik Nieśmiertelny przetrwał wszystko.",
+        "Sługa Najwyższego władcy wszedł do sali.",
+        "Spotkałem dawnych przyjaciół Nokkurabo w lesie.",
+        "Zupełnie jak Nihemo w tamtym tygodniu.",
+        "Dzień dobry, panie Narokawa.",
+    ):
+        assert _find_corrupted_n_prefix_token(clean_line, le_entry=None) is None, f"Unexpected FP on: {clean_line}"
+
+    # Path 2 (no le_ref): real post-EQG N+vowel corruptions MUST still be detected
+    assert _find_corrupted_n_prefix_token("W klasie wszyscy Nobchodzą się ze mną ostrożnie.", le_entry=None) == "Nobchodzą"
+    assert _find_corrupted_n_prefix_token("W końcu Nuciekł za mur miasta.", le_entry=None) == "Nuciekł"
+    assert _find_corrupted_n_prefix_token("A więc, Nostatecznie wygraliśmy starcie.", le_entry=None) == "Nostatecznie"
+
+    # Path 2 \NN (no le_ref): legitimate Polish N-words & recurring episode names -> 0 FP
+    assert _has_corrupted_double_backslash_n(r"Proszę\NNacisnąć czerwony przycisk.", le_entry=None) is False
+    assert _has_corrupted_double_backslash_n(r"Wojownik\NNieśmiertelny powstał.", le_entry=None) is False
+    assert (
+        _has_corrupted_double_backslash_n(
+            r"Rozmawiał z\NNoriko wczoraj.",
+            le_entry=None,
+            episode_bare_cap_n_words={"Noriko"},
+        )
+        is False
+    )
+    # Real corrupted \NNuniosły MUST still be caught without le_ref
+    assert _has_corrupted_double_backslash_n(r"Rwące wody\NNuniosły łódź.", le_entry=None) is True
+
+
+def test_14x0i_b5_e1_gate_en_leak_requires_en_signal_word_and_allows_romaji_stutter_foreign(tmp_path):
+    en_path = tmp_path / "b5_en_leak.en.ass"
+    pl_path = tmp_path / "b5_en_leak.pl.ass"
+    ev_path = tmp_path / "b5_en_leak_events.jsonl"
+
+    lines = [
+        ("La la la la la la...", "La la la la la la..."),
+        ("Eins, zwei, drei!", "Eins, zwei, drei!"),
+        ("Das stärkste Gefängnis!", "Das stärkste Gefängnis!"),
+        ("Kagami no Magatama.", "Kagami no Magatama."),
+        ("A-Akira Takahashi.", "A-Akira Takahashi."),
+        ("I cannot believe you did that right now.", "I cannot believe you did that right now."),
+    ]
+    s_en = pysubs2.SSAFile()
+    s_pl = pysubs2.SSAFile()
+    records = [{"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_path)}, "models": {"f1": "gemini-4-hydrogen"}}}]
+    for idx, (en_t, pl_t) in enumerate(lines):
+        st, en = 1000 + idx * 3000, 3500 + idx * 3000
+        s_en.append(pysubs2.SSAEvent(start=st, end=en, style="Default", name="SpeakerA", text=en_t))
+        s_pl.append(pysubs2.SSAEvent(start=st, end=en, style="Default", name="SpeakerA", text=pl_t))
+        records.append(
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": idx,
+                    "start_ms": st,
+                    "actor": "SpeakerA",
+                    "en_text": en_t,
+                    "linter_pl": pl_t,
+                },
+            }
+        )
+    s_en.save(str(en_path))
+    s_pl.save(str(pl_path))
+    ev_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8")
+
+    res = evaluate_episode_e1(events_path=ev_path, pl_path=pl_path, en_path=en_path)
+    en_leaks = [f for f in res["red_flags"] if f.get("code") == "EN_LEAK"]
+    assert len(en_leaks) == 1
+    assert en_leaks[0]["ass_idx"] == 6
+    assert "cannot believe" in en_leaks[0]["snippet"]
