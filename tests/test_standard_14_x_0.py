@@ -805,3 +805,38 @@ def test_14x0i_b1_b2_style_matrix_signs_pos_move_and_compact_karaoke_styles():
     assert report.event_roles[15] != EventRole.SONG_LYRICS
     assert report.event_roles[16] != EventRole.SONG_LYRICS
     assert report.event_roles[17] != EventRole.SONG_LYRICS
+
+
+def test_14x0i_b3_avt_formatter_cleans_space_before_tag_newline_and_balances_cpl():
+    # 1. Space before ASS tag block preceding \N must be stripped while preserving spaces inside tags
+    out_tag = split_subtitle_syntactically(
+        r"{\i1}Pierwsza część zdania {\i0}\N{\i1}druga część zdania.{\i0}",
+        max_line_len=42,
+        is_ass=True,
+    )
+    assert r" {\i0}\N" not in out_tag
+    assert r"{\i0}\N{\i1}" in out_tag
+
+    out_font_space = split_subtitle_syntactically(
+        r"Pierwszy wiersz {\fnTimes New Roman}\NDrugi wiersz tutaj.",
+        max_line_len=42,
+        is_ass=True,
+    )
+    assert r" {\fnTimes New Roman}\N" not in out_font_space
+    assert r"{\fnTimes New Roman}\N" in out_font_space
+
+    # 2. 78-char sentence with an early comma must NOT split 25/52 overflow; stays <= 42 CPL per line
+    sent_78 = "Skoro już tu przyszliśmy, możemy spokojnie obejrzeć cały stary dwór wieczorem."
+    assert len(sent_78) == 78
+    out_78 = split_subtitle_syntactically(sent_78, max_line_len=42, is_ass=True)
+    parts_78 = out_78.split(r"\N")
+    assert len(parts_78) == 2
+    assert max(len(p) for p in parts_78) <= 42, f"Unexpected CPL overflow: {parts_78}"
+
+    # 3. 90-char sentence where no <= 42 split exists -> best_min_max_idx prevents lopsided 17/72 overflow
+    sent_90 = "Naprawdę sądzisz, że zwykły człowiek zdołałby samodzielnie przygotować skomplikowany plan?"
+    assert len(sent_90) > 84
+    out_90 = split_subtitle_syntactically(sent_90, max_line_len=42, is_ass=True)
+    parts_90 = out_90.split(r"\N")
+    assert len(parts_90) == 2
+    assert max(len(p) for p in parts_90) <= 48, f"Expected balanced min-max split, got: {parts_90}"

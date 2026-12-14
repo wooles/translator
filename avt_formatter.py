@@ -140,7 +140,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                         seg,
                     )
                 segs[idx_s] = seg
-            return "".join(segs)
+            joined = "".join(segs)
+            joined = re.sub(r"[ \t]+((?:\{[^}]*\})+\\N)", r"\1", joined)
+            return joined
         return re.sub(r"\n{2,}", "\n", out_str)
 
     # If event has explicit \pos(x,y)/\move(...) coordinates or side alignment, enforce narrow line limit (max 18 chars)
@@ -177,7 +179,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 clean_p0 = re.sub(r"^[-–—]\s*", "", clean_p0).strip()
                 clean_p1 = re.sub(r"^[-–—]\s*", "", clean_p1).strip()
                 eff_p0_tag = tags0 if tags0 else ts_prefix
-                return f"{eff_p0_tag}- {clean_p0}{sep}{tags1}- {clean_p1}"
+                return _finalize_split(f"{eff_p0_tag}- {clean_p0}{sep}{tags1}- {clean_p1}")
 
             clean_e0 = clean_text_for_len(existing_parts[0])
             clean_e1 = clean_text_for_len(existing_parts[1])
@@ -213,7 +215,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
         tags_p2 = tags_p2_m.group(1) if tags_p2_m else ""
         clean_p2 = (tags_p2_m.group(2) if tags_p2_m else p2_raw).strip()
         clean_p2 = re.sub(r"^[-–—]\s*", "", clean_p2).strip()
-        return f"{ts_prefix}- {p1}{sep}{tags_p2}- {clean_p2}"
+        return _finalize_split(f"{ts_prefix}- {p1}{sep}{tags_p2}- {clean_p2}")
 
     # Normalize existing line breaks into single space to reconstruct clean 2-line break
     normalized_content = re.sub(r"\\N|\\n|\n", " ", raw_content)
@@ -333,6 +335,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     best_score = -999999.0
     best_le42_idx = -1
     best_le42_score = -999999.0
+    best_min_max_idx = -1
+    best_min_max_len = 999999
+    best_min_max_score = -999999.0
     cpl_hard_ceiling = max(42, max_line_len) if (not is_positioned_sign and max_line_len >= 38) else max_line_len
 
     total_clean_len = len(clean_full)
@@ -350,11 +355,11 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
         score = 0.0
 
-        # Penalties for exceeding max line length
+        # Penalties for exceeding max line length (Standard 14.x-0i B3: 150.0/char for dialogue)
         if len_left > max_line_len:
-            score -= (len_left - max_line_len) * (200.0 if is_positioned_sign else 35.0)
+            score -= (len_left - max_line_len) * (200.0 if is_positioned_sign else 150.0)
         if len_right > max_line_len:
-            score -= (len_right - max_line_len) * (200.0 if is_positioned_sign else 35.0)
+            score -= (len_right - max_line_len) * (200.0 if is_positioned_sign else 150.0)
 
         last_word_left = re.sub(r"[^\w]", "", left_words[-1].lower())
         first_word_right = re.sub(r"[^\w]", "", right_words[0].lower())
@@ -408,12 +413,22 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             if score > best_le42_score:
                 best_le42_score = score
                 best_le42_idx = i
+        if has_no_orphan_break and (is_positioned_sign or not _is_proper_name_pair_split(left_words, right_words)):
+            cand_max_len = max(len_left, len_right)
+            if cand_max_len < best_min_max_len or (cand_max_len == best_min_max_len and score > best_min_max_score):
+                best_min_max_len = cand_max_len
+                best_min_max_score = score
+                best_min_max_idx = i
 
     if best_split_idx != -1:
         win_left_len = len(clean_text_for_len(" ".join(words[:best_split_idx])))
         win_right_len = len(clean_text_for_len(" ".join(words[best_split_idx:])))
-        if max(win_left_len, win_right_len) > cpl_hard_ceiling and best_le42_idx != -1:
-            best_split_idx = best_le42_idx
+        win_max_len = max(win_left_len, win_right_len)
+        if win_max_len > cpl_hard_ceiling:
+            if best_le42_idx != -1:
+                best_split_idx = best_le42_idx
+            elif best_min_max_idx != -1 and best_min_max_len <= win_max_len - 2:
+                best_split_idx = best_min_max_idx
         line1 = " ".join(words[:best_split_idx]).strip()
         line2 = " ".join(words[best_split_idx:]).strip()
         return _finalize_split(f"{ts_prefix}{line1}{sep}{line2}")
