@@ -4614,34 +4614,46 @@ DESCRIPTOR_STEM_GROUPS: Tuple[str, ...] = (
 )
 
 
+def _cap_initial_alternatives(stem_group: str) -> str:
+    alts: List[str] = []
+    for alt in stem_group.split("|"):
+        if alt:
+            alts.append(f"[{alt[0].upper()}{alt[0].lower()}]{alt[1:]}")
+    return "|".join(alts)
+
+
+_DESCRIPTOR_INITIAL_CAP_GROUPS: Tuple[str, ...] = tuple(
+    _cap_initial_alternatives(grp) for grp in DESCRIPTOR_STEM_GROUPS
+)
+_DESCRIPTOR_STUTTER_RE = re.compile(
+    rf"\b((?:{'|'.join(_DESCRIPTOR_INITIAL_CAP_GROUPS)})[a-ząćęłńóśźż]*)(?:(?:\s+|\\[Nnh]+)+\1)+\b"
+)
+_DESCRIPTOR_PLEONASM_RES: Tuple[re.Pattern, ...] = tuple(
+    re.compile(
+        rf"\b((?:{grp_ci})[a-ząćęłńóśźż]*)"
+        rf"(?:(?:\s+|\\[Nnh]+)+(?:{grp_ci})[a-ząćęłńóśźż]*)+"
+        rf"((?:\s+|\\[Nnh]+)+[A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+)\b"
+    )
+    for grp_ci in _DESCRIPTOR_INITIAL_CAP_GROUPS
+)
+
+
 def sanitize_toponymic_pleonasms_and_stuttering(text: str) -> str:
     """
     Sanitizes toponymic, administrative, geographical, and chronicle pleonasms
-    and identical token stuttering without destroying legitimate stylistic punctuation.
-    (Filar CLXXXIV / 0.00 PLN)
+    and descriptor stuttering at strict word boundaries without corrupting
+    non-descriptor words containing descriptor substrings (B2-1 / Filar CLXXXIV).
     """
     if not text:
         return ""
     res = text
 
-    # 1. Identical capitalized word stuttering without punctuation (e.g. 'Prowincja Prowincja' -> 'Prowincja')
-    # Requires identical capitalized tokens of length >= 3 separated by whitespace or \N
-    res = re.sub(
-        r"\b([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})(?:\s+|\\[Nnh]+)\1\b",
-        r"\1",
-        res
-    )
+    # 1. Identical descriptor stuttering (word-boundary anchored, 100% idempotent)
+    res = _DESCRIPTOR_STUTTER_RE.sub(r"\1", res)
 
-    # 2. Repeated or multiple inflected/base category descriptors preceding a proper name
-    # Accounts for Polish consonant alternations (k:c, k:cz, g:dz, r:rz, etc.):
-    # - 'z deskryptora Deskryptor Nazwa' -> 'z deskryptora Nazwa'
-    for grp in DESCRIPTOR_STEM_GROUPS:
-        pat = re.compile(
-            rf"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*(?:{grp})[a-ząćęłńóśźż]*)"
-            rf"(?:(?:\s+|\\[Nnh]+)+[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*(?:{grp})[a-ząćęłńóśźż]*)+"
-            rf"((?:\s+|\\[Nnh]+)+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)\b",
-            re.IGNORECASE
-        )
+    # 2. Repeated/inflected category descriptors preceding a capitalized proper name
+    # Word-boundary anchored without global IGNORECASE so proper names require uppercase initial.
+    for pat in _DESCRIPTOR_PLEONASM_RES:
         res = pat.sub(r"\1\2", res)
 
     return res

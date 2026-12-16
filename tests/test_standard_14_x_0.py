@@ -1597,6 +1597,42 @@ def test_b1_5_long_sign_budget_and_sign_over_truncation_gate(tmp_path):
     assert res_full["status"] == "GREEN"
 
 
+def test_b2_1_sanitize_toponymic_pleonasms_and_stuttering():
+    """B2-1: Word-boundary descriptor pleonasms, no substring corruption on rzec/rzek, and 100% idempotence."""
+    from series_memory import sanitize_toponymic_pleonasms_and_stuttering as fn
+
+    # Legitimate pleonasm & stuttering collapse + idempotence
+    cases = [
+        ("z prowincji Prowincja Prowincja KrainaAlfa", "z prowincji KrainaAlfa"),
+        ("Prowincja Prowincja KrainaAlfa", "Prowincja KrainaAlfa"),
+        ("Prowincja Prowincja Prowincja KrainaAlfa", "Prowincja KrainaAlfa"),
+        ("Zamek Zamek Zamek TwierdzaBeta", "Zamek TwierdzaBeta"),
+        ("nad rzeką Rzeka DolinaGamma", "nad rzeką DolinaGamma"),
+    ]
+    for src, expected in cases:
+        out = fn(src)
+        assert out == expected, f"{src!r} -> {out!r} != {expected!r}"
+        assert fn(out) == out, f"Non-idempotent: {out!r} -> {fn(out)!r}"
+
+    # Must NEVER corrupt common words containing descriptor substrings or reduplicated non-descriptors
+    protected = [
+        "Przekracza rzekę DolinaAlfa o świcie.",
+        "Trzecioklasistom Rzeka Alfa jest dobrze znana.",
+        "Sprzeciwił się rzece KrainaBeta.",
+        "Zobaczył przeciwnika na Rzece Gamma.",
+        "Walczył przeciwko Rzece Delta.",
+        "Stary dworzec Rzeka Epsilon stoi pusty.",
+        "Musi przechować rzekę skarbów.",
+        "Chcą przekroczyć Rzekę Omega przed nocą.",
+        "Prowincja KrainaAlfa leży na północy.",
+        "Bara Bara krzyknął tłum.",
+        "Niko Niko uśmiechnął się szeroko.",
+    ]
+    for src in protected:
+        assert fn(src) == src, f"Corrupted protected text: {src!r} -> {fn(src)!r}"
+
+
+
 
 
 
