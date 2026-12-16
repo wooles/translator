@@ -665,8 +665,8 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
     Removes bare and Polish-declined Japanese honorific suffixes (-chan/-kun/-san/-sama/-senpai/...)
     while preserving target grammatical inflection via SeriesBible paradigms or deterministic
     Polish morphological fallback. Skips inline ASS override blocks {...}.
-    Standard B2-7: Preserves historical Polish '-chan' ruler titles (e.g. Kubilaj-chan), requires
-    capitalized mixed-case stems for -tan/-taso/-chi/-cchi (protects onomatopoeia like 'ra-ta-tan'),
+    Standard B2-7: Preserves historical Polish '-chan' ruler titles, requires
+    capitalized mixed-case stems for -tan/-taso/-chi/-cchi (protects lowercase onomatopoeia),
     and iterates to a fixed point (max 3 passes) for 100% idempotence on chained honorifics.
     """
     if not text or "-" not in text:
