@@ -57,14 +57,31 @@ _ONOMASTIC_LEXICON: Dict[str, Set[str]] = _load_onomastic_lexicon()
 KNOWN_SILENT_E_NAMES: Set[str] = _ONOMASTIC_LEXICON.get("known_silent_e_names", set())
 JAPANESE_VOWEL_E_NAMES: Set[str] = _ONOMASTIC_LEXICON.get("japanese_vowel_e_names", set())
 
+_WESTERN_NON_ROMAJI_CLUSTERS: Tuple[str, ...] = (
+    "eu", "au", "ea", "ee", "oo",
+    "rm", "rn", "rk", "rt", "rd", "ck",
+    "wh", "th", "gh", "ph", "cl", "st", "ld",
+    "br", "cr", "dr", "tr", "pr", "fr", "gr", "wr", "qu",
+)
+_NON_ROMAJI_LETTER_RE = re.compile(r"[lvqx]|c(?!h)")
+_JAPANESE_ROMAJI_FULL_MORA_RE = re.compile(
+    r"^(?:"
+    r"(?:sh|ch|ky|gy|ny|hy|by|py|my|ry)[auo]|"
+    r"(?:sh|ch)[ie]|tsu|j[aeiuo]|"
+    r"[kgsznhbpmr][aeiou]|[td][aeo]|fu|y[auo]|w[ao]|"
+    r"[aeiou]|"
+    r"n(?![aeiouy])|"
+    r"([kstp])(?=\1)|c(?=ch)"
+    r")+$"
+)
+
+
 def is_japanese_cv_mora_e_name(name: str) -> bool:
     """
-    Detektor CV-Mora dla wygłosu -e (Filar IV / Zasada 15 AGENTS.md):
-    Jeśli nazwa własna ma sylabiczny profil japoński (brak angielskich zbitek spółgłoskowych
-    wh, th, gh, ph, cl, st, ld, br, cr oraz wygłos na otwartą morę
-    -ke, -te, -ne, -me, -re, -se, -ze, -be, -ge, -de, -he, -pe po samogłosce lub n),
-    traktuje końcowe -e jako wymawianą samogłoskę fonetyczną i blokuje wstawianie apostrofu.
-    Apostrof dozwolony wyłącznie dla niemego fonetycznie -e (w obcych nazwiskach zakończonych na nieme -e po spółgłosce).
+    Pełnosylabiczny detektor fonotaktyki romaji dla wygłosu -e (B2-4 / Filar IV / Zasada 15):
+    Waliduje całe słowo pod kątem legalnych mor CV/n/geminat, odrzucając litery spoza romaji
+    (l, v, q, x, c poza ch), zachodnie zbitki samogłoskowe/spółgłoskowe oraz krótkie słowa
+    len <= 4 spoza JAPANESE_VOWEL_E_NAMES.
     """
     if not name or len(name) < 3:
         return False
@@ -75,12 +92,22 @@ def is_japanese_cv_mora_e_name(name: str) -> bool:
         return False
     if w in JAPANESE_VOWEL_E_NAMES:
         return True
+    if len(w) <= 4:
+        return False
 
-    # 1. Brak angielskich zbitek spółgłoskowych
+    # 1. Odrzucenie liter spoza fonotaktyki romaji i zachodnich zbitek
+    if _NON_ROMAJI_LETTER_RE.search(w):
+        return False
+    if any(cluster in w for cluster in _WESTERN_NON_ROMAJI_CLUSTERS):
+        return False
     if any(cluster in w for cluster in ENGLISH_CONSONANT_CLUSTERS):
         return False
 
-    # 2. Wygłos na otwartą morę (-ke, -te, -ne, -me, -re, -se, -ze, -be, -ge, -de, -he, -pe)
+    # 2. Pełny rozkład słowa na legalne mory romaji
+    if not _JAPANESE_ROMAJI_FULL_MORA_RE.match(w):
+        return False
+
+    # 3. Wygłos na otwartą morę po samogłosce lub n
     matched_mora = None
     for mora in JAPANESE_OPEN_E_MORAS:
         if w.endswith(mora):
@@ -89,15 +116,11 @@ def is_japanese_cv_mora_e_name(name: str) -> bool:
     if not matched_mora:
         return False
 
-    # 3. Mora po samogłosce (a, e, i, o, u) lub n
     prefix = w[:-len(matched_mora)]
     if not prefix:
         return False
     preceding_char = prefix[-1]
-    if preceding_char in "aeiou" or preceding_char == "n":
-        return True
-
-    return False
+    return preceding_char in "aeiou" or preceding_char == "n"
 
 
 def _compute_vocative(name: str, gender: str = "MALE") -> str:
@@ -1185,12 +1208,17 @@ def classify_entity_category(
     return EntityCategory.ANTHROPONYM
 
 
+_POLISH_APOSTROPHE_NAME_RE = re.compile(
+    r"\b([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)'(ego|emu|ami|ach|owi|ów|om|em|im|ym|ie|a|u|ę|ą)\b"
+)
+
+
 def clean_fake_name_apostrophes(text: str) -> str:
     """
-    Zasada poprawnego użycia apostrofu (Zero Fake Apostrophes - Standard PWN):
-    Apostrof występuje WYŁĄCZNIE wtedy, gdy ostatnia litera obcego imienia/nazwiska jest niema
-    fonetycznie w wygłosie obcym.
-    Eliminacja apostrofu przy imionach czytanych fonetycznie.
+    Zasada poprawnego użycia apostrofu (B2-4 / Zero Fake Apostrophes - Standard PWN):
+    Chroni bloki ASS `{...}`, dopasowuje wyłącznie polskie końcówki fleksyjne (chroniąc
+    kontrakcje angielskie i romaji `n'`), zachowuje poprawne apostrofy PWN po spółgłosce+-y
+    oraz niemym -e, a usuwa zbędne apostrofy po tematach czytanych fonetycznie.
     """
     if not text or "'" not in text:
         return text
@@ -1200,33 +1228,41 @@ def clean_fake_name_apostrophes(text: str) -> str:
         ending = m.group(2)
         n_low = name.lower()
 
+        # 0. Ochrona japońskiego podziału sylaby morowej n' przed samogłoską (romaji n'ami)
+        if ending == "ami" and n_low.endswith("n") and len(n_low) <= 4 and _JAPANESE_ROMAJI_FULL_MORA_RE.match(n_low + "a"):
+            return m.group(0)
+
         # 1. Japońskie imiona na samogłoskę lub żeńskie nieodmienne
         invariable_fem = globals().get("INVARIABLE_JAPANESE_FEMALE_NAMES", set())
         foreign_fem = globals().get("FOREIGN_FEMALE_CONSONANT_NAMES", set())
         if n_low in JAPANESE_VOWEL_E_NAMES or is_japanese_cv_mora_e_name(name) or n_low in invariable_fem or n_low in foreign_fem:
             return name
 
-        # 2. Imiona męskie na samogłoskę + y -> fonetyczne połączenie bez apostrofu
-        if len(name) >= 2 and name[-1].lower() == 'y' and name[-2].lower() in 'aeiou':
+        # 2a. Imiona męskie na samogłoskę + y (dyftong /j/) -> fonetyczne połączenie bez apostrofu
+        if len(name) >= 2 and name[-1].lower() == "y" and name[-2].lower() in "aeiou":
             return name + ending
 
+        # 2b. Imiona na spółgłoskę + y -> apostrof PWN wymagany
+        if len(name) >= 2 and name[-1].lower() == "y" and name[-2].lower() not in "aeiou":
+            return m.group(0)
+
         # 3. Nieme fonetycznie -e (spółgłoska + e w wygłosie obcym) -> apostrof poprawny
-        if len(name) >= 3 and name[-1].lower() == 'e' and name[-2].lower() in 'bcdfghjklmnpqrstvwxz':
+        if len(name) >= 3 and name[-1].lower() == "e" and name[-2].lower() in "bcdfghjklmnpqrstvwxz":
             if is_japanese_cv_mora_e_name(name) or n_low in JAPANESE_VOWEL_E_NAMES:
                 return name
             return m.group(0)
 
         # 4. Imiona męskie na spółgłoskę czytaną fonetycznie -> bez apostrofu
-        if name[-1].lower() not in 'aeiouyąęó':
+        if name[-1].lower() not in "aeiouyąęó":
             return name + ending
 
         # 5. Imiona na inne samogłoski fonetyczne
-        if name[-1].lower() in 'aeiouy':
+        if name[-1].lower() in "aeiouy":
             return name[:-1] + ending
 
         return m.group(0)
 
-    return re.sub(r"\b([A-Z][a-z]+)'([a-ząćęłńóśźż]+)\b", _apostrophe_repl, text)
+    return _apply_outside_ass_tags(text, lambda seg: _POLISH_APOSTROPHE_NAME_RE.sub(_apostrophe_repl, seg))
 
 
 _ASS_TAG_SPLIT_RE = re.compile(r"(\{[^}]*\})")

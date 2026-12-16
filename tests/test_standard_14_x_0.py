@@ -1731,6 +1731,41 @@ def test_b2_3_origin_undecorated_names_and_canon_oblique():
     assert fn_canon("Rozmawiam z Karo Moryną.") == "Rozmawiam z Karo Moryną."
 
 
+def test_b2_4_clean_fake_name_apostrophes_and_romaji_mora_e():
+    """B2-4: Full-syllable romaji -e validation, Polish-ending-only apostrophe guard, ASS protection, and PWN -Cy'ego/-Ce'a preservation."""
+    from series_memory import clean_fake_name_apostrophes as fn_apo, is_japanese_cv_mora_e_name as fn_mora
+
+    # 1. Full-syllable romaji validation for -e names
+    for valid_jp in ("Daisuke", "Nanase", "Tsubame", "Shinnosuke", "Kaede"):
+        assert fn_mora(valid_jp) is True, f"Valid romaji -e rejected: {valid_jp}"
+    for western_e in ("Eugene", "Jade", "Solitaire", "White", "Wayne", "Fate", "Blackmore", "Diane", "Pete", "Verne"):
+        assert fn_mora(western_e) is False, f"Western silent-e misclassified as Japanese mora: {western_e}"
+
+    # 2. Protected English contractions, romaji n', PWN consonant+y, PWN silent-e, and ASS blocks
+    protected = [
+        "It's fine, Let's go, Don't stop, You're ready, Women's team.",
+        "Ten'yuu i Kan'ami rozmawiają.",
+        "Dom Andy'ego, Harry'ego, Billy'ego i Ivy'ego.",
+        "Miecz Eugene'a, Jade'a, Solitaire'a, White'a, Wayne'a, Fate'a i Blackmore'a.",
+        r"{\komentarz Bohater'a}Witaj w domu.",
+    ]
+    for txt in protected:
+        assert fn_apo(txt) == txt, f"Protected apostrophe corrupted: {txt!r} -> {fn_apo(txt)!r}"
+
+    # 3. Fake apostrophes still cleaned & 100% idempotent
+    cleaned_cases = [
+        ("Widziałem Ray'a wczoraj.", "Widziałem Raya wczoraj."),
+        ("Widziałem Bohater'a w lesie.", "Widziałem Bohatera w lesie."),
+        ("Daj to Daisuke'a!", "Daj to Daisuke!"),
+        ("Rozmawiałem z Rin'a.", "Rozmawiałem z Rin."),
+    ]
+    for src, expected in cleaned_cases:
+        out = fn_apo(src)
+        assert out == expected, f"{src!r} -> {out!r} != {expected!r}"
+        assert fn_apo(out) == out
+
+
+
 
 
 
