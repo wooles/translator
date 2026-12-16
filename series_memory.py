@@ -2689,8 +2689,13 @@ def fix_undecorated_names(
 
 
 def is_polish_adjective(word: str) -> bool:
-    w = word.lower().strip()
+    raw = word.strip()
+    w = raw.lower()
     if len(w) < 4:
+        return False
+
+    # B2-2: Never classify ALL-CAPS labels/foreign tokens ending in -te/-ne as Polish neuter adjectives
+    if raw.isupper() and w.endswith(("te", "ne")):
         return False
 
     # Explicit exclusion of common Japanese names ending in -ki, -gi, -na
@@ -2741,6 +2746,10 @@ def is_polish_adjective(word: str) -> bool:
     }
     if w in BASE_ADJECTIVES:
         return True
+
+    # B2-2: Block foreign geminate/consonant clusters (-nn/-tt/-ll/-rn/-gn) from neuter adjective -te/-ne rules
+    if w.endswith(("te", "ne")) and any(cl in w for cl in ("nn", "tt", "ll", "rn", "gn")):
+        return False
 
     # Polish adjective and adjectival participle endings
     ADJ_ENDINGS = (
@@ -3501,8 +3510,8 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         elif (n.lower() in INVARIABLE_JAPANESE_FEMALE_NAMES or n.lower() in FOREIGN_FEMALE_CONSONANT_NAMES or n.lower() in FEMALE_LEXICON_NAMES or is_inherently_female_name(n)):
             is_female = True
 
-    # H3(A) Single-word female names (Operacja H3, Standard 9.10.1)
-    if is_female and not is_polish_adjective(n) and n.lower() not in KNOWN_HEAD_NOUN_DECLENSIONS:
+    # H3(A) + B2-2: Single-word female names not ending in -a are strictly indeclinable in Polish
+    if is_female and n.lower() not in KNOWN_HEAD_NOUN_DECLENSIONS:
         if not n.endswith(("a", "A")):
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
@@ -3521,9 +3530,45 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         if not stem:
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
-        # Phonological alternations in Polish:
-        # -ia -> D./C./Ms. -ii; B. -ię; N. -ią; W. -io
+        # Phonological alternations in Polish (B2-2 full vowel-stem PWN paradigm):
+        # -V+ia (vowel + ia) -> single -i in D./C./Ms.; -C+ia (consonant + ia) -> -ii in D./C./Ms.
         if stem.endswith("i"):
+            d_c_ms = stem if (len(stem) >= 2 and stem[-2].lower() in "aeouy") else (stem + "i")
+            return {
+                "M": n,
+                "D": d_c_ms,
+                "C": d_c_ms,
+                "B": stem + "ę",
+                "N": stem + "ą",
+                "Ms": d_c_ms,
+                "W": stem + "o"
+            }
+        # -ea vowel stems -> D./C./Ms. -ei; B. -eę; N. -eą; W. -eo
+        elif stem.endswith("e"):
+            return {
+                "M": n,
+                "D": stem + "i",
+                "C": stem + "i",
+                "B": stem + "ę",
+                "N": stem + "ą",
+                "Ms": stem + "i",
+                "W": stem + "o"
+            }
+        # -oa vowel stems -> indeclinable when len <= 3; longer forms take -oi in D./C./Ms. and W == M
+        elif stem.endswith("o"):
+            if len(n) <= 3:
+                return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
+            return {
+                "M": n,
+                "D": stem + "i",
+                "C": stem + "i",
+                "B": stem + "ę",
+                "N": stem + "ą",
+                "Ms": stem + "i",
+                "W": n
+            }
+        # -ua vowel stems -> D./C./Ms. -ui; B. -uę; N. -uą; W. -uo
+        elif stem.endswith("u"):
             return {
                 "M": n,
                 "D": stem + "i",
@@ -3633,6 +3678,8 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
 
     # 2a. Male foreign names ending in silent -e with apostrophe declension
     if not is_female and n.endswith("e") and len(n) >= 3 and n[-2].lower() in "bcdfghjklmnpqrstvwxz":
+        if g == "UNKNOWN" and not is_male and n.lower().endswith(("tte", "ette", "otte", "elle", "ille", "nne", "enne", "inne", "mme")):
+            return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
         if is_japanese_cv_mora_e_name(n) or n.lower() in JAPANESE_VOWEL_E_NAMES:
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
         if n.lower() in ("pole", "morze", "słońce", "serce", "miejsce", "życie", "powietrze", "światło"):
@@ -3649,9 +3696,9 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         stem = n
         last_c = n[-2].lower()
         if last_c == "t":
-            ms_form = stem + "'cie"
+            ms_form = re.sub(r"t+e$", "cie", stem)
         elif last_c == "d":
-            ms_form = stem + "'dzie"
+            ms_form = re.sub(r"d+e$", "dzie", stem)
         else:
             ms_form = stem + "'u"
         return {

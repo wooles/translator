@@ -1632,6 +1632,49 @@ def test_b2_1_sanitize_toponymic_pleonasms_and_stuttering():
         assert fn(src) == src, f"Corrupted protected text: {src!r} -> {fn(src)!r}"
 
 
+def test_b2_2_generate_polish_name_declension_and_adjective_guards():
+    """B2-2: Indeclinable female non-a names, apostrophe-free Ms (-cie/-dzie), Western -e UNKNOWN guard, and vowel-stem -a PWN rules."""
+    from series_memory import generate_polish_name_declension as decl, is_polish_adjective
+
+    # 1. UNEXPECTED_DECLENSION_OF_INVARIABLE & is_polish_adjective foreign/ALL-CAPS guards
+    for tok in ("ANNE", "KATE", "VERNE", "Anne", "Jeanne", "Annette", "Lorne", "Signe", "Allne"):
+        assert is_polish_adjective(tok) is False, f"{tok} falsely classified as adjective"
+    assert is_polish_adjective("czarne") is True
+    assert is_polish_adjective("srebrne") is True
+
+    for fem_name in ("Irene", "Helene", "Anne", "Nene", "Annette", "Maki"):
+        d = decl(fem_name, "FEMALE")
+        assert all(v == fem_name for v in d.values()), f"Female non-a name declined: {fem_name} -> {d}"
+
+    # Polish feminine -a adjectival surnames still decline properly
+    d_adj_fem = decl("Kowalska", "FEMALE")
+    assert d_adj_fem["D"] == "Kowalskiej" and d_adj_fem["N"] == "Kowalską"
+
+    # 2. APOSTROPHE_ARTIFACT: -te -> -cie, -de -> -dzie (NO 'cie/'dzie) & UNKNOWN Western feminine -e indeclinable
+    assert decl("Pete", "MALE")["Ms"] == "Pecie"
+    assert decl("White", "MALE")["Ms"] == "Whicie"
+    assert decl("Claude", "MALE")["Ms"] == "Claudzie"
+    assert decl("Stude", "MALE")["Ms"] == "Studzie"
+    for unk_fem in ("Annette", "Juliette", "Camille", "Estelle", "Marianne", "Corinne", "Emmemme"):
+        d_u = decl(unk_fem, "UNKNOWN")
+        assert all(v == unk_fem for v in d_u.values()), f"UNKNOWN Western feminine {unk_fem} declined: {d_u}"
+
+    # 3. DOUBLE_VOWEL_COLLISION: -V+ia, -C+ia, -ea, -oa, -ua
+    d_v_ia = decl("Maia", "FEMALE")
+    assert d_v_ia["D"] == "Mai" and d_v_ia["C"] == "Mai" and d_v_ia["Ms"] == "Mai" and d_v_ia["W"] == "Maio"
+    d_c_ia = decl("Livia", "FEMALE")
+    assert d_c_ia["D"] == "Livii" and d_c_ia["C"] == "Livii" and d_c_ia["Ms"] == "Livii"
+    d_ea = decl("Galilea", "FEMALE")
+    assert d_ea["D"] == "Galilei" and d_ea["B"] == "Galileę" and d_ea["N"] == "Galileą" and d_ea["W"] == "Galileo"
+    d_oa_short = decl("Noa", "FEMALE")
+    assert all(v == "Noa" for v in d_oa_short.values())
+    d_oa_long = decl("Genoa", "FEMALE")
+    assert d_oa_long["D"] == "Genoi" and d_oa_long["W"] == "Genoa"
+    d_ua = decl("Manua", "FEMALE")
+    assert d_ua["D"] == "Manui" and d_ua["W"] == "Manuo"
+
+
+
 
 
 
