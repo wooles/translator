@@ -2049,6 +2049,114 @@ def test_b2_8_avt_formatter_sign_stability_and_idempotence():
     assert split_subtitle_syntactically(out_inline, is_ass=True, is_sign=True) == out_inline
 
 
+def test_b2_9_multi_actor_prepositional_cie_and_translator_guards():
+    """B2-9: POLISH_NON_VERB_LEM_SSOT, multi-actor AND/SLASH_WITH_MODE, prep+det -cie, and translator DEF-02 shields."""
+    import re
+    import pysubs2
+    from series_memory import (
+        POLISH_NON_VERB_CIE_SSOT,
+        POLISH_NON_VERB_LEM_SSOT,
+        _is_multi_speaker_delimited_tag,
+        is_polish_adjective,
+        is_prepositional_non_verb_cie,
+    )
+    from translator import (
+        _is_verified_dual_voice_event,
+        _is_verified_plural_2p_line,
+        extract_typesetting_tags,
+    )
+
+    # 1. 'badałem' removed from POLISH_NON_VERB_LEM_SSOT; Polish 'obronne' adjective preserved
+    assert "badałem" not in POLISH_NON_VERB_LEM_SSOT
+    assert is_polish_adjective("obronne") is True
+    assert is_polish_adjective("Anne") is False
+    assert is_polish_adjective("Charlotte") is False
+
+    # 2. Multi-actor delimited tags: '/' with mode token AND word joiners ('and', 'i', 'vs.')
+    for multi in (
+        "HERO_A/HERO_B/I",
+        "ALPHA/BETA/GAMMA/I",
+        "Kora and Mela",
+        "Bram and Luna (ad)",
+        "CHILD A AND D",
+        "Marek i Anna",
+        "Rycerz vs. Smok",
+    ):
+        assert _is_multi_speaker_delimited_tag(multi) is True, f"Expected multi-actor: {multi}"
+    for single in ("HERO_A/I", "HERO_A/OFFSCREEN", "HERO_A/FLASHBACK/I", "Marek", "Kowalski, Jan"):
+        assert _is_multi_speaker_delimited_tag(single) is False, f"Expected single-actor: {single}"
+
+    # 3. Extended is_prepositional_non_verb_cie (prep + det [+ adj] + noun) & POLISH_NON_VERB_CIE_SSOT
+    for noun_word in (
+        "zaklęcie", "podejście", "pożarcie", "oszuście", "ściągnięcie",
+        "pokrycie", "zaczerpnięcie", "dobrobycie", "eskorcie",
+    ):
+        assert noun_word in POLISH_NON_VERB_CIE_SSOT
+
+    for phrase, target_word in (
+        ("W tym teście nie było błędów.", "teście"),
+        ("W tej yukacie wygląda elegancko.", "yukacie"),
+        ("Na moim uniwersytecie wykłada profesor.", "uniwersytecie"),
+        ("W swojej nowej komnacie czekała cisza.", "komnacie"),
+        ("Na jego koncie nic nie zostało.", "koncie"),
+        ("Przy jej portrecie stoi świeca.", "portrecie"),
+        ("W tej dużej chacie mieszka zielarka.", "chacie"),
+        ("W tym wystawnym bankiecie uczestniczyli goście.", "bankiecie"),
+    ):
+        m = re.search(rf"\b{target_word}\b", phrase)
+        assert m is not None
+        assert is_prepositional_non_verb_cie(phrase, m.start()) is True, f"Missed prep+det noun: {phrase}"
+
+    for verb_phrase, target_verb in (
+        ("O tym wiecie już od dawna.", "wiecie"),
+        ("O nim mówicie za często.", "mówicie"),
+        ("Z nim idziecie do lasu.", "idziecie"),
+        ("O tym myślicie każdego dnia.", "myślicie"),
+        ("W tym widzicie rozwiązanie.", "widzicie"),
+        ("Po tym poznacie prawdę.", "poznacie"),
+        ("Nad tym pracujecie od tygodnia.", "pracujecie"),
+    ):
+        m = re.search(rf"\b{target_verb}\b", verb_phrase)
+        assert m is not None
+        assert is_prepositional_non_verb_cie(verb_phrase, m.start()) is False, f"False non-verb on 2P verb: {verb_phrase}"
+
+    # 4. translator._is_verified_plural_2p_line shield (0 B in scene_discourse.py)
+    for non_plural in (
+        "Wasza Wysokość, proszę usiąść.",
+        "Wasza Królewska Mość, raport jest gotowy.",
+        "W tym teście pojawiło się dziwne zaklęcie.",
+        "W swojej nowej komnacie zmieniła podejście.",
+        "Na jego koncie i przy jej portrecie w eskorcie.",
+        "To było doskonałe pokrycie i zaczerpnięcie tchu.",
+    ):
+        assert _is_verified_plural_2p_line(non_plural) is False, f"False plural detected: {non_plural}"
+
+    for true_plural in (
+        "Czy wy wiecie, co robicie?",
+        "O tym wiecie najlepiej!",
+        "Idźcie natychmiast na posterunek!",
+        "Wasze zadanie jest proste.",
+        "Widzieliście to na własne oczy?",
+    ):
+        assert _is_verified_plural_2p_line(true_plural) is True, f"Missed real 2P plural: {true_plural}"
+
+    # 5. translator._is_verified_dual_voice_event shield (explicit \N + no single named actor)
+    ev_anon_dual = pysubs2.SSAEvent(start=1000, end=3000, name="", text=r"- Cześć!\N- Hejka!")
+    ev_multi_dual = pysubs2.SSAEvent(start=1000, end=3000, name="HeroA and HeroB", text=r"- Cześć!\N- Hejka!")
+    ev_single_named = pysubs2.SSAEvent(start=1000, end=3000, name="HeroA", text=r"- Pierwsza.\N- Druga.")
+    ev_bare_nl = pysubs2.SSAEvent(start=1000, end=3000, name="", text="- Pierwsza.\n- Druga.")
+    assert _is_verified_dual_voice_event(ev_anon_dual) is True
+    assert _is_verified_dual_voice_event(ev_multi_dual) is True
+    assert _is_verified_dual_voice_event(ev_single_named) is False
+    assert _is_verified_dual_voice_event(ev_bare_nl) is False
+
+    # 6. extract_typesetting_tags preserves inline override tags inside sign body (SIGN_TAG_CORRUPTION fix)
+    pref, rem = extract_typesetting_tags(r"{\an5\pos(400,160)}Akademia Północy \N{\fs80} Marek Nowak")
+    assert pref == r"{\an5\pos(400,160)}"
+    assert r"{\fs80}" in rem
+
+
+
 
 
 

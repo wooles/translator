@@ -835,23 +835,38 @@ _ACTOR_MODE_TOKENS = frozenset({
 })
 
 
+_MULTI_SPEAKER_WORD_JOINER_RE = re.compile(r"\s+(?:and|i|vs\.?)\s+", re.IGNORECASE)
+
+
 def _is_multi_speaker_delimited_tag(tag: str) -> bool:
     """
-    Returns True when an actor label explicitly joins multiple speakers using
-    multi-speaker delimiters (';', '&', '+', or '/' when no segment is a technical mode token),
+    Returns True when an actor label explicitly joins multiple speakers using:
+    - multi-speaker punctuation delimiters (';', '&', '+'),
+    - '/' with >= 2 alphabetic segments outside _ACTOR_MODE_TOKENS (e.g. 'ALLEN/CHARLOTTE/I'),
+    - word joiners ('and', 'i', 'vs', 'vs.') after stripping trailing parenthetical notes '(ad)'
+      when yielding >= 2 alphabetic segments (e.g. 'HeroA and HeroB (ad)', 'CHILD A AND D'),
     excluding commas used in surname-first forms.
     """
     if not tag or not isinstance(tag, str):
         return False
     stripped = tag.strip()
-    if any(sep in stripped for sep in (";", "&", "+")):
-        parts = [p.strip() for p in re.split(r"\s*[;&+]\s*", stripped) if p.strip()]
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", stripped).strip() or stripped
+    if any(sep in base for sep in (";", "&", "+")):
+        parts = [p.strip() for p in re.split(r"\s*[;&+]\s*", base) if p.strip()]
         alpha_parts = [p for p in parts if any(c.isalpha() for c in p)]
         return len(alpha_parts) >= 2
-    if "/" in stripped:
-        parts = [p.strip() for p in stripped.split("/") if p.strip()]
+    if "/" in base:
+        parts = [p.strip() for p in base.split("/") if p.strip()]
+        non_mode_alpha = [
+            p for p in parts
+            if any(c.isalpha() for c in p) and p.lower() not in _ACTOR_MODE_TOKENS
+        ]
+        if len(non_mode_alpha) >= 2:
+            return True
+    if _MULTI_SPEAKER_WORD_JOINER_RE.search(base):
+        parts = [p.strip() for p in _MULTI_SPEAKER_WORD_JOINER_RE.split(base) if p.strip()]
         alpha_parts = [p for p in parts if any(c.isalpha() for c in p)]
-        if len(alpha_parts) >= 2 and all(p.lower() not in _ACTOR_MODE_TOKENS for p in alpha_parts):
+        if len(alpha_parts) >= 2:
             return True
     return False
 
@@ -2890,9 +2905,19 @@ def is_polish_adjective(word: str) -> bool:
     if w in BASE_ADJECTIVES:
         return True
 
-    # B2-2: Block foreign geminate/consonant clusters (-nn/-tt/-ll/-rn/-gn) from neuter adjective -te/-ne rules
-    if w.endswith(("te", "ne")) and any(cl in w for cl in ("nn", "tt", "ll", "rn", "gn")):
-        return False
+    # B2-2 / B2-9: Block foreign geminate/consonant clusters from neuter adjective -te/-ne rules
+    # ('tt'/'ll'/'gn' never occur in Polish -te/-ne adjectives; 'nn'/'rn' only block capitalized foreign names,
+    # preserving Polish adjectives such as 'obronne', 'wojenne', 'dzienne', 'wierne', 'czarne').
+    if w.endswith(("te", "ne")):
+        if any(cl in w for cl in ("tt", "ll", "gn")):
+            return False
+        if raw[0].isupper() and any(cl in w for cl in ("nn", "rn")) and w not in {
+            "obronne", "wojenne", "dzienne", "codzienne", "wiosenne", "jesienne", "bezsenne",
+            "senne", "cenne", "winne", "niewinne", "czynne", "płynne", "skłonne", "słonne",
+            "wonne", "powinne", "górne", "wierne", "marne", "durne", "mizerne", "pokorne",
+            "pozorne", "pancerne", "obszerne", "bierne", "karne", "parne", "barwne",
+        }:
+            return False
 
     # Polish adjective and adjectival participle endings
     ADJ_ENDINGS = (
@@ -3433,7 +3458,7 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
 # Standard B1-2 (Z1-pure SSOT): Unified Polish non-verb noun/adverb inventories on -łem and -cie
 POLISH_NON_VERB_LEM_SSOT: frozenset[str] = frozenset({
     "admirałem", "aniołem", "archaniołem", "arcydziełem", "arsenałem", "artykułem",
-    "badałem", "banałem", "bublem", "bydłem", "bąblem", "ciałem", "ciepłem", "ciosłem",
+    "banałem", "bublem", "bydłem", "bąblem", "ciałem", "ciepłem", "ciosłem",
     "cokołem", "cwałem", "cymbałem", "czołem", "czółnem", "cłem", "detalem", "diabłem",
     "domysłem", "dołem", "działem", "dziełem", "dziwadłem", "dzięciołem", "festiwalem",
     "figlem", "finałem", "gardłem", "generałem", "godłem", "gruczołem", "góralem",
@@ -3462,8 +3487,8 @@ POLISH_NON_VERB_LEM_SSOT: frozenset[str] = frozenset({
 
 POLISH_NON_VERB_CIE_SSOT: frozenset[str] = frozenset({
     "akcie", "aparacie", "aspekcie", "aucie", "balecie", "bicie", "bilecie", "bracie",
-    "buncie", "bycie", "błocie", "całkowicie", "chętnie", "cięcie", "dokumencie",
-    "efekcie", "facecie", "fakcie", "formacie", "froncie", "gabinecie", "grzbiecie",
+    "buncie", "bycie", "błocie", "całkowicie", "chętnie", "cięcie", "dobrobycie", "dokumencie",
+    "efekcie", "eskorcie", "facecie", "fakcie", "formacie", "froncie", "gabinecie", "grzbiecie",
     "internecie", "interwale", "istocie", "jednocześnie", "jelicie", "klimacie",
     "kobiecie", "kocie", "kolecie", "komitecie", "komplecie", "koncercie", "konkrecie",
     "kontakcie", "kontekście", "kontynencie", "kopycie", "korycie", "krycie",
@@ -3471,9 +3496,9 @@ POLISH_NON_VERB_CIE_SSOT: frozenset[str] = frozenset({
     "liście", "locie", "mieście", "momencie", "moście", "mycie", "nabicie", "nabycie",
     "najście", "należycie", "namiocie", "napięcie", "nareszcie", "necie", "obficie",
     "obiekcie", "objęcie", "obrocie", "obycie", "oczywiście", "odbicie", "odczucie",
-    "odkrycie", "odlocie", "okrycie", "oparcie", "osobiście", "otwarcie", "pakcie",
-    "pakiecie", "picie", "pocie", "poczucie", "podbicie", "pojęcie", "porcie",
-    "poszycie", "powiecie", "powrocie", "prawomocnie", "prezencie", "prezydencie",
+    "odkrycie", "odlocie", "okrycie", "oparcie", "osobiście", "oszuście", "otwarcie", "pakcie",
+    "pakiecie", "picie", "pocie", "poczucie", "podbicie", "podejście", "pojęcie", "pokrycie", "porcie",
+    "poszycie", "powiecie", "powrocie", "pożarcie", "prawomocnie", "prezencie", "prezydencie",
     "projekcie", "przebicie", "przecięcie", "przelocie", "przeżycie", "przybycie",
     "przyjęcie", "przylocie", "punkcie", "półwiecze", "płocie", "respekcie",
     "rezultacie", "robocie", "rozbicie", "rzeczywiście", "rzęsiście", "sekrecie",
@@ -3482,9 +3507,9 @@ POLISH_NON_VERB_CIE_SSOT: frozenset[str] = frozenset({
     "tekście", "temacie", "toalecie", "trakcie", "trzecie", "tycie", "tysiąclecie",
     "ubicie", "uczucie", "ujęcie", "ukrycie", "uroczyście", "utracie", "wicie",
     "wieczyście", "wreszcie", "wsparcie", "wszechświecie", "wybicie", "wycie",
-    "wyciągnięcie", "wyczucie", "wylocie", "zabicie", "zajęcie", "zamiecie", "zbycie",
+    "wyciągnięcie", "wyczucie", "wylocie", "zabicie", "zaczerpnięcie", "zajęcie", "zaklęcie", "zamiecie", "zbycie",
     "zdjęcie", "zdobycie", "zenicie", "zeszycie", "ziemiście", "znakomicie", "zużycie",
-    "złocie", "świcie", "świecie", "życie", "życiem", "żywo",
+    "złocie", "ściągnięcie", "świcie", "świecie", "życie", "życiem", "żywo",
 })
 
 _PREP_BEFORE_CIE_NOUN_RE = re.compile(
@@ -3492,6 +3517,43 @@ _PREP_BEFORE_CIE_NOUN_RE = re.compile(
     r"(?:(?!(?:tym|nim|czym|kim|wszystkim|sobie|tobie|mnie|was|nas|niej|nich)\b)[a-ząćęłńóśźż]{3,}(?:ym|im|ej|ą)\s+)?$",
     re.IGNORECASE,
 )
+_PREP_DET_ADJ_BEFORE_CIE_RE = re.compile(
+    r"(?:^|(?<!\w))(?:w|we|na|o|po|przy|bez|beze|do|od|ode|za|przez|przed|przede|nad|nade|pod|pode|z|ze|dla|ku|wobec|mimo|podczas)\s+"
+    r"(?:tym|tej|tamtym|tamtej|moim|mojej|twoim|twojej|swoim|swojej|jego|jej|naszym|naszej|waszym|waszej|ich|każdym|każdej|innym|innej|jednym|jednej)\s+"
+    r"[a-ząćęłńóśźż]{3,}(?:ym|im|ej|ą)\s+$",
+    re.IGNORECASE,
+)
+_PREP_DET_BEFORE_CIE_RE = re.compile(
+    r"(?:^|(?<!\w))(?:w|we|na|o|po|przy|bez|beze|do|od|ode|za|przez|przed|przede|nad|nade|pod|pode|z|ze|dla|ku|wobec|mimo|podczas)\s+"
+    r"(?:tym|tej|tamtym|tamtej|moim|mojej|twoim|twojej|swoim|swojej|jego|jej|naszym|naszej|waszym|waszej|ich|każdym|każdej|innym|innej|jednym|jednej)\s+$",
+    re.IGNORECASE,
+)
+# Standard B2-9 (Z1-pure): Polish 2P plural verbs on -cie excluded when preceded by 'prep + tym/tej/...'
+# (protects 'o tym wiecie', 'o tym myślicie', 'w tym widzicie', 'nad tym pracujecie', 'po tym poznacie')
+_VERBAL_2P_PLURAL_CIE_SUFFIX_RE = re.compile(
+    r"(?:ujecie|jecie|liście|łyście|dziecie|miecie|niecie|siecie|ziecie|wiecie|"
+    r"(?:sz|cz|rz|ż)ycie|(?:ż|cz|sz|rz|c)ecie|"
+    r"jcie|dźcie|ćcie|zcie|ście)$",
+    re.IGNORECASE,
+)
+_EXPLICIT_2P_PLURAL_VERBS_CIE: frozenset[str] = frozenset({
+    "wiecie", "idziecie", "jedziecie", "będziecie", "jesteście", "macie", "dacie", "znacie",
+    "gracie", "chcecie", "możecie", "pomożecie", "mówicie", "robicie", "widzicie", "słyszycie",
+    "myślicie", "chodzicie", "prosicie", "nosicie", "wierzycie", "marzycie", "patrzycie",
+    "walczycie", "liczycie", "uczycie", "kończycie", "służycie", "krzyczycie", "tworzycie",
+    "cieszycie", "boicie", "stoicie", "śpicie", "lubicie", "płacicie", "tracicie", "wrócicie",
+    "kupicie", "rzucicie", "zrobicie", "zobaczycie", "usłyszycie", "zostawicie", "naprawicie",
+    "pozwolicie", "uwierzycie", "wybaczycie", "zniszczycie", "otworzycie", "skończycie",
+    "zapomnicie", "czekacie", "pytacie", "szukacie", "uciekacie", "rozmawiacie", "uważacie",
+    "pamiętacie", "pomagacie", "słuchacie", "oglądacie", "kochacie", "wyglądacie", "gadacie",
+    "wracacie", "sprawdzacie", "trzymacie", "wygracie", "przegracie", "zagracie", "poznacie",
+    "rozumiecie", "zrozumiecie", "umiecie", "śmiecie", "powiecie", "odpowiecie", "opowiecie",
+    "dowiecie", "znajdziecie", "weźmiecie", "zaczniecie", "staniecie", "zostaniecie", "dostaniecie",
+    "wchodzicie", "wychodzicie", "przychodzicie", "odchodzicie", "dochodzicie", "sądzicie",
+    "nudzicie", "martwicie", "dziwicie", "bawicie", "bronicie", "gonicie", "dzwonicie", "cenicie",
+    "zmienicie", "spełnicie", "wypełnicie", "przeczytacie", "zaczynacie", "wygrywacie", "przegrywacie",
+    "wybieracie", "opowiadacie", "wspominacie", "używacie", "nazywacie", "musieliście", "mogliście",
+})
 _PREP_BEFORE_LEM_NOUN_RE = re.compile(
     r"(?:^|(?<!\w))(?:z|ze|przed|przede|pod|pode|nad|nade|za|między|pomiędzy|poza)\s+"
     r"(?:(?!(?:tym|nim|czym|kim|wszystkim)\b)[a-ząćęłńóśźż]{3,}(?:ym|im)\s+)?$",
@@ -3502,12 +3564,36 @@ _PREP_BEFORE_LEM_NOUN_RE = re.compile(
 def is_prepositional_non_verb_cie(text: str, match_start: int) -> bool:
     """
     Returns True if the token ending in -cie at `match_start` is governed by a preceding Polish
-    preposition (with optional agreeing adjective/determiner modifier), indicating a noun rather than a 2P verb.
+    preposition (with optional demonstrative/possessive determiner and/or agreeing adjective modifier),
+    indicating a noun rather than a 2P plural verb while strictly protecting 2P verbs after
+    prepositional pronouns ('o tym wiecie', 'o nim mówicie', 'z nim idziecie').
     """
     if not text or match_start <= 0:
         return False
     prefix = text[:match_start].replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
-    return bool(_PREP_BEFORE_CIE_NOUN_RE.search(prefix))
+    if _PREP_BEFORE_CIE_NOUN_RE.search(prefix):
+        return True
+    if _PREP_DET_ADJ_BEFORE_CIE_RE.search(prefix):
+        return True
+    if _PREP_DET_BEFORE_CIE_RE.search(prefix):
+        m_tok = re.match(r"([a-ząćęłńóśźż]+cie)\b", text[match_start:], re.IGNORECASE)
+        if not m_tok:
+            return False
+        tok_low = m_tok.group(1).lower()
+        if tok_low in POLISH_NON_VERB_CIE_SSOT:
+            return True
+        if tok_low in _EXPLICIT_2P_PLURAL_VERBS_CIE:
+            return False
+        # Exclude unambiguous 2P plural verb suffixes while sparing Locative -ście nouns ('teście', 'mieście', 'oszuście', 'tekście', 'moście')
+        if _VERBAL_2P_PLURAL_CIE_SUFFIX_RE.search(tok_low):
+            if tok_low.endswith("ście") and not tok_low.endswith(("liście", "łyście")) and tok_low != "jesteście":
+                return True
+            return False
+        # Exclude 2P verbs in -icie (except known noun suffixes -bicie/-picie/-szczycie/-korycie/-zeszycie/-suficie/-zenicie/-jelicie/-granicie/-apetycie/-bandycie/-kopycie)
+        if tok_low.endswith("icie") and not tok_low.endswith(("bicie", "picie", "szczycie", "korycie", "zeszycie", "suficie", "zenicie", "jelicie", "granicie", "apetycie", "kopycie")):
+            return False
+        return True
+    return False
 
 
 def is_prepositional_non_verb_lem(text: str, match_start: int) -> bool:

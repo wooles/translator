@@ -99,6 +99,8 @@ from series_memory import (
     MALE_ROLE_KEYWORDS, BOY_ROLE_KEYWORDS, EntityCategory, DeclensionParadigm,
     classify_entity_category, generate_polish_name_declension, is_plural_actor,
     is_identity_english_title_glossary_leak, _ACTOR_MODE_TOKENS,
+    _is_multi_speaker_delimited_tag, POLISH_NON_VERB_CIE_SSOT, is_prepositional_non_verb_cie,
+    COLLECTIVE_LABELS,
 )
 
 
@@ -968,7 +970,7 @@ def extract_typesetting_tags(raw_text: str) -> Tuple[str, str]:
                     remaining = re.sub(r"\{\s*\}", "", remaining)
                 else:
                     remaining = r"{\i1}" + remaining
-            clean_remaining = sanitize_sub_text(remaining)
+            clean_remaining = sanitize_sub_text(remaining, preserve_ass_tags=True)
             return tag_prefix, clean_remaining
 
     return "", sanitize_sub_text(raw_text)
@@ -5768,6 +5770,78 @@ def _has_vocative_to_other_character(
 
 _LEADING_ASS_OVERRIDE_BLOCK_RE = re.compile(r"^((?:\{[^}]*\\[^}]*\})+)")
 _SYMMETRIC_DECORATIVE_DASH_RE = re.compile(r"^([-–—])\s*.+?\s*\1$", re.DOTALL)
+
+
+_COURTLY_WASZ_TITLE_PLURAL_EXCL_RE = re.compile(
+    r"\bwasz(?:a|ej|ą|e|ego|emu|ym)\s+"
+    r"(?:(?:królewsk|cesarsk|książęc|ekscelencj|magnifikencj|eminencj|świątobliw|dostojn|wielebn)[a-ząćęłńóśźż]*\s+)?"
+    r"(?:wysokoś[ćc]\w*|moś[ćc]\w*|miłoś[ćc]\w*|ekscelencj\w*|eminencj\w*|świątobliwoś[ćc]\w*|dostojnoś[ćc]\w*)\b",
+    re.IGNORECASE,
+)
+_PLURAL_2P_PRONOUN_STRICT_RE = re.compile(
+    r"\b(?:wy|was|wam|wami|wasz(?:a|e|ego|ej|emu|ym|ą|ych|ymi)?|wasi|wyście)\b",
+    re.IGNORECASE,
+)
+_VERBAL_NOUN_CIE_SUFFIX_RE = re.compile(
+    r"(?:nięcie|jęcie|cięcie|gięcie|pięcie|klęcie|częcie|żarcie|darcie|tarcie|parcie|warcie|jście)$",
+    re.IGNORECASE,
+)
+
+
+def _is_verified_plural_2p_line(pl_text: str, en_text: str = "") -> bool:
+    """
+    Standard B2-9 (0 B diff in scene_discourse.py): Guard verifying whether a Polish
+    (or EN-only fallback) subtitle line carries genuine 2nd-person plural morphology.
+    Rejects false positives from DEF-02-locked scene_discourse.detect_plural_addressee
+    on non-verb -cie nouns (POLISH_NON_VERB_CIE_SSOT, is_prepositional_non_verb_cie,
+    verbal nouns on -nięcie/-jęcie/-jście) and singular courtly titles ('Wasza Wysokość',
+    'Wasza Królewska Mość').
+    """
+    pl_clean = re.sub(r"\{[^}]*\}", "", str(pl_text or ""))
+    pl_clean = pl_clean.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+    if not pl_clean:
+        if en_text:
+            wdd = WhisperDisambiguator.disambiguate_line(clean_en=en_text, jp_audio="")
+            return wdd.addressee_number in ("PLURAL", "DUAL")
+        return False
+
+    pl_no_court = _COURTLY_WASZ_TITLE_PLURAL_EXCL_RE.sub(" ", pl_clean)
+    if _PLURAL_2P_PRONOUN_STRICT_RE.search(pl_no_court):
+        return True
+
+    for m in re.finditer(r"\b([a-ząćęłńóśźż]{3,}cie)\b", pl_no_court, re.IGNORECASE):
+        w_low = m.group(1).lower()
+        if w_low in POLISH_NON_VERB_CIE_SSOT:
+            continue
+        if _VERBAL_NOUN_CIE_SUFFIX_RE.search(w_low):
+            continue
+        if is_prepositional_non_verb_cie(pl_no_court, m.start(1)):
+            continue
+        return True
+    return False
+
+
+def _is_verified_dual_voice_event(ev: Any) -> bool:
+    """
+    Standard B2-9 (0 B diff in scene_discourse.py): Guards DualVoiceTagPreserver.is_dual_voice
+    by requiring an explicit ASS break '\\N' (never bare '\\n' artifact) and disabling dual-voice
+    splitting when the event already carries an explicit single named actor.
+    """
+    raw_txt = str(getattr(ev, "text", "") or "")
+    if r"\N" not in raw_txt:
+        return False
+    raw_actor = str(getattr(ev, "name", "") or "").strip()
+    if raw_actor:
+        clean_act = extract_clean_speaker_name(raw_actor).strip()
+        if (
+            clean_act
+            and not _is_multi_speaker_delimited_tag(raw_actor)
+            and not _is_multi_speaker_delimited_tag(clean_act)
+            and not is_generic_actor_or_category(clean_act)
+            and clean_act.lower() not in COLLECTIVE_LABELS
+        ):
+            return False
+    return bool(DualVoiceTagPreserver.is_dual_voice(raw_txt))
 
 
 def clean_orphaned_dialogue_dashes(text: str) -> str:
@@ -13136,6 +13210,14 @@ class MultimodalTranslator:
                 re.IGNORECASE
             ))
             is_item_informal = ((spk_name in speakers_on_ty) if spk_name else scene_has_first_name_vocative) and not has_formal_voc
+            eff_addressee_number = item.get("addressee_number")
+            if eff_addressee_number == "PLURAL" and not _is_verified_plural_2p_line(raw_final, item.get("en", "")):
+                _wdd_pl_chk = WhisperDisambiguator.disambiguate_line(
+                    clean_en=item.get("en", ""),
+                    jp_audio=item.get("audio_jp", ""),
+                )
+                if _wdd_pl_chk.addressee_number not in ("PLURAL", "DUAL"):
+                    eff_addressee_number = "SINGULAR"
             try:
                 final_text, fixes = self.linter.lint_and_fix_line(
                     text=raw_final,
@@ -13152,7 +13234,7 @@ class MultimodalTranslator:
                     addressee_gender=item.get("target_gender") or item.get("addressee"),
                     target_gender=item.get("target_gender") or item.get("addressee"),
                     target_confidence=item.get("target_confidence", 1.0),
-                    addressee_number=item.get("addressee_number"),
+                    addressee_number=eff_addressee_number,
                     plural_group_gender=item.get("plural_group_gender", "AMBIGUOUS"),
                     you_group_gender=item.get("you_group_gender", "AMBIGUOUS"),
                     scene_has_male_participant=scene_has_male,
@@ -13172,7 +13254,7 @@ class MultimodalTranslator:
                     source_en=item.get("en", ""),
                     addressee_gender=item.get("target_gender") or item.get("addressee"),
                     target_gender=item.get("target_gender") or item.get("addressee"),
-                    addressee_number=item.get("addressee_number"),
+                    addressee_number=eff_addressee_number,
                     scene_has_male_participant=scene_has_male
                 )
             prev_linted_line = final_text
@@ -13755,7 +13837,7 @@ class MultimodalTranslator:
         )
         # 1c. Deictic Discourse & Dual-Voice Turn-Taking Resolution (0.00 PLN)
         for re_idx, (orig_idx, ev, clean, ts_prefix) in enumerate(raw_entries):
-            if DualVoiceTagPreserver.is_dual_voice(ev.text):
+            if _is_verified_dual_voice_event(ev):
                 lines_m = DualVoiceTagPreserver.DUAL_VOICE_STRICT_REGEX.match(ev.text.strip())
                 if lines_m:
                     l_a = lines_m.group(2).strip()
