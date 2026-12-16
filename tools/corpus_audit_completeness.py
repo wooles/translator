@@ -1119,18 +1119,20 @@ def evaluate_probes(
     lookup = _build_collection_lookup(repo_inventory, fb_root)
     counters = scan_data["counters"]
 
-    # Resolve target collections cleanly via AST inventory
+    # Resolve target collections cleanly via AST inventory (B2-10: include series_memory.py SSOTs)
+    lem_ssot, lem_ssot_cls, _ = _lookup_set(lookup, "series_memory.py", "POLISH_NON_VERB_LEM_SSOT")
     lem_linter, lem_cls, _ = _lookup_set(lookup, "avt_linter.py", "NON_VERBS_ON_LEM")
     lem_gate, _, _ = _lookup_set(lookup, "tools/audit_e1_gate.py", "_MASC_NOUN_LEM_EXCEPTIONS")
     lem_sd, _, _ = _lookup_set(lookup, "scene_discourse.py", "PL_NON_VERB_LEM_WORDS")
     lem_prof, _, _ = _lookup_set(lookup, "profiler.py", "NON_VERB_INSTRUMENTALS")
-    lem_union = lem_linter | lem_gate | lem_sd | lem_prof
+    lem_union = lem_ssot | lem_linter | lem_gate | lem_sd | lem_prof
 
+    cie_ssot, cie_ssot_cls, _ = _lookup_set(lookup, "series_memory.py", "POLISH_NON_VERB_CIE_SSOT")
     cie_linter, cie_cls, _ = _lookup_set(lookup, "avt_linter.py", "EXCLUDED_NOUNS_CIE")
     cie_gate, _, _ = _lookup_set(lookup, "tools/audit_e1_gate.py", "_PL_2P_CIE_WHITELIST")
     cie_sd1, _, _ = _lookup_set(lookup, "scene_discourse.py", "PL_NON_VERB_CIE_WORDS")
     cie_sd2, _, _ = _lookup_set(lookup, "scene_discourse.py", "POLISH_COMMON_NOUN_LOCATIVE_HOMONYMS")
-    cie_union = cie_linter | cie_gate | cie_sd1 | cie_sd2
+    cie_union = cie_ssot | cie_linter | cie_gate | cie_sd1 | cie_sd2
 
     ala_set, ala_cls, _ = _lookup_set(lookup, "avt_linter.py", "NON_VERBS_ON_ALA")
     al_set, _, _ = _lookup_set(lookup, "avt_linter.py", "NON_VERBS_ON_AL")
@@ -1150,9 +1152,10 @@ def evaluate_probes(
     p1 = _score_probe(counters["after_inst_prep_lem"], lem_union, min_freq)
     p1.update({
         "probe_id": "after_inst_prep_lem",
-        "list_name": "UNION(-łem: NON_VERBS_ON_LEM | _MASC_NOUN_LEM_EXCEPTIONS | PL_NON_VERB_LEM_WORDS | NON_VERB_INSTRUMENTALS)",
-        "domain_class": lem_cls,
+        "list_name": "UNION(-łem: POLISH_NON_VERB_LEM_SSOT | NON_VERBS_ON_LEM | _MASC_NOUN_LEM_EXCEPTIONS | PL_NON_VERB_LEM_WORDS | NON_VERB_INSTRUMENTALS)",
+        "domain_class": lem_ssot_cls if lem_ssot else lem_cls,
         "variants": {
+            "series_memory.py:POLISH_NON_VERB_LEM_SSOT": _score_probe(counters["after_inst_prep_lem"], lem_ssot, min_freq),
             "avt_linter.py:NON_VERBS_ON_LEM": _score_probe(counters["after_inst_prep_lem"], lem_linter, min_freq),
             "tools/audit_e1_gate.py:_MASC_NOUN_LEM_EXCEPTIONS": _score_probe(counters["after_inst_prep_lem"], lem_gate, min_freq),
             "scene_discourse.py:PL_NON_VERB_LEM_WORDS": _score_probe(counters["after_inst_prep_lem"], lem_sd, min_freq),
@@ -1164,9 +1167,10 @@ def evaluate_probes(
     p2 = _score_probe(counters["after_loc_acc_prep_cie"], cie_union, min_freq)
     p2.update({
         "probe_id": "after_loc_acc_prep_cie",
-        "list_name": "UNION(-cie: EXCLUDED_NOUNS_CIE | _PL_2P_CIE_WHITELIST | PL_NON_VERB_CIE_WORDS | POLISH_COMMON_NOUN_LOCATIVE_HOMONYMS)",
-        "domain_class": cie_cls,
+        "list_name": "UNION(-cie: POLISH_NON_VERB_CIE_SSOT | EXCLUDED_NOUNS_CIE | _PL_2P_CIE_WHITELIST | PL_NON_VERB_CIE_WORDS | POLISH_COMMON_NOUN_LOCATIVE_HOMONYMS)",
+        "domain_class": cie_ssot_cls if cie_ssot else cie_cls,
         "variants": {
+            "series_memory.py:POLISH_NON_VERB_CIE_SSOT": _score_probe(counters["after_loc_acc_prep_cie"], cie_ssot, min_freq),
             "avt_linter.py:EXCLUDED_NOUNS_CIE": _score_probe(counters["after_loc_acc_prep_cie"], cie_linter, min_freq),
             "tools/audit_e1_gate.py:_PL_2P_CIE_WHITELIST": _score_probe(counters["after_loc_acc_prep_cie"], cie_gate, min_freq),
             "scene_discourse.py:PL_NON_VERB_CIE_WORDS": _score_probe(counters["after_loc_acc_prep_cie"], cie_sd1, min_freq),
@@ -1186,16 +1190,28 @@ def evaluate_probes(
         },
     })
 
-    # Compute Probe 4 (Dual metrics): after_na_word vs _NA_ACCUSATIVE_AMBIGUOUS_HEADS
+    # Compute Probe 4 (Dual metrics): after_na_word vs _NA_ACCUSATIVE_AMBIGUOUS_HEADS (B2-10: RULE_REPLACED when list removed)
     after_na_all = counters["after_na_all"]
     na_topo_obs = {w: cnt for w, cnt in after_na_all.items() if w in topo_heads}
-    p4a = _score_probe(na_topo_obs, na_ambig, min_freq)
-    p4a.update({
-        "probe_id": "after_na_toponymic",
-        "list_name": "series_memory.py:_NA_ACCUSATIVE_AMBIGUOUS_HEADS (wewnątrz TOPONYMIC_INSTITUTION_HEAD_NOUNS)",
-        "domain_class": na_cls,
-        "toponymic_head_nouns_size": len(topo_heads),
-    })
+    if not na_ambig:
+        p4a = _score_probe(na_topo_obs, set(na_topo_obs.keys()), min_freq)
+        p4a.update({
+            "probe_id": "after_na_toponymic",
+            "status": "RULE_REPLACED",
+            "list_name": "RULE_REPLACED (series_memory.py: dual-case preposition rule)",
+            "domain_class": na_cls,
+            "toponymic_head_nouns_size": len(topo_heads),
+            "target_size": 0,
+        })
+    else:
+        p4a = _score_probe(na_topo_obs, na_ambig, min_freq)
+        p4a.update({
+            "probe_id": "after_na_toponymic",
+            "status": "ACTIVE_LIST",
+            "list_name": "series_memory.py:_NA_ACCUSATIVE_AMBIGUOUS_HEADS (wewnątrz TOPONYMIC_INSTITUTION_HEAD_NOUNS)",
+            "domain_class": na_cls,
+            "toponymic_head_nouns_size": len(topo_heads),
+        })
 
     p4b = _score_probe(counters["after_na_masc_inanimate"], na_ambig, min_freq)
     p4b.update({

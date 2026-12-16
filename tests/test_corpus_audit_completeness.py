@@ -409,3 +409,43 @@ def test_end_to_end_generates_json_and_markdown_report(tmp_path: Path):
     assert "after_na_corpus_masc_inanimate" in md_text
     assert "węzłem" in md_text
     assert "sekrecie" in md_text
+
+
+def test_b2_10_completeness_probes_include_ssot_and_report_rule_replaced_after_na(tmp_path: Path):
+    """B2-10: Probes include series_memory.py SSOTs for -łem/-cie and report RULE_REPLACED for after_na_toponymic."""
+    repo_dir = tmp_path / "repo_ssot"
+    repo_dir.mkdir()
+    (repo_dir / "series_memory.py").write_text(
+        "POLISH_NON_VERB_LEM_SSOT = frozenset({'węzłem', 'ciałem', 'kołem', 'stołem', 'tłem'})\n"
+        "POLISH_NON_VERB_CIE_SSOT = frozenset({'sekrecie', 'mieście', 'porcie', 'świecie', 'locie'})\n"
+        "TOPONYMIC_INSTITUTION_HEAD_NOUNS = {'plac', 'pałac', 'las', 'port', 'zamek'}\n",
+        encoding="utf-8",
+    )
+    sub = tmp_path / "ep_ssot.pl.ass"
+    _write_ass(sub, [
+        ("Default", "SpeakerA", "Z węzłem i z ciałem w sekrecie w mieście na plac i na pałac."),
+        ("Default", "SpeakerA", "Z węzłem i z ciałem w sekrecie w mieście na plac i na pałac."),
+        ("Default", "SpeakerA", "Z węzłem i z ciałem w sekrecie w mieście na plac i na pałac."),
+    ])
+    idx = tmp_path / "idx_ssot.jsonl"
+    idx.write_text(json.dumps({"record_key": "ep_ssot", "ext_pl_path": str(sub)}) + "\n", encoding="utf-8")
+
+    inv = cac.build_ast_inventory(repo_dir)
+    scan_data = cac.scan_corpus_for_probes(index_path=idx, extracted_dir=None, known_actor_tokens={"fb"})
+    probes = cac.evaluate_probes(scan_data, repo_inventory=inv, fallback_repo_root=repo_dir, min_freq=2)
+
+    p_lem = probes["after_inst_prep_lem"]
+    assert "POLISH_NON_VERB_LEM_SSOT" in p_lem["list_name"]
+    assert "series_memory.py:POLISH_NON_VERB_LEM_SSOT" in p_lem["variants"]
+    assert p_lem["uncovered_types"] == 0
+
+    p_cie = probes["after_loc_acc_prep_cie"]
+    assert "POLISH_NON_VERB_CIE_SSOT" in p_cie["list_name"]
+    assert "series_memory.py:POLISH_NON_VERB_CIE_SSOT" in p_cie["variants"]
+    assert p_cie["uncovered_types"] == 0
+
+    p_na = probes["after_na_toponymic"]
+    assert p_na["status"] == "RULE_REPLACED"
+    assert "RULE_REPLACED" in p_na["list_name"]
+    assert p_na["uncovered_types"] == 0
+

@@ -99,6 +99,47 @@ _PRESENT_LAM_EXCEPTIONS = frozenset(
         "zapałam",
     }
 )
+# Standard B2-10 (Z1-pure): Full morphosyntactic rule for gender-neutral 1sg present/future/imperative
+# verbs & nouns ending in -łam (covers prefixed -wołam/-działam/-pałam/-kłam/-dołam/-tułam and nouns)
+# while strictly protecting real past feminine verbs (widziałam/wiedziałam/siedziałam/spałam/zmokłam/...).
+_NON_PAST_LAM_NOUNS = frozenset({
+    "chłam", "szlam", "błam", "odłam", "wyłom", "przełam", "ułam", "rozłam",
+})
+_NON_PAST_LAM_PREFIXED_RE = re.compile(
+    r"^(?:"
+    r"[a-ząćęłńóśźż]*wołam|"
+    r"(?:za|po|od|współ|na|prze|wy|przeciw|z)?działam|"
+    r"(?:za|roz)?pałam|"
+    r"(?:o|s|na|za|prze)?kłam|"
+    r"(?:z|po|wy|u)?dołam|"
+    r"(?:przy|wy|po|za|u|roz)?tułam"
+    r")$",
+    re.IGNORECASE,
+)
+_PAST_FEM_DZIALAM_GUARD_RE = re.compile(
+    r"(?:widziałam|wiedziałam|siedziałam|^(?:przy)?odziałam)$",
+    re.IGNORECASE,
+)
+_PREP_BEFORE_LAM_NOUN_RE = re.compile(
+    r"(?:^|(?<!\w))(?:w|we|na|przez|bez|beze|do|od|ode|z|ze|o|za|pod|pode|nad|nade|przed|przede)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _is_non_past_or_noun_lam(word_low: str, text: str = "", match_start: int = -1) -> bool:
+    """Returns True if a -łam token is a gender-neutral present/future/imperative verb or noun."""
+    w = (word_low or "").strip().lower()
+    if not w:
+        return False
+    if w in _PRESENT_LAM_EXCEPTIONS or w in _NON_PAST_LAM_NOUNS:
+        return True
+    if _NON_PAST_LAM_PREFIXED_RE.match(w) and not _PAST_FEM_DZIALAM_GUARD_RE.search(w):
+        return True
+    if text and match_start > 0:
+        prefix = text[:match_start].replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+        if _PREP_BEFORE_LAM_NOUN_RE.search(prefix):
+            return True
+    return False
 
 _FEM_1P_RE = re.compile(
     r"\b([a-ząćęłńóśźż]{2,}(?:łam|łabym|łyśmy))\b",
@@ -109,7 +150,10 @@ _MASC_1P_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Detector #1 (OBS-34): Title / honorific / oblique adjective directly preceding capitalized title nominative.
+# Detector #1 (OBS-34 + B2-10): Title / honorific / oblique adjective directly preceding capitalized title nominative,
+# allowing valid Polish honorific + profession/office pairs ('Pani Doktor', 'Pani Profesor', 'Pani Dyrektor',
+# 'Pani Prezydent', 'Pani Minister', 'Pani Mecenas') while still catching real duplicates ('Pan Pan', 'Pani Pani',
+# 'Panie Panie', 'Doktor Doktor', 'Małżonka Małżonka', etc.).
 _DOUBLE_TITLE_FIRST = (
     r"(?:Małżonk[aąięe]|pani|lady|lord(?:a|owi|em|zie)?|młod[aą]|starsz[aą]|"
     r"księżniczk[aąię]|królow[aąej]|generał[aem]?|cesarzow[aąej]|nałożnic[aąęyi])"
@@ -119,11 +163,19 @@ _DOUBLE_TITLE_SECOND = (
     r"Mistrz|Mistrzyni|Kapłanka|Bogini|Bóg|Sierżant|Profesor|Doktor)"
 )
 _DOUBLE_OR_BROKEN_TITLE_RE = re.compile(
-    rf"(?i:{_DOUBLE_TITLE_FIRST})\s+{_DOUBLE_TITLE_SECOND}\b"
+    rf"(?!(?i:pan[iaę]?\s+(?:doktor|profesor|dyrektor|prezydent|minister|mecenas)\b))"
+    rf"(?:(?i:{_DOUBLE_TITLE_FIRST})\s+{_DOUBLE_TITLE_SECOND}\b|"
+    rf"\b(?i:(pan|pani|panie|doktor|profesor|lord|lady|król|królowa|cesarz|generał))\s+(?i:\1)\b)"
 )
 
 _BAD_ELLIPSIS_RE = re.compile(r"(?<!\.)\.\.(?!\.)|\.\.\.\.+")
-_ORPHAN_BREAK_RE = re.compile(r"(?:^|\s)[wziaouWZIAOU]\s*\\N")
+# B2-10: Lowercase single-letter conjunctions/prepositions before \N are always orphan breaks;
+# uppercase single letters (W/Z/I/A/O/U) only count as orphan breaks at sentence/clause start or in ALL-CAPS,
+# never after a lowercase noun ('drużynie A\N', 'klasy A\N', 'planu A\N', 'oceną A\N', 'krwi O\N').
+_ORPHAN_BREAK_RE = re.compile(
+    r"(?:^|\s)[wziaou]\s*\\N|"
+    r"(?:^|(?:[.?!…—–\-\"„(\[:;]|\\N|[A-ZĄĆĘŁŃÓŚŹŻ]{2,})\s+)[WZIAOU]\s*\\N"
+)
 _NONHUMAN_1P2P_RE = re.compile(
     r"\b[a-ząćęłńóśźż]{2,}(?:łem|łam|łeś|łaś|łbym|łabym|łyśmy|liśmy)\b",
     re.IGNORECASE,
@@ -175,12 +227,14 @@ _CORRUPTED_N_VOWEL_PREFIX_RE = re.compile(
 _CORRUPTED_N_MIDSENTENCE_FALLBACK_RE = re.compile(
     r"(?<=[a-ząćęłńóśźż,]\s)(N([aeiouyóąę][a-ząćęłńóśźż]{3,}))\b"
 )
-# Standard 14.x-0i (B4): Z1-pure Path-2 filters for legitimate Polish N-words and vowel-initial Polish stems
+# Standard 14.x-0i (B4) + B2-10: Z1-pure Path-2 filters for legitimate Polish N-words and vowel-initial Polish stems
 _PL_VALID_CAP_N_WORD_RE = re.compile(
     r"^N(?:"
+    r"[ao]\b|"
     r"ie|aj|ad|a[bcdfghjklłmnprsśtwzźż]|auk|auc|"
     r"ow(?:[yaeiąo]\b|ej\b|ego\b|emu\b|ym\b|ymi\b|ych\b|oś|ocz|in|ic|el|or|ot|sz|o[bcdfghjklłmnprsśtwzźż])|"
     r"oc(?:$|y\b|ą\b|e\b|ach\b|ami\b|om\b|n|leg|ow)|"
+    r"umer|iszcz|isk|iby|ios|ies|iż\b|"
     r"asz|ikt|ic|igd|awet|atomiast|iestety|atural|auczyc|ajwyż|ajlep|ajpierw|ieśmiertel"
     r")"
 )
@@ -269,7 +323,10 @@ _PL_NUMBER_WORD_RE = re.compile(
     r"tysiąc|tysięc|tysięczn|milion|miliard|"
     r"kilkana[śs]c|kilkanast|kilkunast|kilkadziesi|kilkudziesi|kilkaset|kilkuset|"
     r"paręna[śs]c|parunast|parędziesi|paruset|paręset|"
-    r"tuzin|kop[ęa]\b|połow|pół|ćwierć|setn|milionow"
+    r"tuzin|kop[ęa]\b|połow|pół|ćwierć|setn|milionow|"
+    r"dwoje|troje|czworo|pięcioro|sześcioro|siedmioro|ośmioro|dziewięcioro|dziesięcioro|kilkoro|"
+    r"dych[aęiy]?\b|dyszk[aęiy]?\b|stów(?:[aęyk]|ek|k[aęiy]?)?\b|kwadrans\w*|dob[aęy]\b|"
+    r"cał(?:y|ego|ym)\s+rok\w*|stuleci\w*|tysiącleci\w*|pokole[ńn]\w*|zerow\w*|zer(?:o|a|em|u|ze)\b|koł[ao]\b"
     r")",
     re.IGNORECASE,
 )
@@ -413,7 +470,9 @@ def _has_1p_gendered_verb(pl_clean_no_quotes: str) -> bool:
         return False
     for m in _PL_1P_GENDERED_VERB_RE.finditer(pl_clean_no_quotes):
         w_low = m.group(1).lower()
-        if w_low in _PRESENT_LAM_EXCEPTIONS or w_low in POLISH_NON_VERB_LEM_SSOT:
+        if w_low in POLISH_NON_VERB_LEM_SSOT:
+            continue
+        if w_low.endswith("łam") and _is_non_past_or_noun_lam(w_low, pl_clean_no_quotes, m.start()):
             continue
         if w_low.endswith("łem") and is_prepositional_non_verb_lem(pl_clean_no_quotes, m.start()):
             continue
@@ -520,8 +579,13 @@ def _has_corrupted_double_backslash_n(
         cand_word = "n" + tail_word.lower()
         if cand_word in names_set:
             continue
-        if en_low and re.search(rf"\b{re.escape(cand_word)}\b", en_low):
-            continue
+        if en_low:
+            if re.search(rf"\b{re.escape(cand_word)}\b", en_low):
+                continue
+            # B2-10: Match Polish-inflected proper names on N- against English base stem (e.g. Nordena <-> Norden)
+            cand_stem = re.sub(r"(?:owi|iem|em|ie|om|ami|ach|ów|[auyięąoe])$", "", cand_word)
+            if len(cand_stem) >= 4 and re.search(rf"\b{re.escape(cand_stem)}[a-z']*\b", en_low):
+                continue
         if not has_le_ref:
             if _PL_VALID_CAP_N_WORD_RE.match(full_n_word):
                 continue
@@ -661,13 +725,15 @@ def _find_dropped_dialogue_number(en_pure: str, pl_pure: str) -> Optional[str]:
             continue
         if re.search(r"[\d][.,]$", prefix):
             continue
+        if re.search(r"\d\s*/\s*$", prefix):
+            continue
         if _EN_NUM_PREFIX_EXCLUDE_RE.search(prefix):
             continue
-        if re.match(r"^(?::\d|\.\d|,\d)", suffix):
+        if re.match(r"^(?::\d|\.\d|,\d|\s*/\s*\d)", suffix):
             continue
         if re.match(r"^(?:st|nd|rd|th)\b", suffix, re.IGNORECASE):
             continue
-        if re.match(r"^\s*%", suffix):
+        if re.match(r"^\s*(?:%|percent\b|per\s+cent\b)", suffix, re.IGNORECASE):
             continue
         if suffix and suffix[0].isalpha():
             continue
@@ -2108,7 +2174,7 @@ def evaluate_episode_e1(
         if verified_gen == "MALE":
             for m in _FEM_1P_RE.finditer(pl_clean):
                 word = m.group(1).lower()
-                if word not in _PRESENT_LAM_EXCEPTIONS:
+                if not _is_non_past_or_noun_lam(word, pl_clean, m.start()):
                     red_flags.append(
                         {
                             "code": "GENDER_1P_MISMATCH",
@@ -2389,8 +2455,10 @@ def evaluate_episode_e1(
 
         # Resolve English reference line once for sign truncation, continuity, and RED checks
         en_raw_curr = str((le_entry.get("en_text") if le_entry else None) or "")
+        best_ov_en_ev = None
         if not en_raw_curr and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
             en_raw_curr = en_dialogues[lid].text or ""
+            best_ov_en_ev = en_dialogues[lid]
         elif not en_raw_curr and en_dialogues:
             best_ov_en = ""
             best_score = (0, -1, 0)
@@ -2406,14 +2474,31 @@ def evaluate_episode_e1(
                     if score > best_score:
                         best_score = score
                         best_ov_en = en_ev.text or ""
+                        best_ov_en_ev = en_ev
             en_raw_curr = best_ov_en
 
         if _is_sign_or_song_event(ev, le_entry):
             if (not is_credits_staff) and (not is_vec_drawing) and (not _is_song_event(ev, le_entry)):
+                # B2-10: 1:N sign guard — skip FP when len(pl_dialogues) != len(en_dialogues) and >= 2 PL sign events overlap the same EN sign interval
+                is_one_to_n_sign = False
+                if len(pl_dialogues) != len(en_dialogues):
+                    ref_s = int(best_ov_en_ev.start) if best_ov_en_ev is not None else int(ev.start)
+                    ref_e = int(best_ov_en_ev.end) if best_ov_en_ev is not None else int(ev.end)
+                    ov_pl_signs = sum(
+                        1
+                        for pe in pl_dialogues
+                        if (
+                            not _is_vector_drawing_event(pe)
+                            and _is_sign_or_song_event(pe, None)
+                            and (min(int(pe.end), ref_e) - max(int(pe.start), ref_s)) > 0
+                        )
+                    )
+                    if ov_pl_signs >= 2:
+                        is_one_to_n_sign = True
                 en_pure_sign = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
                 pl_pure_sign = _pure_onscreen_text(raw_text)
                 is_raw_vec_en = bool(re.match(r"^\s*m\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+[lbsc]\b", en_pure_sign))
-                if (not is_raw_vec_en) and len(en_pure_sign) >= 60 and 0 < len(pl_pure_sign) < 0.30 * len(en_pure_sign):
+                if (not is_one_to_n_sign) and (not is_raw_vec_en) and len(en_pure_sign) >= 60 and 0 < len(pl_pure_sign) < 0.30 * len(en_pure_sign):
                     amber_flags.append(
                         {
                             "code": "SIGN_OVER_TRUNCATION",

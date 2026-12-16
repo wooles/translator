@@ -2156,6 +2156,106 @@ def test_b2_9_multi_actor_prepositional_cie_and_translator_guards():
     assert r"{\fs80}" in rem
 
 
+def test_b2_10_audit_e1_gate_calibration_all_six_rules(tmp_path: Path):
+    """B2-10: Number words/percent/fractions, 1:N sign truncation, morph -łam, Pani Doktor, grade-A break, \\NN N-words."""
+    import json
+    import pysubs2
+    from tools import audit_e1_gate as gate
+
+    # 1. _PL_NUMBER_WORD_RE + _find_dropped_dialogue_number
+    for en_s, pl_s in (
+        ("There are 10 of them.", "Jest ich dziesięcioro."),
+        ("I found 12 volunteers.", "Znalazłem kilkoro ochotników."),
+        ("Give me 10 coins.", "Daj mi dychę!"),
+        ("It costs 100 coins.", "Kosztuje stówę."),
+        ("Wait 15 minutes.", "Poczekaj kwadrans."),
+        ("In 24 hours we leave.", "Za dobę wyruszamy."),
+        ("After 12 months of training.", "Po całym roku treningu."),
+        ("Over 100 years ago.", "Przed stuleciami."),
+        ("That is 100 percent certain.", "To całkowita pewność."),
+        ("Not even 1/100 of his strength.", "Nawet ułamek jego siły."),
+        ("Score dropped to 10 points.", "Wynik spadł do zera."),
+    ):
+        assert gate._find_dropped_dialogue_number(en_s, pl_s) is None, f"FP dropped number: {en_s!r} / {pl_s!r}"
+    # True numeric drop MUST still trigger
+    assert gate._find_dropped_dialogue_number("There are 40 soldiers outside.", "Na zewnątrz stoi mnóstwo żołnierzy.") == "40"
+
+    # 2. Morphosyntactic -łam rule (_is_non_past_or_noun_lam)
+    for neutral_lam in ("zwołam", "skłam", "nakłam", "okłam", "wywołam", "podziałam", "oddziałam", "zapałam", "chłam", "szlam", "odłam", "przełam"):
+        assert gate._is_non_past_or_noun_lam(neutral_lam) is True, f"Expected non-past/noun -łam: {neutral_lam}"
+    assert gate._is_non_past_or_noun_lam("ułam", "Znalazłem w ułam kamienia.", 12) is True
+    for real_past_fem in ("poszłam", "widziałam", "powiedziałam", "wiedziałam", "siedziałam", "spałam", "łapałam", "zmokłam", "uciekłam", "zrobiłam"):
+        assert gate._is_non_past_or_noun_lam(real_past_fem) is False, f"False neutral on real past fem: {real_past_fem}"
+    assert gate._has_1p_gendered_verb("Zaraz zwołam radę i podziałam.") is False
+    assert gate._has_1p_gendered_verb("Wczoraj widziałam burzę.") is True
+
+    # 3. _DOUBLE_OR_BROKEN_TITLE_RE: allow valid Polish 'Pani Doktor/Profesor/Dyrektor/Prezydent/Minister/Mecenas'
+    for valid_title in (
+        "Dzień dobry, Pani Doktor!",
+        "Pani Profesor ma wykład.",
+        "Rozmawiałem z Pani Dyrektor.",
+        "Pani Prezydent ogłosiła decyzję.",
+        "Pani Minister przybyła na salę.",
+        "Pani Mecenas zabierze głos.",
+    ):
+        assert gate._DOUBLE_OR_BROKEN_TITLE_RE.search(valid_title) is None, f"FP double title: {valid_title}"
+    for broken_title in ("Pan Pan Kowalski", "Pani Pani Anna", "Panie Panie!", "Doktor Doktor", "Małżonka Małżonka", "pani Księżniczka"):
+        assert gate._DOUBLE_OR_BROKEN_TITLE_RE.search(broken_title) is not None, f"Missed broken title: {broken_title}"
+
+    # 4. _ORPHAN_BREAK_RE: allow uppercase grade/group letters ('drużynie A\\N', 'klasy A\\N', 'planu A\\N', 'oceną A\\N')
+    for ok_grade in (
+        r"Jestem w drużynie A\Nod zeszłego roku.",
+        r"Zawodnicy drużyny A\Nwygrali mecz.",
+        r"Uczniowie klasy A\Nidą pierwsi.",
+        r"Członkowie grupy A\Nczekają na sygnał.",
+        r"Trzymamy się planu A\Nbez zmian.",
+        r"Zdała z oceną A\Ni wyróżnieniem.",
+    ):
+        assert gate._ORPHAN_BREAK_RE.search(ok_grade) is None, f"FP orphan break on grade/class A: {ok_grade}"
+    for bad_orphan in (r"Poszedł w\Nlas.", r"Kot i\Npies.", r"Tak. A\Nty?", r"W\Ndomu cicho."):
+        assert gate._ORPHAN_BREAK_RE.search(bad_orphan) is not None, f"Missed real orphan break: {bad_orphan}"
+
+    # 5. _has_corrupted_double_backslash_n: allow Polish N-words ('Na','No','Nie','Nic','Nigdy','Nasz','Nikt','Nagle','Nawet','Nadal','Numer','Niszcz') & EN N-names
+    for ok_n in (
+        (r"Czekaj,\NNa pewno!", ""),
+        (r"No cóż,\NNo dobrze.", ""),
+        (r"Słuchaj,\NNie ruszaj się.", ""),
+        (r"Spokojnie,\NNic się nie stało.", ""),
+        (r"Pamiętaj,\NNigdy nie wracaj.", ""),
+        (r"Gotowi,\NNasz czas nadszedł.", ""),
+        (r"Cisza,\NNikt nie usłyszy.", ""),
+        (r"Wtedy,\NNagle zgasło światło.", ""),
+        (r"Wiem,\NNawet ty nie wierzysz.", ""),
+        (r"Zostań,\NNadal tu jestem.", ""),
+        (r"Sprawdź,\NNumer siedem.", ""),
+        (r"Rozkaz,\NNiszcz wszystko!", ""),
+        (r"Widziałem,\NNordena wczoraj.", "I saw Norden yesterday."),
+        (r"Znam,\NNorbuka dobrze.", "I know Norbuk well."),
+        (r"Zapytaj,\NNoralii o drogę.", "Ask Noralia for directions."),
+    ):
+        assert gate._has_corrupted_double_backslash_n(ok_n[0], en_ref=ok_n[1], le_entry=None) is False, f"FP \\NN: {ok_n}"
+    assert gate._has_corrupted_double_backslash_n(r"Rwące wody\NNuniosły łódź.", le_entry=None) is True
+
+    # 6. SIGN_OVER_TRUNCATION 1:N guard (len(pl_dialogues) != len(en_dialogues) with >= 2 overlapping PL signs)
+    en_ass = tmp_path / "sign1n.en.ass"
+    pl_ass = tmp_path / "sign1n.pl.ass"
+    ev_jsonl = tmp_path / "sign1n.events.jsonl"
+    ev_jsonl.write_text("", encoding="utf-8")
+
+    en_s = pysubs2.SSAFile()
+    en_s.events.append(pysubs2.SSAEvent(start=1000, end=5000, style="Sign", name="Sign", text="Very Long Official Notice Board Announcement Covering The Entire Town Square"))
+    en_s.save(str(en_ass))
+
+    pl_s = pysubs2.SSAFile()
+    pl_s.events.append(pysubs2.SSAEvent(start=1000, end=5000, style="Sign", name="Sign", text="Ogłoszenie"))
+    pl_s.events.append(pysubs2.SSAEvent(start=1000, end=5000, style="Sign", name="Sign", text="Rynku Głównego"))
+    pl_s.save(str(pl_ass))
+
+    res_1n = gate.evaluate_episode_e1(ev_jsonl, pl_ass, en_ass)
+    assert not any(f["code"] == "SIGN_OVER_TRUNCATION" for f in res_1n["amber_flags"])
+
+
+
 
 
 
