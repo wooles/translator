@@ -4148,24 +4148,62 @@ def _is_interrogative_epistemic_verb(tok: str) -> bool:
     return any(t.startswith(pref) for pref in _INTERROGATIVE_EPISTEMIC_PREFIXES)
 
 
+_SUBORDINATING_CONJ_BEFORE_CZY_RE = re.compile(
+    r"(?:(?<=\\[Nnh])|\b(?<!\\))(?:"
+    r"skoro|jeśli(?:by)?|jeżeli(?:by)?|gdy(?:by|ż)?|kiedy|choć(?:by)?|chociaż(?:by)?|"
+    r"ponieważ|bo|żeby(?:m|ś|śmy|ście)?|aby(?:m|ś|śmy|ście)?|zanim|dopóki|mimo|pomimo|odkąd|aczkolwiek"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def strip_binary_alt_comma_before_czy(m: re.Match) -> str:
     """
-    Standard 11.2.24 (Z16-amendment #15 / DEF-04, Filar LX):
+    Standard 11.2.24 (Z16-amendment #15 / DEF-04, Filar LX) + Standard B2-6:
     Usuwa zbędny przecinek w binarnej alternatywie rozłącznej przed 'czy (bez|nie|tak)',
-    zachowując przecinek po inicjalnym wołaczu (Standard 9.4 2B.10) oraz w zdaniach
-    podrzędnych pytajnych zależnych po czasownikach pytajnych i epistemicznych.
+    zachowując przecinek:
+    - po inicjalnym wołaczu (w tym po granicy linii/zdania '...\\N<Imię>, czy tak?'),
+    - przy powtarzanym spójniku 'czy ..., czy ...' w obrębie tego samego zdania (PWN [347]),
+    - po zdaniach podrzędnych wprowadzonych spójnikiem podrzędnym ('skoro/jeśli/gdy/bo/żeby/...'),
+    - w zdaniach podrzędnych pytajnych zależnych po czasownikach pytajnych i epistemicznych.
     """
-    prefix_clean = re.sub(r"\{[^}]*\}", "", m.string[:m.start(1)]).strip()
+    raw_prefix = m.string[:m.start(1)]
+    # Never mutate inside an unclosed ASS override tag '{...}'
+    if raw_prefix.count("{") > raw_prefix.count("}"):
+        return m.group(0)
+
     word = m.group(1)
+    # Handle callers using legacy \b regexes where \b before \N<Word> splits between '\' and 'N'
+    if (
+        raw_prefix.endswith("\\")
+        and not raw_prefix.endswith("\\\\")
+        and len(word) > 1
+        and word[0] in ("N", "n", "h")
+    ):
+        raw_prefix = raw_prefix + word[0]
+        word = word[1:]
+
+    prefix_clean = re.sub(r"\{[^}]*\}", "", raw_prefix).strip()
     word_low = word.lower()
 
-    # 1. Ochrona inicjalnego wołacza (Standard 9.4 2B.10)
+    # 1. Ochrona inicjalnego wołacza (Standard 9.4 2B.10 + B2-6 ...\N boundary)
     is_start_of_sentence = (
         not prefix_clean
         or prefix_clean in ("-", "–", "—", '"', "„", "...", "…")
         or bool(re.search(r"(?:\\N|\\n|[.?!…])\s*[-–—]?\s*$", prefix_clean))
     )
     if word and word[0].isupper() and word_low not in ("tak", "nie", "bez", "to") and is_start_of_sentence:
+        return m.group(0)
+
+    # Current sentence fragment before matched word (splits on sentence terminators or dual-speaker dash breaks)
+    current_sentence_prefix = re.split(r"(?:[.?!…]|(?:\\N|\\n)\s*[-–—]\s*)", prefix_clean)[-1]
+
+    # 1a. B2-6: Ochrona powtarzanego spójnika 'czy ..., czy ...' w obrębie zdania
+    if re.search(r"(?:(?<=\\[Nnh])|\b(?<!\\))czy\b", current_sentence_prefix, re.IGNORECASE):
+        return m.group(0)
+
+    # 1b. B2-6: Ochrona zdań podrzędnych ('skoro/jeśli/jeżeli/gdy/kiedy/choć/chociaż/ponieważ/bo/żeby/aby/zanim/dopóki/mimo')
+    if _SUBORDINATING_CONJ_BEFORE_CZY_RE.search(current_sentence_prefix):
         return m.group(0)
 
     # 2. Ochrona pytania zależnego bezpośrednio po czasowniku pytajnym / epistemicznym
@@ -4189,6 +4227,18 @@ def strip_binary_alt_comma_before_czy(m: re.Match) -> str:
                 return m.group(0)
 
     return f"{m.group(1)} czy {m.group(2)}"
+
+
+def _fix_witaj_z_powrotem(m: re.Match) -> str:
+    """B2-6: Preserve initial case and comma/ellipsis/question while removing 'z powrotem' calque."""
+    lead = "W" if m.group(1).isupper() else "w"
+    base = f"{lead}ita{m.group(2)}"
+    punct = m.group(3)
+    if punct == ",":
+        return f"{base},"
+    if punct in ("...", "…", "?"):
+        return f"{base}{punct}"
+    return f"{base}!"
 
 
 TYPO_NORMALIZATIONS = [
@@ -4292,8 +4342,8 @@ TYPO_NORMALIZATIONS = [
     (r"\b[Zz]rób\s+swoje\s+najlepsze\b", lambda m: "Daj z siebie wszystko" if m.group(0)[0].isupper() else "daj z siebie wszystko"),
     (r"\b[Zz]róbcie\s+swoje\s+najlepsze\b", lambda m: "Dajcie z siebie wszystko" if m.group(0)[0].isupper() else "dajcie z siebie wszystko"),
     (r"\b[Dd]obrej\s+nocy\b", lambda m: "Dobranoc" if m.group(0)[0].isupper() else "dobranoc"),
-    # Anti-pivot fansub cliché eradication (Filar CLXVI)
-    (r"\b([Ww])ita(j|jcie|m|my)\s+z\s+powrotem(!|\.|\.\.\.|,)?(?=\s|$|[,\.!\?])", lambda m: ("Witajcie!" if m.group(2) == "jcie" else ("Witamy!" if m.group(2) == "my" else ("Witam!" if m.group(2) == "m" else "Witaj!")))),
+    # Anti-pivot fansub cliché eradication (Filar CLXVI + B2-6 case/comma preservation)
+    (r"\b([Ww])ita(j|jcie|m|my)\s+z\s+powrotem(\.\.\.|…|[!\.,\?])?(?=\s|$|[,\.!\?…])", _fix_witaj_z_powrotem),
     (r"\b([Nn])ie\s+ma\s+mowy,?\s+(?:że|a)?by(śmy|ście|m|ś)?\b", lambda m: ("Wykluczone, by" if m.group(1).isupper() else "wykluczone, by") + (m.group(2) or "")),
     (r"\b([Mm](?:am|asz|a|amy|acie|ają|iałem|iałam|iał|iała|iało|ieliśmy|iałyśmy|ieli|iały|iałby|iałaby|iałoby|ieliby|iałyby)|[Bb]ęd(?:ę|ziesz|zie|ziemy|ziecie|dą)\s+mieć)\s+taką\s+nadzieję\b", r"\1 nadzieję"),
     (r"\b([Mm](?:am|asz|a|amy|acie|ają|iałem|iałam|iał|iała|iało|ieliśmy|iałyśmy|ieli|iały|iałby|iałaby|iałoby|ieliby|iałyby)|[Bb]ęd(?:ę|ziesz|zie|ziemy|ziecie|dą)\s+mieć)\s+nadzieję\s+na\s+to\b", r"\1 nadzieję"),
@@ -4302,8 +4352,8 @@ TYPO_NORMALIZATIONS = [
     (r"(^|[^\w]|\\[Nnh])ouji([!\?…]+)", r"\g<1>książę\g<2>"),
     # Conversational continuation calque (Filar IV / CLVI)
     (r"(^|[^\w]|\\[Nnh])([Ii]|[Aa])\s+co\s+z\s+tego\?(\s*\\N\s*|\s+)(?=[Tt]o\s+wy\b|[Cc]hodzicie\b|[Jj]esteście\b|[Cc]o\s+było\b|[Cc]o\s+dalej\b|[Jj]ak\s+to\b)", r"\g<1>\g<2> co?\g<3>"),
-    # Binary alternative comma eradication: 'w kapciach, czy bez' -> 'w kapciach czy bez' (Filar XCI / Standard 11.2.24 DEF-04)
-    (r"\b([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b", strip_binary_alt_comma_before_czy),
+    # Binary alternative comma eradication: 'w kapciach, czy bez' -> 'w kapciach czy bez' (Filar XCI / Standard 11.2.24 DEF-04 / B2-6)
+    (r"(?:(?<=\\[Nnh])|\b(?<!\\))([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b", strip_binary_alt_comma_before_czy),
     # Trailing cut-off speech attached dash: '<Imię>–' -> '<Imię>...' (Filar XCI)
     (r"([A-Za-ząćęłńóśźż])–(?=\s*\\N|\s*$|[!\?…])", r"\1..."),
     # Deictic temporal syntax normalizations (Filar CLXVIII)
@@ -4317,9 +4367,6 @@ TYPO_NORMALIZATIONS = [
     (r"\b([Ww])\s+dzisiejszą\s+noc\b", lambda m: "Dziś w nocy" if m.group(1) == "W" else "dziś w nocy"),
     (r"\b([Pp])rzyszłotygodniow(?:y|ą|a|e|ego|ej|emu|ym|ych|ymi)?\s+([a-ząćęłńóśźż]+)\b",
      lambda m: (f"{m.group(2)} w przyszłym tygodniu" if m.group(1) == "p" else f"{m.group(2).capitalize()} w przyszłym tygodniu")),
-    # Eradication of youth slang 'żenada' in dialogue (Filar CLXX)
-    (r"\b([Aa]le|[Cc]o\s+za)\s+żenada[!\?…\.]*", lambda m: ("Ale marudzisz..." if m.group(1)[0].isupper() else "ale marudzisz...")),
-    (r"^\s*([Żż]enada)[!\?…\.]*\s*$", lambda m: ("Ale marudzisz..." if m.group(1)[0].isupper() else "ale marudzisz...")),
     (r"(?<!\bbas\s)(?<!\bperkusja\s)(?<!\bi\s)\b[Ii]\s+gitara[!]+", lambda m: "Doskonale!" if m.group(0)[0].isupper() else "doskonale!"),
     (r"\b[Ss]tul\s+pysk\b", lambda m: "Zamilcz" if m.group(0)[0].isupper() else "zamilcz"),
     (r"\b[Zz]mywajmy\s+się\s+stąd\b", lambda m: "Uciekajmy stąd" if m.group(0)[0].isupper() else "uciekajmy stąd"),
@@ -4328,7 +4375,6 @@ TYPO_NORMALIZATIONS = [
     (r"\b[Kk]łamstwo\s+jak\s+byk\b", lambda m: "Bezczelne kłamstwo" if m.group(0)[0].isupper() else "bezczelne kłamstwo"),
     (r"\b[Pp]rzejmuję\s+stery\b", lambda m: "Teraz ja mówię" if m.group(0)[0].isupper() else "teraz ja mówię"),
     (r"\b[Dd]la\s+zabicia\s+czasu\b", lambda m: "Dla rozrywki" if m.group(0)[0].isupper() else "dla rozrywki"),
-    (r"\b[Ww]ylec(?:ieć|iał|iała|ieli)\s+ze\s+szkoły\b", "zostać wydalonym ze szkoły"),
     # Closed invariant PWN preposition-pronoun phonetic forms and idioms (0.00 PLN)
     (r"\b([Dd]la)\s+mię\b", lambda m: "Dla mnie" if m.group(1)[0].isupper() else "dla mnie"),
     (r"\b([Oo]de)\s+mie\b", lambda m: "Ode mnie" if m.group(1)[0].isupper() else "ode mnie"),
@@ -4645,61 +4691,8 @@ def sanitize_lexical_text(text: str) -> str:
             else:
                 res = re.sub(pat, repl, res)
 
-    # Subject nominative title repair: '<Tytuł> <Nazwisko>a <Czasownik>' -> '<Tytuł> <Nazwisko> <Czasownik>'
-    TITLES_SUBJECT_PAT = r"[Pp]an|[Pp]ani|[Mm]istrz|[Pp]rofesor|[Dd]oktor|[Pp]isarz|[Rr]eżyser|[Rr]edaktor|[Aa]utor|[Mm]angaka|[Ss]ensei"
-
-    POLISH_ADVERBS = {
-        "faktycznie", "naprawdę", "bardzo", "właśnie", "wczoraj", "dzisiaj", "jutro",
-        "wtedy", "teraz", "zaraz", "nagle", "znowu", "ponownie", "dobrze", "źle",
-        "szybko", "wolno", "także", "również", "jednak", "przecież", "wcale", "zawsze", "nigdy", "osobiście"
-    }
-
-    # Case 1: Title + Surname + Given Name + Verb with line break
-    def _fix_nominative_two_part_title_subject(m):
-        prefix = m.group(1)
-        title = m.group(2)
-        sep1 = m.group(3)
-        surname_stem = m.group(4)
-        sep2 = m.group(5)
-        given_name = m.group(6)
-        sep3 = m.group(7)
-        verb = m.group(8)
-        if title.lower() == "pani" or given_name.lower() in POLISH_ADVERBS:
-            return m.group(0)
-        full_surname = (surname_stem + "a").lower()
-        if full_surname in CANONICAL_A_NAMES or full_surname.endswith(("da", "ta", "ka", "ma", "ba")):
-            clean_surname = surname_stem + "a"
-        else:
-            clean_surname = surname_stem
-        clean_given = given_name.capitalize()
-        return f"{prefix}{title}{sep1}{clean_surname}{sep2}{clean_given}{sep3}{verb}"
-
-    res = re.sub(
-        rf"(^|[^\w]|\\[Nnh])({TITLES_SUBJECT_PAT})(\s+|\\[Nnh]+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]*[bcdfghjklmnprstvwxz])a(\s+|\\[Nnh]+)([A-Za-ząćęłńóśźż]+)(\s+|\\[Nnh]+)((?:nie\s+)?[a-ząćęłńóśźż]+(?:ł|łby|ła|ło|li|ły))\b",
-        _fix_nominative_two_part_title_subject,
-        res
-    )
-
-    # Case 2: Title + Single Name + Verb ('<Tytuł> <Imię>a <Czasownik>' -> '<Tytuł> <Imię> <Czasownik>')
-    def _fix_nominative_title_subject(m):
-        prefix = m.group(1)
-        title = m.group(2)
-        sep1 = m.group(3)
-        name_stem = m.group(4)
-        sep2 = m.group(5)
-        verb = m.group(6)
-        if title.lower() == "pani":
-            return m.group(0)
-        full_name = (name_stem + "a").lower()
-        if full_name in CANONICAL_A_NAMES or full_name.endswith(("da", "ta", "ka", "ma", "ba")):
-            return m.group(0)
-        return f"{prefix}{title}{sep1}{name_stem}{sep2}{verb}"
-
-    res = re.sub(
-        rf"(^|[^\w]|\\[Nnh])({TITLES_SUBJECT_PAT})(\s+|\\[Nnh]+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]*[bcdfghjklmnprstvwxz])a(\s+|\\[Nnh]+)((?:nie\s+)?[a-ząćęłńóśźż]+(?:ł|łby|ła|ło|li|ły))\b",
-        _fix_nominative_title_subject,
-        res
-    )
+    # Standard B2-6: Blind '-a' surname truncation (_fix_nominative_title_subject /
+    # _fix_nominative_two_part_title_subject) removed because it mutilated valid -a surnames.
     res = sanitize_pronominal_somatic_possession(res)
     res = sanitize_deictic_motion_vector(res)
     res = sanitize_sensory_pleonasm(res)
@@ -5198,7 +5191,8 @@ def sanitize_closed_idioms_and_prepositions(text: str) -> str:
         (r"\b([Zz])\s+mną\b", lambda m: "Ze mną" if m.group(1)[0].isupper() else "ze mną"),
         (r"\b([Pp]rzed)\s+mną\b", lambda m: "Przede mną" if m.group(1)[0].isupper() else "przede mną"),
         # PWN Preposition phonetic alternations: 'ze' before s/z/sz/ż/ś/ź + consonant, 'we' before w/f + consonant
-        (r"\b([Zz])\s+(stali|złota|żelaza|szkła|srebra|strachu|szmaragdu|złości|zazdrości|związku|Szwecji|Szwajcarii)\b",
+        # Standard B2-6: 'zazdrości' removed ('z zazdrości' per PWN; 'żelaza' retained until Stage 2 Z16-amendment).
+        (r"\b([Zz])\s+(stali|złota|żelaza|szkła|srebra|strachu|szmaragdu|złości|związku|Szwecji|Szwajcarii)\b",
          lambda m: ("Ze " if m.group(1).isupper() else "ze ") + m.group(2)),
         (r"(^|\\[Nnh]|[^\w])([Zz])e((?:\s|\\[Nnh])+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)\b", _fix_ze_before_consonant_toponyms),
         (r"\b([Ww])\s+(Francji|Florencji|Flandrii|Włoszech|wrześniu|wtorku|wpół)\b",

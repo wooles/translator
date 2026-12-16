@@ -1831,6 +1831,95 @@ def test_b2_5_sanitize_toponymic_preposition_governance():
     assert fn("{\\comment do zamek Północy} Idziemy do zamek Północy.").startswith("{\\comment do zamek Północy}")
 
 
+def test_b2_6_punctuation_lexical_and_preposition_fixes():
+    """B2-6: strip_binary_alt_comma_before_czy guards, no surname truncation, Witaj/slander/zazdrości fixes."""
+    import re
+    from series_memory import (
+        sanitize_lexical_text,
+        sanitize_closed_idioms_and_prepositions,
+        strip_binary_alt_comma_before_czy,
+    )
+
+    # 1. strip_binary_alt_comma_before_czy:
+    # 1a. Repeated correlative 'czy ..., czy ...' within the same sentence MUST keep the comma
+    for s in (
+        "Czy chcesz herbatę, czy nie?",
+        "Czy pójdziesz w kapciach, czy bez?",
+        "Nieważne, czy się zgodzisz, czy nie.",
+    ):
+        assert sanitize_lexical_text(s) == s
+        assert sanitize_lexical_text(sanitize_lexical_text(s)) == s
+
+    # 1b. Subordinate clauses before ', czy' MUST keep the comma
+    for s in (
+        "Skoro już tu jesteś, czy nie pomożesz?",
+        "Jeśli wygrasz, czy nie wrócisz?",
+        "Jeżeli pada, czy tak zostawisz?",
+        "Gdyby przyszedł, czy nie powiedziałbyś mu?",
+        "Kiedy wrócisz, czy nie zadzwonisz?",
+        "Choć to trudne, czy nie spróbujesz?",
+        "Chociaż późno, czy nie wyjdziemy?",
+        "Ponieważ się boję, czy nie zostaniesz?",
+        "Bo widzisz, czy nie lepiej poczekać?",
+        "Zrobiłem to, żeby zobaczyć, czy nie kłamie.",
+        "Zanim odejdziesz, czy nie powiesz prawdy?",
+        "Dopóki trwa noc, czy nie powinniśmy czekać?",
+        "Mimo chłodu, czy nie wyjdziemy?",
+    ):
+        assert sanitize_lexical_text(s) == s
+
+    # 1c. Vocative after ...\N boundary (both new regex and legacy \b caller regex)
+    voc_line = "Wróciłeś...\\NMariko, czy tak?"
+    assert sanitize_lexical_text(voc_line) == voc_line
+    legacy_re = re.compile(r"\b([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b")
+    assert legacy_re.sub(strip_binary_alt_comma_before_czy, voc_line) == voc_line
+
+    # True binary alternatives still strip comma and stay idempotent
+    for raw, exp in (
+        ("Będziesz w kapciach, czy bez?", "Będziesz w kapciach czy bez?"),
+        ("Pójdziesz tam dzisiaj, czy nie?", "Pójdziesz tam dzisiaj czy nie?"),
+        ("Czy to prawda? Pójdziesz tam, czy nie?", "Czy to prawda? Pójdziesz tam czy nie?"),
+    ):
+        out = sanitize_lexical_text(raw)
+        assert out == exp
+        assert sanitize_lexical_text(out) == out
+
+    # 2. No blind '-a' truncation on surnames after titles
+    for s in (
+        "Pan Kurosawa przyszedł na spotkanie.",
+        "Doktor Kagawa ukończył badania.",
+        "Profesor Kimura napisał raport.",
+        "Pan Morikawa Satoru wygrał turniej.",
+    ):
+        assert sanitize_lexical_text(s) == s
+
+    # 3. TYPO_NORMALIZATIONS & sanitize_closed_idioms_and_prepositions
+    assert sanitize_lexical_text("Witaj z powrotem, braciszku!") == "Witaj, braciszku!"
+    assert sanitize_lexical_text("Szefie, witaj z powrotem.") == "Szefie, witaj!"
+    assert sanitize_lexical_text("Witaj z powrotem w domu") == "Witaj! w domu"
+    assert sanitize_lexical_text("Witajcie z powrotem, drużyno!") == "Witajcie, drużyno!"
+    assert sanitize_lexical_text("Ale żenada!") == "Ale żenada!"
+    assert sanitize_lexical_text("Żenada.") == "Żenada."
+    assert sanitize_lexical_text("On wyleciał ze szkoły rok temu.") == "On wyleciał ze szkoły rok temu."
+
+    # 'z zazdrości' MUST NOT become 'ze zazdrości'; 'ze stali' / 'ze złota' / 'ze strachu' remain active
+    assert sanitize_closed_idioms_and_prepositions("Zrobił to z zazdrości.") == "Zrobił to z zazdrości."
+    assert sanitize_lexical_text("Pękł z zazdrości.") == "Pękł z zazdrości."
+    assert sanitize_closed_idioms_and_prepositions("Miecz z stali i z strachu.") == "Miecz ze stali i ze strachu."
+
+    # Idempotence on all modified lexical outputs
+    for s in (
+        "Witaj z powrotem, braciszku!",
+        "Szefie, witaj z powrotem.",
+        "Witaj z powrotem w domu",
+        "Będziesz w kapciach, czy bez?",
+        "Miecz z stali i z zazdrości.",
+    ):
+        out = sanitize_lexical_text(s)
+        assert sanitize_lexical_text(out) == out
+
+
+
 
 
 
