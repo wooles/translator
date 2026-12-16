@@ -624,9 +624,20 @@ def _enforce_locked_glossary_with_cps_guard(
 
 
 _INFLECTED_JP_HONORIFIC_RE = re.compile(
-    r"\b([A-ZĄĆĘŁŃÓŚŹŻ][A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]{1,})-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)(owi|iem|em|ie|a|u|y|ę|ą|e)?\b",
-    re.IGNORECASE,
+    r"(?<!-)\b([A-ZĄĆĘŁŃÓŚŹŻ][A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]{1,})-"
+    r"(?i:(senpai|kun|chan|san|sama|sensei|dono|tan|taso|pyon|cchi|chi))"
+    r"(?i:(owi|iem|em|ie|a|u|y|ę|ą|e))?\b"
 )
+
+# Standard B2-7 (Z1-pure): Historical Polish steppe ruler title '-chan' (Khan) and non-honorific '-chi'
+_HISTORICAL_KHAN_STEMS = frozenset({
+    "kubilaj", "kublai", "czyngis", "dżyngis", "genghis", "batu", "ogedej", "ugedej", "ogotaj",
+    "hulagu", "tamerlan", "timur", "czagataj", "chagatai", "gujuk", "mongke", "möngke",
+    "berke", "toktamysz", "mamaj", "temudżyn", "dżoczi", "kaidu", "nogaj", "uzbek",
+    "kuczum", "mengli", "girej", "chan", "abaka", "argun", "gazan", "oldżajtu",
+})
+_CASE_SENSITIVE_CUTE_HONORIFICS = frozenset({"tan", "taso", "chi", "cchi"})
+_MIXED_CASE_STEM_RE = re.compile(r"^[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{1,}$")
 
 _HONORIFIC_SUFFIX_TO_CASE: Dict[str, str] = {
     "a": "D",
@@ -642,7 +653,7 @@ _HONORIFIC_SUFFIX_TO_CASE: Dict[str, str] = {
 }
 
 _HONORIFIC_DIRTY_RE = re.compile(
-    r"-(?:senpai|kun|chan|san|sama|sensei|dono|tan|pyon)",
+    r"-(?:senpai|kun|chan|san|sama|sensei|dono|tan|taso|pyon|cchi|chi)",
     re.IGNORECASE,
 )
 
@@ -652,6 +663,9 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
     Removes bare and Polish-declined Japanese honorific suffixes (-chan/-kun/-san/-sama/-senpai/...)
     while preserving target grammatical inflection via SeriesBible paradigms or deterministic
     Polish morphological fallback. Skips inline ASS override blocks {...}.
+    Standard B2-7: Preserves historical Polish '-chan' ruler titles (e.g. Kubilaj-chan), requires
+    capitalized mixed-case stems for -tan/-taso/-chi/-cchi (protects onomatopoeia like 'ra-ta-tan'),
+    and iterates to a fixed point (max 3 passes) for 100% idempotence on chained honorifics.
     """
     if not text or "-" not in text:
         return text
@@ -688,7 +702,20 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
 
     def _replace_match(m: re.Match) -> str:
         stem = m.group(1)
-        ending = m.group(2)
+        hon = m.group(2) or ""
+        ending = m.group(3)
+        stem_low = stem.lower()
+        hon_low = hon.lower()
+
+        # Protect historical Polish steppe ruler title '-chan' (Khan) and martial art 'Tai-chi'
+        if hon_low == "chan" and stem_low in _HISTORICAL_KHAN_STEMS:
+            return m.group(0)
+        if hon_low == "chi" and stem_low in {"tai", "t'ai"}:
+            return m.group(0)
+        # Require proper mixed-case capitalized stem for -tan/-taso/-chi/-cchi
+        if hon_low in _CASE_SENSITIVE_CUTE_HONORIFICS and not _MIXED_CASE_STEM_RE.match(stem):
+            return m.group(0)
+
         if not ending:
             return stem
 
@@ -698,7 +725,6 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
         if bible_form:
             return bible_form
 
-        stem_low = stem.lower()
         # Indeclinable Japanese vocalic endings (-u, -i, -e, -o, -y) remain unchanged
         if stem_low.endswith(("u", "i", "e", "o", "y")):
             return stem
@@ -723,8 +749,15 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
 
     parts = re.split(r"(\{[^}]*\})", text)
     for i in range(0, len(parts), 2):
-        if parts[i] and "-" in parts[i]:
-            parts[i] = _INFLECTED_JP_HONORIFIC_RE.sub(_replace_match, parts[i])
+        seg = parts[i]
+        if not seg or "-" not in seg:
+            continue
+        for _ in range(3):
+            nxt = _INFLECTED_JP_HONORIFIC_RE.sub(_replace_match, seg)
+            if nxt == seg:
+                break
+            seg = nxt
+        parts[i] = seg
     return "".join(parts)
 
 def synchronize_ass_event_metadata_and_styles(
@@ -3875,10 +3908,33 @@ def _build_clean_f2_character_registry(
     return clean_reg
 
 
-def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
+_HTML_TAG_STRIP_ASS_RE = re.compile(
+    r"</?(?:i|b|u|s|font|br|span|div|p|strong|em|sub|sup)\b[^>]*>",
+    re.IGNORECASE,
+)
+_HTML_TAG_STRIP_SRT_RE = re.compile(
+    r"</?(?:u|s|font|br|span|div|p|strong|em|sub|sup)\b[^>]*>",
+    re.IGNORECASE,
+)
+_LEGAL_ASS_OVERRIDE_TAG_RE = re.compile(
+    r"^\{\s*(?:\\(?:an\d|pos\(|move\(|fad\(|fade\(|[1-4]?c&|c&|[1-4]?a&|alpha&|"
+    r"bord|xbord|ybord|blur|be|fs|fn|fscx|fscy|fsp|fr[xyz]?|fa[xy]|t\(|i?clip\(|"
+    r"q\d|org\(|shad|xshad|yshad|i[01]|b[01]|u[01]|s[01]|r(?=[\\\}])|p\d))",
+    re.IGNORECASE,
+)
+
+
+def sanitize_sub_text(text: str, is_ass: bool = True, preserve_ass_tags: bool = False) -> str:
     """
     Cleans subtitle text from broken tags, unclosed brackets, and artifacts,
     converting HTML tags <i> / <b> to native ASS formatting {\\i1}...{\\i0}.
+    Standard B2-7:
+    - Never corrupts mid-sentence legal ASS line breaks preceded by whitespace ('tekst, \\Nale'),
+      fixing '\\N<vowel>' ONLY at absolute start / after '}' / opening punctuation.
+    - Strips only real HTML tags so angle-bracketed names like '<Mrówka>' survive intact.
+    - Optional preserve_ass_tags=True retains legal ASS override tags while stripping empty '{}'
+      or backslash-free comments '{komentarz}'; default False preserves Z16 test_system.py:377
+      positioning-tag stripping compatibility until Stage 2 Z16-amendment #16.
     """
     if not text:
         return ""
@@ -3909,9 +3965,10 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
         text,
         flags=re.IGNORECASE,
     )
+    # Standard B2-7: Remove (?<=\s) so legal mid-sentence ' \Nale' / ' \Nod' is NEVER turned into 'Nale'/'Nod'
     text = re.sub(
-        r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
-        r"\1\2",
+        r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b|N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+        r"\1",
         text,
     )
 
@@ -3919,11 +3976,24 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
         # Convert <i> and <b> to ASS {\i1} and {\b1}
         text = re.sub(r"<i>(.*?)</i>", r"{\\i1}\1{\\i0}", text, flags=re.IGNORECASE)
         text = re.sub(r"<b>(.*?)</b>", r"{\\b1}\1{\\b0}", text, flags=re.IGNORECASE)
-        # Strip any remaining raw HTML tags
-        text = re.sub(r"</?[a-zA-Z][^>]*>", "", text)
-        # Strip corrupted ASS tags (preserving {\i1}, {\i0}, {\b1}, {\b0})
-        text = re.sub(r"\{(?!(?:\\i[01]|\\b[01]))[^}]*\}?", "", text)
-        text = re.sub(r"\{[^\\]*$", "", text)
+        # B2-7: Strip ONLY real HTML tags (preserving angle-bracketed nouns/names like <Mrówka>)
+        text = _HTML_TAG_STRIP_ASS_RE.sub("", text)
+        if preserve_ass_tags:
+            def _filter_ass_tag_block(m_blk: re.Match) -> str:
+                blk = m_blk.group(0)
+                if not blk.endswith("}"):
+                    return ""
+                inner = blk[1:-1].strip()
+                if not inner or "\\" not in inner:
+                    return ""
+                if _LEGAL_ASS_OVERRIDE_TAG_RE.match(blk):
+                    return blk
+                return ""
+            text = re.sub(r"\{[^}]*\}?", _filter_ass_tag_block, text)
+        else:
+            # Strip corrupted/positioning ASS tags (preserving {\i1}, {\i0}, {\b1}, {\b0})
+            text = re.sub(r"\{(?!(?:\\i[01]|\\b[01]))[^}]*\}?", "", text)
+            text = re.sub(r"\{[^\\]*$", "", text)
         # Deduplicate repeated adjacent tags (e.g. {\i1}{\i1} -> {\i1})
         text = re.sub(r"(\{\\i[01]\})+", r"\1", text)
         text = re.sub(r"(\{\\b[01]\})+", r"\1", text)
@@ -3935,8 +4005,8 @@ def sanitize_sub_text(text: str, is_ass: bool = True) -> str:
         text = re.sub(r"\{\\b1\}(.*?)\{\\b0\}", r"<b>\1</b>", text)
         # Strip all curly bracket tags
         text = re.sub(r"\{[^}]*\}?", "", text)
-        # Strip unwanted HTML tags except <i>, </i>, <b>, </b>
-        text = re.sub(r"</?(?!(?:i|b)\b)[a-zA-Z][^>]*>", "", text)
+        # B2-7: Strip unwanted real HTML tags except <i>, </i>, <b>, </b> (preserving <Mrówka>)
+        text = _HTML_TAG_STRIP_SRT_RE.sub("", text)
 
     # Normalize Cyrillic visual homoglyphs inside Latin/Polish subtitle text
     text = _normalize_cyrillic_homoglyphs_in_latin(text)
@@ -5696,53 +5766,98 @@ def _has_vocative_to_other_character(
     return False
 
 
+_LEADING_ASS_OVERRIDE_BLOCK_RE = re.compile(r"^((?:\{[^}]*\\[^}]*\})+)")
+_SYMMETRIC_DECORATIVE_DASH_RE = re.compile(r"^([-–—])\s*.+?\s*\1$", re.DOTALL)
+
+
 def clean_orphaned_dialogue_dashes(text: str) -> str:
     """
-    Strips accidental leading dialogue dashes on single-speaker lines.
-    In AVT standards, a dialogue dash ('- ') is ONLY valid when two different
-    characters speak in the same subtitle block (e.g., '- Line 1\\N- Line 2').
-    If a subtitle has only one speaker, leading dashes are visual noise.
+    Strips accidental leading dialogue dashes on single-speaker lines while preserving
+    all leading and per-line ASS override tags (including {\\i1}) and guaranteeing
+    100% idempotence (f(f(x)) == f(x)).
+    Standard B2-7:
+    - Does NOT invoke extract_typesetting_tags() (no {\\i1} stripping or body corruption).
+    - Preserves leading tags on both lines of dual-speaker blocks without emitting '- {\\i1}- ...'.
+    - Preserves single-line symmetrical decorative titles ('— Tytuł —').
     """
     if not text:
         return text
-    
-    # If the text has a second line with a dash (e.g. "\N- " or "\n- "), it is a valid dual-speaker block!
-    if r"\N-" in text or r"\N -" in text or r"\N–" in text or r"\N –" in text or "\n-" in text or "\n -" in text:
-        ts_prefix, clean_body = extract_typesetting_tags(text)
+
+    def _split_line_tags_and_strip_dashes(seg: str) -> Tuple[str, str]:
+        s = seg.strip()
+        tags_acc: List[str] = []
+        while True:
+            # Peel any dash before a leading ASS override tag (e.g. '- {\i1}Tekst')
+            s_no_outer = re.sub(r"^(?:[-–—]\s*)+(?=\{[^}]*\\[^}]*\})", "", s)
+            m_t = _LEADING_ASS_OVERRIDE_BLOCK_RE.match(s_no_outer)
+            if m_t:
+                tags_acc.append(m_t.group(1))
+                s = s_no_outer[len(m_t.group(1)):].lstrip()
+            else:
+                s = s_no_outer
+                break
+        body_clean = re.sub(r"^(?:[-–—]\s+)+|^[-–—]\s*", "", s).strip()
+        return "".join(tags_acc), body_clean
+
+    m_lead = _LEADING_ASS_OVERRIDE_BLOCK_RE.match(text)
+    ts_prefix = m_lead.group(1) if m_lead else ""
+    clean_body = text[len(ts_prefix):]
+
+    # Single-line symmetrical decorative dashes ('— Tytuł —', '- Rozdział 1 -') stay untouched
+    if r"\N" not in clean_body and r"\n" not in clean_body and "\n" not in clean_body:
+        body_no_trail_tags = re.sub(r"(?:\{[^}]*\})+$", "", clean_body.strip()).strip()
+        if _SYMMETRIC_DECORATIVE_DASH_RE.match(body_no_trail_tags):
+            return text
+
+    # 1. Explicit dual-speaker block where line 2 starts with a dialogue dash (with optional ASS tags)
+    if re.search(r"(?:\\N|\\n|\n)\s*(?:\{[^}]*\\[^}]*\}\s*)*[-–—]", clean_body):
         parts = re.split(r"\\N|\\n|\n", clean_body)
         if len(parts) == 2:
-            p0 = re.sub(r"^[-–—]\s*", "", parts[0]).strip()
-            p1 = re.sub(r"^[-–—]\s*", "", parts[1]).strip()
-            sep = r"\N" if r"\N" in text else "\n"
-            return f"{ts_prefix}- {p0}{sep}- {p1}"
+            t0, p0 = _split_line_tags_and_strip_dashes(parts[0])
+            t1, p1 = _split_line_tags_and_strip_dashes(parts[1])
+            if p0 and p1:
+                sep = r"\N" if r"\N" in text else "\n"
+                return f"{ts_prefix}{t0}- {p0}{sep}{t1}- {p1}"
         return text
-        
-    ts_prefix, clean_body = extract_typesetting_tags(text)
 
-    # In-line dual speaker turn (e.g. "Gratulacje... - Rozpacz po przegranej...")
-    dual_turn_match = re.match(r"^[-–—]?\s*(.+?(?:[.!?…]+|\]|\))\s*)[-–—]\s*((?:\{[^\}]*\})*[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż…\[].+)$", clean_body, re.DOTALL)
-    if dual_turn_match:
-        p1 = re.sub(r"^[-–—]\s*", "", dual_turn_match.group(1)).strip()
-        p2 = re.sub(r"^[-–—]\s*", "", dual_turn_match.group(2)).strip()
-        sep = r"\N"
-        return f"{ts_prefix}- {p1}{sep}- {p2}"
+    # 2. In-line dual speaker turn (e.g. "Gratulacje... - Rozpacz po przegranej...")
+    if r"\N" not in clean_body and r"\n" not in clean_body and "\n" not in clean_body:
+        dual_turn_match = re.match(
+            r"^[-–—]?\s*(.+?(?:[.!?…]+|\]|\))\s*)[-–—]\s*((?:\{[^}]*\})*\s*[-–—]?\s*[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż…\[].+)$",
+            clean_body.strip(),
+            re.DOTALL,
+        )
+        if dual_turn_match:
+            t0, p1 = _split_line_tags_and_strip_dashes(dual_turn_match.group(1))
+            t1, p2 = _split_line_tags_and_strip_dashes(dual_turn_match.group(2))
+            if p1 and p2:
+                return f"{ts_prefix}{t0}- {p1}\\N{t1}- {p2}"
 
-    # Asymmetric dual speaker lines where line 1 starts with a dash and line 2 starts a distinct sentence
-    if r"\N" in clean_body or "\n" in clean_body:
+    # 3. Asymmetric dual speaker lines where line 1 starts with a dash and ends a sentence,
+    #    and line 2 begins a distinct sentence (handling optional per-line ASS tags).
+    if r"\N" in clean_body or r"\n" in clean_body or "\n" in clean_body:
         parts = re.split(r"\\N|\\n|\n", clean_body)
         if len(parts) == 2:
-            p0 = parts[0].strip()
-            p1 = parts[1].strip()
-            if re.match(r"^[-–—]\s+", p0) and re.search(r"[.!?…]$", p0):
-                if re.match(r"^[A-ZĄĆĘŁŃÓŚŹŻ0-9„\"'\(]", p1):
-                    clean_p0 = re.sub(r"^[-–—]\s*", "", p0).strip()
-                    clean_p1 = re.sub(r"^[-–—]\s*", "", p1).strip()
+            p0_raw = parts[0].strip()
+            p1_raw = parts[1].strip()
+            p0_no_lead_tags = _LEADING_ASS_OVERRIDE_BLOCK_RE.sub("", p0_raw).lstrip()
+            p0_no_trail_tags = re.sub(r"(?:\{[^}]*\})+$", "", p0_no_lead_tags).rstrip()
+            p1_no_lead_tags = _LEADING_ASS_OVERRIDE_BLOCK_RE.sub("", p1_raw).lstrip()
+            if (
+                re.match(r"^[-–—]\s+", p0_no_lead_tags)
+                and not _SYMMETRIC_DECORATIVE_DASH_RE.match(p0_no_trail_tags)
+                and re.search(r"[.!?…]$", p0_no_trail_tags)
+                and re.match(r"^[A-ZĄĆĘŁŃÓŚŹŻ0-9„\"'\(]", p1_no_lead_tags)
+            ):
+                t0, clean_p0 = _split_line_tags_and_strip_dashes(p0_raw)
+                t1, clean_p1 = _split_line_tags_and_strip_dashes(p1_raw)
+                if clean_p0 and clean_p1:
                     sep = r"\N" if r"\N" in text else "\n"
-                    return f"{ts_prefix}- {clean_p0}{sep}- {clean_p1}"
+                    return f"{ts_prefix}{t0}- {clean_p0}{sep}{t1}- {clean_p1}"
 
-    # Strip leading dash on genuine single-speaker line
-    clean_body = re.sub(r"^[-–—]\s*", "", clean_body)
-    return f"{ts_prefix}{clean_body}" if ts_prefix else clean_body
+    # 4. Strip orphaned leading dash(es) on genuine single-speaker line, preserving all leading ASS tags
+    t_single, clean_single = _split_line_tags_and_strip_dashes(clean_body)
+    return f"{ts_prefix}{t_single}{clean_single}" if (ts_prefix or t_single) else clean_single
 
 def apply_simultaneous_dialogue_formatting(events: List[Any]) -> List[Any]:
     """

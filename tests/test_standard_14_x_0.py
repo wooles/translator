@@ -1919,6 +1919,82 @@ def test_b2_6_punctuation_lexical_and_preposition_fixes():
         assert sanitize_lexical_text(out) == out
 
 
+def test_b2_7_translator_sanitizers_and_idempotence():
+    """B2-7: sanitize_sub_text (\\N ale, <Mrówka>, preserve_ass_tags), clean_orphaned_dialogue_dashes, _strip_inflected_jp_honorifics."""
+    from translator import (
+        sanitize_sub_text,
+        clean_orphaned_dialogue_dashes,
+        _strip_inflected_jp_honorifics,
+    )
+
+    # 1. sanitize_sub_text: mid-sentence ' \Nale' / ' \Nod' / ' \Naby' / ' \Nani' MUST NOT become 'Nale'/'Nod'
+    for sample in (
+        r"Chciałem przyjść, \Nale zabrakło czasu.",
+        r"Wróciliśmy \Nod razu do bazy.",
+        r"Zrób to szybko, \Naby zdążyć.",
+        r"Ani tutaj, \Nani tam.",
+    ):
+        out = sanitize_sub_text(sample, is_ass=True)
+        assert out == sample
+        assert sanitize_sub_text(out, is_ass=True) == out
+
+    # Leading / after '}' / after opening punct '\Nie' / '\Na' still repaired (OBS-46)
+    assert sanitize_sub_text(r"{\i1}\Nie mam pojęcia.{\i0}", is_ass=True) == r"{\i1}Nie mam pojęcia.{\i0}"
+    assert sanitize_sub_text(r"\Na pewno wrócimy.", is_ass=True) == "Na pewno wrócimy."
+
+    # Angle-bracketed Polish/fantasy names MUST NOT be eaten as HTML tags
+    for sample in (
+        "Typ zwiadowczy <Mrówka>",
+        "Klasa <Lew> oraz <Wilk>",
+        "<i>Kursywa</i> i <Mrówka>",
+    ):
+        out = sanitize_sub_text(sample, is_ass=True)
+        assert "<Mrówka>" in out or "<Lew>" in out
+        assert sanitize_sub_text(out, is_ass=True) == out
+    assert sanitize_sub_text("<font color='#fff'>Tekst</font><br>Koniec", is_ass=True) == "TekstKoniec"
+
+    # Default preserve_ass_tags=False keeps Z16 test_system.py:377 positioning strip;
+    # preserve_ass_tags=True retains legal ASS override tags and strips empty '{}' / comments '{komentarz}'
+    assert sanitize_sub_text(r"{\pos(100,200)\an8}Wszyscy patrzą na bohatera") == "Wszyscy patrzą na bohatera"
+    assert (
+        sanitize_sub_text(r"{\pos(100,200)\an8}{komentarz}{}Tekst{\fad(100,100)}", is_ass=True, preserve_ass_tags=True)
+        == r"{\pos(100,200)\an8}Tekst{\fad(100,100)}"
+    )
+
+    # 2. clean_orphaned_dialogue_dashes: preserve {\i1}, 100% idempotence, preserve decorative '— Tytuł —'
+    assert clean_orphaned_dialogue_dashes(r"{\i1}- Pojedyncza myśl.{\i0}") == r"{\i1}Pojedyncza myśl.{\i0}"
+    assert clean_orphaned_dialogue_dashes("— Tytuł Odcinka —") == "— Tytuł Odcinka —"
+    assert clean_orphaned_dialogue_dashes(r"{\an8}— Prolog —") == r"{\an8}— Prolog —"
+    for sample in (
+        r"{\i1}- Pierwsza.\N{\i1}- Druga.",
+        r"- {\i1}- Pierwsza.\N- {\i1}- Druga.",
+        r"{\pos(100,200)}- Gratulacje... - {\c&H0000FF&}Dziękuję!",
+        r"{\i1}- Gdzie idziesz?{\i0}\N{\i1}Wracam do domu.{\i0}",
+        r"- {\i1}- Pojedyncza linia.",
+        r"Cześć!\N{\c&H0000FF&}- Hejka!",
+        "— Rozdział 1 —",
+    ):
+        once = clean_orphaned_dialogue_dashes(sample)
+        twice = clean_orphaned_dialogue_dashes(once)
+        assert twice == once, f"Non-idempotent dash cleanup: {sample!r} -> {once!r} -> {twice!r}"
+        assert r"- {\i1}- " not in once
+
+    # 3. _strip_inflected_jp_honorifics: protect historical '-chan', lowercase onomatopoeia, chained idempotence
+    assert _strip_inflected_jp_honorifics("Kubilaj-chan rządził imperium.") == "Kubilaj-chan rządził imperium."
+    assert _strip_inflected_jp_honorifics("Czyngis-chanem i Batu-chana.") == "Czyngis-chanem i Batu-chana."
+    assert _strip_inflected_jp_honorifics("Ogedej-chan rozkazał odwrót.") == "Ogedej-chan rozkazał odwrót."
+    assert _strip_inflected_jp_honorifics("Słychać tylko ra-ta-tan w oddali!") == "Słychać tylko ra-ta-tan w oddali!"
+    assert _strip_inflected_jp_honorifics("Ra-ta-tan! Co za rytm!") == "Ra-ta-tan! Co za rytm!"
+    assert _strip_inflected_jp_honorifics("Ćwiczy Tai-chi od rana.") == "Ćwiczy Tai-chi od rana."
+    chained = _strip_inflected_jp_honorifics("Rozmawiałem z Hon-chan-sanem.")
+    assert chained == "Rozmawiałem z Honem."
+    assert _strip_inflected_jp_honorifics(chained) == chained
+    chained_bare = _strip_inflected_jp_honorifics("Hej, Hon-chan-san!")
+    assert chained_bare == "Hej, Hon!"
+    assert _strip_inflected_jp_honorifics(chained_bare) == chained_bare
+
+
+
 
 
 
