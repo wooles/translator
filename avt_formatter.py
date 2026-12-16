@@ -159,8 +159,9 @@ def clean_text_for_len(text: str) -> str:
     cleaned = re.sub(r"\{[^}]*\}", "", text)
     # Strip HTML tags
     cleaned = re.sub(r"</?[^>]+>", "", cleaned)
-    # Normalize line breaks
+    # Normalize line breaks and ASS hard-space (\h) runs so padding never inflates word/line length (B2-8)
     cleaned = cleaned.replace("\\N", " ").replace("\\n", " ").replace("\n", " ")
+    cleaned = re.sub(r"(?:\\h)+", " ", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 def calculate_cps(text: str, start_ms: int, end_ms: int) -> Tuple[float, bool]:
@@ -229,7 +230,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     # Enforce narrow 18 CPL wrapping ONLY when explicit \pos/\move coordinates exist AND clean text length <= 120.
     # Pure alignment tags without \pos/\move (e.g. {\an7}, {\an1}, {\an3}, {\an9}) use 34 CPL,
     # and long multi-sentence blocks (> 120 clean chars, e.g. chats or phone/book descriptions) wrap at <= 38 CPL.
-    raw_clean_len = len(clean_text_for_len(raw_content))
+    raw_clean_str = clean_text_for_len(raw_content)
+    raw_clean_len = len(raw_clean_str)
+    raw_word_count = len(raw_clean_str.split())
     has_explicit_pos_or_move = (r"\pos" in ts_prefix) or (r"\move" in ts_prefix)
     has_side_an = (
         r"\an" in ts_prefix
@@ -242,14 +245,26 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     is_centered_sign = (r"\an5" in ts_prefix) and not has_explicit_pos_or_move
     is_positioned_sign = is_tight_pos or is_sign or is_centered_sign or has_side_an
 
+    # B2-8 (SIGN_TAG_CORRUPTION): Preserve intentional multi-line sign structure containing inline ASS override tags
+    if is_positioned_sign and orig_break_count >= 1 and re.search(r"\{[^}]*\\[^}]*\}", raw_content):
+        return _finalize_split(f"{ts_prefix}{raw_content}")
+
     if is_tight_pos:
-        max_line_len = min(max_line_len, 18)
+        # B2-8 (SIGN_VERTICAL_COLUMN): Multi-word positioned signs > 45 chars use min_sign_cpl = 24
+        # instead of 18 CPL to prevent 5-line narrow vertical columns.
+        if is_sign and raw_clean_len > 45 and raw_word_count >= 3:
+            max_line_len = max(min(max_line_len, 24), 24)
+        else:
+            max_line_len = min(max_line_len, 18)
     elif is_long_sign_block and is_positioned_sign:
         max_line_len = min(max_line_len, 38)
     elif is_sign or is_centered_sign or has_side_an:
         max_line_len = min(max_line_len, 34)
 
-    # 1. PRESERVE EXPLICIT 2-LINE DIVISION & DUAL-SPEAKER DIALOGUES (Filar LVII / Netflix AVT)
+    orig_2line_candidate: Optional[str] = None
+    orig_2line_max_part: int = 999999
+
+    # 1. PRESERVE EXPLICIT 2-LINE DIVISION & DUAL-SPEAKER DIALOGUES (Filar LVII / Netflix AVT / B2-8)
     if ("\\N" in raw_content or "\\n" in raw_content or "\n" in raw_content):
         existing_parts = [p.strip() for p in re.split(r"\\N|\\n|\n", raw_content) if p.strip()]
         if len(existing_parts) == 2:
@@ -260,7 +275,8 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             tags1 = (tags1_m.group(1) if tags1_m else "")
             clean_p1 = (tags1_m.group(2) if tags1_m else existing_parts[1]).strip()
 
-            is_dual_speaker = (
+            # B2-8 (SIGN_IDEMPOTENCE_FAILURE): Never coerce decorative or single-dash signs into dual-speaker blocks
+            is_dual_speaker = (not is_sign) and (
                 existing_parts[0].startswith(("-", "–", "—")) or
                 existing_parts[1].startswith(("-", "–", "—")) or
                 bool(re.search(r"^[-–—]", clean_p0)) or
@@ -276,7 +292,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             clean_e1 = clean_text_for_len(existing_parts[1])
             len_p0 = len(clean_e0)
             len_p1 = len(clean_e1)
-            target_limit = 24 if is_tight_pos else (36 if is_sign else 38)
+            orig_2line_candidate = _finalize_split(f"{ts_prefix}{existing_parts[0]}{sep}{existing_parts[1]}")
+            orig_2line_max_part = max(len_p0, len_p1)
+            target_limit = max(24, max_line_len) if is_tight_pos else (36 if is_sign else 38)
             e0_words = clean_e0.split()
             e1_words = clean_e1.split()
             last_w0 = re.sub(r"[^\w]", "", e0_words[-1].lower()) if e0_words else ""
@@ -293,7 +311,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 and len_p0 <= eff_keep_limit
                 and len_p1 <= eff_keep_limit
             ):
-                return _finalize_split(f"{ts_prefix}{existing_parts[0]}{sep}{existing_parts[1]}")
+                return orig_2line_candidate
 
     # 1b. DETECT IN-LINE DUAL-SPEAKER DIALOGUE TURNS (Filar LVII)
     # E.g. "Gratulacje... - Rozpacz po przegranej..." -> "- Gratulacje...\N- Rozpacz po przegranej..."
@@ -381,8 +399,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
     # For long texts (written letters, notes, manifestos, documents > 120 chars, or long signs > 68 chars)
     # wrap into balanced lines of max_line_len to prevent horizontal screen overflow.
-    # Spoken dialogue (<= 115 chars) and short positioned signs (<= 48 clean chars, <= 1 break) are limited to MAXIMUM 2 LINES (13.x-6c).
-    is_short_positioned_sign = is_positioned_sign and (len(clean_full) <= 48) and (orig_break_count <= 1)
+    # B2-8: Remove orig_break_count dependence from is_short_positioned_sign so 2-line vs multi-line
+    # selection is a pure function of clean text length (100% idempotent across sign chain passes).
+    is_short_positioned_sign = is_positioned_sign and (len(clean_full) <= 48)
     should_wrap_multi = (
         (is_positioned_sign and not is_short_positioned_sign and len(clean_full) > max_line_len * 2)
         or (len(clean_full) > 120)
@@ -404,7 +423,7 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                     should_break = True
 
             if should_break:
-                last_w = re.sub(r"[^\w]", "", current_words[-1].lower())
+                last_w = re.sub(r"[^\w]", "", clean_text_for_len(current_words[-1]).lower())
                 # Avoid breaking right after prepositions if possible
                 if last_w not in NO_BREAK_AFTER or len(current_words) > 1:
                     wrapped_lines.append(" ".join(current_words))
@@ -417,6 +436,10 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
         if current_words:
             wrapped_lines.append(" ".join(current_words))
+        if is_sign and orig_2line_candidate is not None and len(wrapped_lines) <= 2:
+            cand_max = max((len(clean_text_for_len(wl)) for wl in wrapped_lines), default=0)
+            if cand_max >= orig_2line_max_part:
+                return orig_2line_candidate
         return _finalize_split(f"{ts_prefix}{sep.join(wrapped_lines)}")
 
     if is_short_positioned_sign and len(clean_full) > max_line_len * 2:
@@ -522,11 +545,20 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 best_split_idx = best_min_max_idx
         line1 = " ".join(words[:best_split_idx]).strip()
         line2 = " ".join(words[best_split_idx:]).strip()
+        if is_sign and orig_2line_candidate is not None:
+            cand_max = max(len(clean_text_for_len(line1)), len(clean_text_for_len(line2)))
+            if cand_max >= orig_2line_max_part:
+                return orig_2line_candidate
         return _finalize_split(f"{ts_prefix}{line1}{sep}{line2}")
 
     # Safe midpoint fallback
     mid = len(words) // 2
-    return _finalize_split(f"{ts_prefix}{' '.join(words[:mid])}{sep}{' '.join(words[mid:])}")
+    fb_l1 = " ".join(words[:mid])
+    fb_l2 = " ".join(words[mid:])
+    if is_sign and orig_2line_candidate is not None:
+        if max(len(clean_text_for_len(fb_l1)), len(clean_text_for_len(fb_l2))) >= orig_2line_max_part:
+            return orig_2line_candidate
+    return _finalize_split(f"{ts_prefix}{fb_l1}{sep}{fb_l2}")
 
 
 def calculate_condensation_directive(text: str, start_ms: int, end_ms: int) -> Optional[str]:

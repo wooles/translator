@@ -1994,6 +1994,62 @@ def test_b2_7_translator_sanitizers_and_idempotence():
     assert _strip_inflected_jp_honorifics(chained_bare) == chained_bare
 
 
+def test_b2_8_avt_formatter_sign_stability_and_idempotence():
+    """B2-8: SIGN_IDEMPOTENCE_FAILURE, SIGN_VERTICAL_COLUMN (\\h + min_sign_cpl=24), SIGN_TAG_CORRUPTION."""
+    from avt_formatter import clean_text_for_len, split_subtitle_syntactically
+    from avt_linter import EpisodeQualityGate
+
+    gate = EpisodeQualityGate()
+
+    # 1. SIGN_IDEMPOTENCE_FAILURE: decorative or single-dash signs NEVER become dual-speaker '- ...\\N- ...'
+    dash_sign = r"{\an8}- O ja! To twoja młodsza siostra? Jest przeurocza!"
+    s1 = split_subtitle_syntactically(dash_sign, is_ass=True, is_sign=True)
+    s2 = split_subtitle_syntactically(s1, is_ass=True, is_sign=True)
+    assert s2 == s1, f"Sign dash not idempotent: {s1!r} -> {s2!r}"
+    assert r"\N- " not in s2
+
+    dec_sign = r"{\an8}— Tytuł Rozdziału —"
+    assert split_subtitle_syntactically(dec_sign, is_ass=True, is_sign=True) == dec_sign
+
+    # 3-line positioned sign <= 48 chars stays idempotent across split + normalize_ass_tags_and_sign_layout
+    three_line_sign = r"{\pos(965,279)}Nawet jeśli\N tylko ja powinnam\N myśleć o sobie..."
+    st3 = gate.normalize_ass_tags_and_sign_layout(
+        split_subtitle_syntactically(three_line_sign, is_ass=True, is_sign=True),
+        is_sign=True,
+    )
+    st4 = gate.normalize_ass_tags_and_sign_layout(
+        split_subtitle_syntactically(st3, is_ass=True, is_sign=True),
+        is_sign=True,
+    )
+    assert st4 == st3, f"Sign chain not idempotent: stage3={st3!r} vs stage4={st4!r}"
+
+    # 2. SIGN_VERTICAL_COLUMN: \\h padding collapsed in length measurement; positioned signs > 45 chars use min_sign_cpl=24
+    padded_sign = r"{\pos(66,1300)\an7}Poimprezować\N\h\h\h\h\h\h\h\h\h\h\h\h\h\h\h\h\h\hz rodziną i przyjaciółmi"
+    assert clean_text_for_len(padded_sign) == "Poimprezować z rodziną i przyjaciółmi"
+    out_pad = split_subtitle_syntactically(padded_sign, is_ass=True, is_sign=True)
+    assert out_pad.count(r"\N") == 1, f"Hard-space padded sign shattered into column: {out_pad!r}"
+    assert split_subtitle_syntactically(out_pad, is_ass=True, is_sign=True) == out_pad
+
+    long_pos_sign = r"{\pos(500,300)}Profesor Wydziału Historycznego Uniwersytetu Północnego"
+    out_long = split_subtitle_syntactically(long_pos_sign, is_ass=True, is_sign=True)
+    segs_long = [clean_text_for_len(p) for p in out_long.split(r"\N")]
+    single_word_segs = sum(1 for seg in segs_long if len(seg.split()) <= 1)
+    assert single_word_segs < max(2, len(segs_long) - 1), f"Vertical column on positioned sign: {out_long!r}"
+    st3_long = gate.normalize_ass_tags_and_sign_layout(out_long, is_sign=True)
+    st4_long = gate.normalize_ass_tags_and_sign_layout(
+        split_subtitle_syntactically(st3_long, is_ass=True, is_sign=True),
+        is_sign=True,
+    )
+    assert st4_long == st3_long
+
+    # 3. SIGN_TAG_CORRUPTION: multi-line sign with inline override tags ({\fs80}, {\c...}) preserves inline tags
+    inline_sign = r"{\an5\pos(419,163)}Prywatna Akademia Północy \NKapitan drużyny koszykówki \N{\fs80} Marek Nowak"
+    out_inline = split_subtitle_syntactically(inline_sign, is_ass=True, is_sign=True)
+    assert r"{\fs80}" in out_inline
+    assert split_subtitle_syntactically(out_inline, is_ass=True, is_sign=True) == out_inline
+
+
+
 
 
 
