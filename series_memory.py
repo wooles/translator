@@ -3346,13 +3346,33 @@ _PREP_PAT = "|".join(sorted(_ALL_TOPONYM_PREPS, key=len, reverse=True))
 _HEAD_PAT = "|".join([k.capitalize() for k in TOPONYMIC_INSTITUTION_HEAD_NOUNS])
 _RE_TOPONYMIC_PREP_GOV = re.compile(rf"\b({_PREP_PAT})\s+({_HEAD_PAT})\b(\s+[A-ZĄĆĘŁŃÓŚŹŻ0-9][a-ząćęłńóśźż0-9]*)", re.IGNORECASE)
 
+# Standard B2-5 (Z1-pure): Dual-case Polish prepositions governing both Accusative (B) and
+# Locative/Instrumental (Ms/N). Only feminine singular -a nouns (where B != M) are unambiguously
+# frozen Nominative after these prepositions; masculine inanimate, neuter (incl. 'wrota'), and
+# feminine consonant-stem nouns have B == M ('w morze', 'w otchłań', 'w przepaść', 'o oddział',
+# 'za Zakon', 'w plac zabaw') and must never be overwritten.
+_DUAL_CASE_TOPONYM_PREPS = frozenset({
+    "w", "we", "o", "po", "za", "pod", "pode", "nad", "nade", "przed", "przede",
+    "między", "pomiędzy",
+})
+# Head nouns that also serve as foreign geographic/toponymic prefixes ('Port Artur', 'Las Vegas', 'Loch Ness')
+_FOREIGN_TOPONYM_HEAD_HOMOGRAPHS = frozenset({
+    "port", "las", "loch", "ocean", "bastion", "legion", "senat",
+})
+_POLISH_GENITIVE_MODIFIER_RE = re.compile(
+    r"(?:ego|ej|ich|ych|ów|[au]|ii|ji|ei|(?<![e])y|(?<![aeouy])i)$"
+)
+
+
 def sanitize_toponymic_preposition_governance(text: str) -> str:
     """
     Sanitizes nominative freezing of toponym and institution head nouns governed by Polish prepositions
-    (Filar CLXXXIV / Zasada 15 AGENTS.md / 0.00 PLN).
+    (Filar CLXXXIV / Zasada 15 AGENTS.md / Standard B2-5 / 0.00 PLN).
     Ensures that generic category head nouns (miasto, wieża, gildia, akademia, cytadela, las, etc.)
     inflect to the proper grammatical case governed by unambiguous prepositions (Dopełniacz, Miejscownik,
-    Narzędnik, Celownik), while preserving dual-governance 'na' phrases and proper names/genitive modifiers.
+    Narzędnik, Celownik), while preserving dual-governance accusative phrases (B == M), indeclinable
+    capitalized heads (Imperium, Sanktuarium), and foreign two-word proper names (Port Artur, Las Vegas,
+    Loch Ness).
     """
     if not text:
         return ""
@@ -3368,6 +3388,28 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
         d = KNOWN_HEAD_NOUN_DECLENSIONS.get(head_l)
         if not d:
             return m.group(0)
+
+        # B2-5 #1: Dual-case prepositions (w/we/o/po/za/pod/nad/przed/między):
+        # mutate ONLY feminine -a nouns where Accusative (B) != Nominative (M).
+        if prep_l in _DUAL_CASE_TOPONYM_PREPS:
+            b_form = (d.get("B") or "").lower()
+            m_form = (d.get("M") or head_l).lower()
+            if not (head_l.endswith("a") and b_form and b_form != m_form):
+                return m.group(0)
+
+        # B2-5 #3: Foreign two-word proper name guard (Port Artur, Las Vegas, Loch Ness)
+        next_tok = rest.strip()
+        if (
+            head[0].isupper()
+            and head_l in _FOREIGN_TOPONYM_HEAD_HOMOGRAPHS
+            and next_tok
+            and next_tok[0].isupper()
+        ):
+            next_l = next_tok.lower()
+            has_foreign_letter = any(ch in next_l for ch in ("v", "q", "x"))
+            if has_foreign_letter or not _POLISH_GENITIVE_MODIFIER_RE.search(next_l):
+                return m.group(0)
+
         if prep_l in _PREPS_GEN:
             case = "D"
         elif prep_l in _PREPS_LOC:
@@ -3378,10 +3420,14 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
             case = "C"
         else:
             case = "D"
-        decl_head = d.get(case, head).lower()
+        decl_raw = d.get(case, head)
+        # B2-5 #2: Never lowercase invariable heads (Imperium -> Imperium, Sanktuarium -> Sanktuarium)
+        if not decl_raw or decl_raw.lower() == head_l:
+            return m.group(0)
+        decl_head = decl_raw.lower()
         return f"{prep} {decl_head}{rest}"
 
-    return _RE_TOPONYMIC_PREP_GOV.sub(_repl_toponym_prep, text)
+    return _apply_outside_ass_tags(text, lambda seg: _RE_TOPONYMIC_PREP_GOV.sub(_repl_toponym_prep, seg))
 
 
 # Standard B1-2 (Z1-pure SSOT): Unified Polish non-verb noun/adverb inventories on -łem and -cie

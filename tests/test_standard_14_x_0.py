@@ -1043,8 +1043,12 @@ def test_14x0j_2_toponym_prep_governance_preserves_directional_accusative_after_
         == "Weszli do placu Północy."
     )
     assert (
+        sanitize_toponymic_preposition_governance("W akademia Północy.")
+        == "W akademii Północy."
+    )
+    assert (
         sanitize_toponymic_preposition_governance("W las Północy.")
-        == "W lesie Północy."
+        == "W las Północy."
     )
     assert (
         sanitize_toponymic_preposition_governance("Wyszli z zamek Północy.")
@@ -1381,8 +1385,9 @@ def test_b1_1_na_directional_accusative_rule_covers_all_toponymic_heads():
         assert sanitize_toponymic_preposition_governance(sample) == sample
 
     assert sanitize_toponymic_preposition_governance("Weszli do zamek Północy.") == "Weszli do zamku Północy."
-    assert sanitize_toponymic_preposition_governance("Mieszkali w miasto Światła.") == "Mieszkali w mieście Światła."
-    assert sanitize_toponymic_preposition_governance("W las Północy.") == "W lesie Północy."
+    assert sanitize_toponymic_preposition_governance("Mieszkali przy miasto Światła.") == "Mieszkali przy mieście Światła."
+    assert sanitize_toponymic_preposition_governance("Uczyli się w akademia Światła.") == "Uczyli się w akademii Światła."
+    assert sanitize_toponymic_preposition_governance("Wjechali w las Północy.") == "Wjechali w las Północy."
 
 
 def test_b1_2_prepositional_rules_eliminate_cie_and_lem_false_positives_for_unlisted_nouns():
@@ -1763,6 +1768,68 @@ def test_b2_4_clean_fake_name_apostrophes_and_romaji_mora_e():
         out = fn_apo(src)
         assert out == expected, f"{src!r} -> {out!r} != {expected!r}"
         assert fn_apo(out) == out
+
+
+def test_b2_5_sanitize_toponymic_preposition_governance():
+    """B2-5: Dual-case preposition guard (only fem -a), invariable case preservation, and foreign proper names."""
+    fn = sanitize_toponymic_preposition_governance
+
+    # 1. Dual-case prepositions (w/we/o/po/za/pod/nad/przed): B == M non-(-a) nouns MUST remain untouched
+    preserved_dual = [
+        "Wpadli w morze Południa.",
+        "Zstąpił w otchłań Ciemności.",
+        "Runął w przepaść Zapomnienia.",
+        "Walczył o oddział Zwiadowców.",
+        "Oddał życie za Zakon Światła.",
+        "Weszli w plac zabaw.",
+        "Wszedł pod zamek Północy.",
+        "Przeleciał nad las Wschodu.",
+        "Wyszedł przed pałac Króla.",
+        "Przeszedł w wrota Świątyni.",
+    ]
+    for s in preserved_dual:
+        assert fn(s) == s
+        assert fn(fn(s)) == s
+
+    # Feminine -a nouns (B != M) after dual-case prepositions STILL inflect
+    assert fn("Uczyli się w Akademia Magii.") == "Uczyli się w akademii Magii."
+    assert fn("Schowali się w Cytadela Cieni.") == "Schowali się w cytadeli Cieni."
+    assert fn("Ukryli się za Wieża Północy.") == "Ukryli się za wieżą Północy."
+    assert fn("Stanęli przed Brama Zachodu.") == "Stanęli przed bramą Zachodu."
+
+    # Unambiguous prepositions (Genitive/Dative/przy) still inflect non-(-a) heads
+    assert fn("Weszli do zamek Północy.") == "Weszli do zamku Północy."
+    assert fn("Uciekają z Wieża Babel.") == "Uciekają z wieży Babel."
+    assert fn("Wstąpiłem do Gildia Kupców.") == "Wstąpiłem do gildii Kupców."
+    assert fn("Wkroczyliśmy do Las Mroku.") == "Wkroczyliśmy do lasu Mroku."
+    assert fn("Idziemy do Miasto Elds.") == "Idziemy do miasta Elds."
+    assert fn("Stali przy Las Północy.") == "Stali przy lesie Północy."
+
+    # 2. Invariable heads (inflected.lower() == head.lower()): preserve original capitalization
+    assert fn("Wracamy do Imperium Północy.") == "Wracamy do Imperium Północy."
+    assert fn("Uciekli z Sanktuarium Cieni.") == "Uciekli z Sanktuarium Cieni."
+
+    # 3. Foreign two-word proper names (Port Artur, Las Vegas, Loch Ness) stay untouched
+    for foreign_name in (
+        "Płyniemy do Port Artur.",
+        "Lecimy do Las Vegas.",
+        "Byliśmy przy Loch Ness.",
+        "Wrócili z Port Royal.",
+        "Pojechali do Las Palmas.",
+    ):
+        assert fn(foreign_name) == foreign_name
+        assert fn(fn(foreign_name)) == foreign_name
+
+    # Idempotence across mutated samples + ASS tag shielding
+    for s in (
+        "Uczyli się w Akademia Magii.",
+        "Weszli do zamek Północy.",
+        "{\\comment do zamek Północy} Idziemy do zamek Północy.",
+    ):
+        out = fn(s)
+        assert fn(out) == out
+    assert fn("{\\comment do zamek Północy} Idziemy do zamek Północy.").startswith("{\\comment do zamek Północy}")
+
 
 
 
