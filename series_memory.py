@@ -1229,7 +1229,64 @@ def clean_fake_name_apostrophes(text: str) -> str:
     return re.sub(r"\b([A-Z][a-z]+)'([a-ząćęłńóśźż]+)\b", _apostrophe_repl, text)
 
 
-def fix_undecorated_male_names(
+_ASS_TAG_SPLIT_RE = re.compile(r"(\{[^}]*\})")
+
+
+def _apply_outside_ass_tags(text: str, transform: Any) -> str:
+    """Applies `transform` strictly to segments outside ASS `{...}` override/comment blocks."""
+    if not text or "{" not in text:
+        return transform(text)
+    parts = _ASS_TAG_SPLIT_RE.split(text)
+    for idx in range(0, len(parts), 2):
+        if parts[idx]:
+            parts[idx] = transform(parts[idx])
+    return "".join(parts)
+
+
+def _match_source_token_case(matched_token: str, replacement: str) -> str:
+    """Preserves source Title-Case vs ALL-CAPS when substituting inflected name forms (B2-3)."""
+    if not matched_token or not replacement:
+        return replacement
+    if matched_token[0].isupper() and not matched_token.isupper():
+        if replacement.isupper():
+            return " ".join(w[0].upper() + w[1:].lower() if len(w) > 1 else w.upper() for w in replacement.split())
+    elif matched_token.isupper() and len(matched_token) >= 2 and not replacement.isupper():
+        return replacement.upper()
+    return replacement
+
+
+def _is_ambiguous_or_female_for_male_declension(name: str, series_bible: Optional[Any] = None) -> bool:
+    """
+    Returns True if an untyped name in `character_names` should NOT be declined as masculine:
+    - confirmed FEMALE in series_bible,
+    - ends in Japanese/invariable vowel (-e, -i, -o, -u) or consonant+y (non-diphthong),
+    - Western feminine silent-e / consonant suffixes (-ine, -ette, -elle, -nne, -tte, -mme)
+      or present in female lexicons / `is_inherently_female_name`.
+    """
+    if not name:
+        return True
+    base = name.title() if (name.isupper() and len(name) >= 2) else name
+    low = base.lower()
+    if series_bible is not None and hasattr(series_bible, "get_character_gender"):
+        bg = series_bible.get_character_gender(base, allow_generic_nouns=False)
+        if bg in ("MALE", "MASCULINE"):
+            return False
+        if bg in ("FEMALE", "FEMININE"):
+            return True
+    if low in FEMALE_LEXICON_NAMES or low in FOREIGN_FEMALE_CONSONANT_NAMES or low in INVARIABLE_JAPANESE_FEMALE_NAMES:
+        return True
+    if is_inherently_female_name(base, series_bible=series_bible):
+        return True
+    if low.endswith(("ine", "ette", "elle", "ille", "otte", "nne", "enne", "inne", "mme")):
+        return True
+    if low.endswith(("e", "i", "o", "u")):
+        return True
+    if low.endswith("y") and (len(low) < 2 or low[-2] not in "aeiou"):
+        return True
+    return False
+
+
+def _fix_undecorated_male_names_impl(
     text: str,
     character_names: Optional[List[str]] = None,
     series_bible: Optional[Any] = None,
@@ -1237,14 +1294,23 @@ def fix_undecorated_male_names(
 ) -> str:
     """
     Koryguje błędy pozostawienia męskiego imienia w mianowniku w pozycji zależnej / po przyimkach.
+    Chroni bloki ASS `{...}`, zachowuje wielkość liter tekstu źródłowego, odrzuca imiona
+    żeńskie/nieodmienne bez potwierdzenia płci męskiej i gwarantuje idempotencję f(f(x)) == f(x) (B2-3).
     """
     if not text:
         return text
+
+    toponyms_set = set(globals().get("WORLD_CAPITAL_TOPONYMS", set()))
+    if series_bible and hasattr(series_bible, "data") and isinstance(series_bible.data, dict):
+        for cname, cdata in series_bible.data.get("characters", {}).items():
+            if isinstance(cdata, dict) and str(cdata.get("category", "")).upper() == "TOPONYM":
+                toponyms_set.add(cname.lower())
 
     gen_preps = r"(?:dla|do|od|bez|u|koło|obok|blisko|wokół|dookoła|spod|zza|znad|według|mimo|wobec|naprzeciw|wskutek)"
     dat_preps = r"(?:dzięki|przeciw|przeciwko|ku|wbrew|dałem\s+to|dałam\s+to|dał\s+to|dała\s+to|podarowałem|podarowałam|powiedziałem|powiedziałam)"
     ins_preps = r"(?:z|ze|przed|przede|nad|nade|pod|pode|między|pomiędzy|za)"
 
+    untyped_char_names = character_names is not None
     if character_names is not None:
         names = list(character_names)
     elif series_bible and hasattr(series_bible, "characters") and isinstance(series_bible.characters, dict):
@@ -1301,8 +1367,9 @@ def fix_undecorated_male_names(
                     if isinstance(dec_val, dict):
                         existing_name_forms.update(val.lower() for val in dec_val.values() if isinstance(val, str))
 
-        cand_preps = rf"(?i:\b(?:{gen_preps}|{dat_preps}|{ins_preps})(?:\s+[a-ząćęłńóśźż]+)?\s+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)\b"
-        for m_cand in re.finditer(cand_preps, text):
+        plain_scan = _ASS_TAG_SPLIT_RE.sub(" ", text)
+        cand_preps = rf"(?i:\b(?:{gen_preps}|{dat_preps}|{ins_preps})(?:\s+[a-ząćęłńóśźż]+)?\s+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])"
+        for m_cand in re.finditer(cand_preps, plain_scan):
             c_word = m_cand.group(1)
             if not c_word[0].isupper():
                 continue
@@ -1311,79 +1378,106 @@ def fix_undecorated_male_names(
             if c_word not in names and len(c_word) >= 2:
                 if c_word.lower() in glossary_words:
                     continue
-                if re.search(rf"\b{re.escape(c_word)}\s+(?:of|the|in|for|from|at|on|de|von|van|di|da)\b", text, re.I):
+                if re.search(rf"\b{re.escape(c_word)}\s+(?:of|the|in|for|from|at|on|de|von|van|di|da)\b", plain_scan, re.I):
                     continue
-                if not is_proper_noun_homonym(c_word) and not is_inherently_female_name(c_word, series_bible=series_bible):
+                if not is_proper_noun_homonym(c_word) and not _is_ambiguous_or_female_for_male_declension(c_word, series_bible=series_bible):
                     names.append(c_word)
                     existing_name_forms.add(c_word.lower())
-    result = text
+
     OBLIQUE_OR_ADJ_ENDINGS = ("ym", "im", "em", "ą", "owi", "ego", "emu", "ych", "ich", "ów", "om", "ami", "ach", "owie")
-    for name in names:
-        if not name or len(name) < 2:
-            continue
-        n_lower = name.lower()
-        if any(n_lower.endswith(suf) for suf in OBLIQUE_OR_ADJ_ENDINGS):
-            continue
-        decl = generate_polish_name_declension(name, "MALE")
-        if not decl or decl.get("M") != name:
-            continue
+    tail_guard = r"(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])"
 
-        # 1. Genitive check: "dla <POSTAC_1>"
-        result = re.sub(
-            rf"\b({gen_preps})\s+{re.escape(name)}\b",
-            lambda m, c=decl.get("D", name): f"{m.group(1)} {c}",
-            result,
-            flags=re.IGNORECASE
-        )
+    def _transform_segment(seg: str) -> str:
+        result = seg
+        for raw_name in names:
+            if not raw_name or len(raw_name) < 2:
+                continue
+            decl_name = raw_name.title() if (raw_name.isupper() and len(raw_name) >= 2) else raw_name
+            n_lower = decl_name.lower()
+            if any(n_lower.endswith(suf) for suf in OBLIQUE_OR_ADJ_ENDINGS):
+                continue
+            if n_lower in toponyms_set:
+                continue
+            if untyped_char_names and _is_ambiguous_or_female_for_male_declension(decl_name, series_bible=series_bible):
+                continue
+            decl = generate_polish_name_declension(decl_name, "MALE")
+            if not decl or decl.get("M") != decl_name:
+                continue
 
-        # 2. Dative check: "ku <POSTAC_1>", "dałem to <POSTAC_1>"
-        result = re.sub(
-            rf"\b({dat_preps}(?:\s+[a-ząćęłńóśźż]+)?)\s+{re.escape(name)}\b",
-            lambda m, c=decl.get("C", name): f"{m.group(1)} {c}",
-            result,
-            flags=re.IGNORECASE
-        )
-
-        # 3. Instrumental check: "z <POSTAC_2>", "przed <POSTAC_1>"
-        def _ins_repl(m):
-            prep = m.group(1)
-            prep_lower = prep.lower()
-            if prep_lower in ("z", "ze"):
-                target_inst = decl.get('N', name)
-                start_pos = m.start()
-                preceding_text = result[max(0, start_pos - 60):start_pos]
-                if target_inst.endswith("ą") or name.endswith("a"):
-                    if series_bible and hasattr(series_bible, "can_inflect_feminine_instrumental_after_z"):
-                        allowed = series_bible.can_inflect_feminine_instrumental_after_z(name, preceding_text=preceding_text)
-                    else:
-                        allowed = is_feminine_instrumental_after_z_allowed(name, preceding_text=preceding_text, series_bible=series_bible)
-                    if not allowed:
-                        return m.group(0)
-                # Guard against toponyms and origin / ablative constructions
-                is_toponym = (
-                    classify_entity_category(name, context=result, series_bible=series_bible) == EntityCategory.TOPONYM
-                    or (series_bible and (series_bible.is_non_character_entity(name) or series_bible.get_entity_category(name) == EntityCategory.TOPONYM))
-                    or name.lower() in globals().get("KNOWN_FANTASY_TOPONYMS", set())
-                    or name.lower() in globals().get("INDECLINABLE_FRENCH_TOPONYMS", set())
+            # 1. Genitive check: "dla <POSTAC_1>"
+            gen_form = decl.get("D", decl_name)
+            if gen_form != decl_name:
+                result = re.sub(
+                    rf"\b({gen_preps})\s+({re.escape(decl_name)}){tail_guard}",
+                    lambda m, c=gen_form: f"{m.group(1)} {_match_source_token_case(m.group(2), c)}",
+                    result,
+                    flags=re.IGNORECASE
                 )
-                if is_toponym:
-                    return m.group(0)
-            elif prep_lower == "za":
-                start_pos = m.start()
-                preceding = result[:start_pos]
-                if re.search(r"\b(?:wyjść|wyjdzie|wyjdą|wyjdziesz|wyszła|wyszedł|wyszli|walczyć|walczę|walczy|walczą|modlić\s+się|modlę\s+się|modli\s+się)\s*$", preceding, re.IGNORECASE):
-                    c_acc = decl.get("B") or decl.get("D", name)
-                    return f"{prep} {c_acc}"
-            return f"{prep} {decl.get('N', name)}"
 
-        result = re.sub(
-            rf"\b({ins_preps})\s+{re.escape(name)}\b",
-            _ins_repl,
-            result,
-            flags=re.IGNORECASE
-        )
+            # 2. Dative check: "ku <POSTAC_1>", "dałem to <POSTAC_1>"
+            dat_form = decl.get("C", decl_name)
+            if dat_form != decl_name:
+                result = re.sub(
+                    rf"\b({dat_preps}(?:\s+[a-ząćęłńóśźż]+)?)\s+({re.escape(decl_name)}){tail_guard}",
+                    lambda m, c=dat_form: f"{m.group(1)} {_match_source_token_case(m.group(2), c)}",
+                    result,
+                    flags=re.IGNORECASE
+                )
 
-    return result
+            # 3. Instrumental check: "z <POSTAC_2>", "przed <POSTAC_1>"
+            ins_form = decl.get("N", decl_name)
+            acc_form = decl.get("B") or decl.get("D", decl_name)
+            if ins_form != decl_name or acc_form != decl_name:
+                def _ins_repl(m, dn=decl_name, iform=ins_form, aform=acc_form):
+                    prep = m.group(1)
+                    matched_tok = m.group(2)
+                    prep_lower = prep.lower()
+                    if prep_lower in ("z", "ze"):
+                        start_pos = m.start()
+                        preceding_text = result[max(0, start_pos - 60):start_pos]
+                        if iform.endswith("ą") or dn.endswith("a"):
+                            if series_bible and hasattr(series_bible, "can_inflect_feminine_instrumental_after_z"):
+                                allowed = series_bible.can_inflect_feminine_instrumental_after_z(dn, preceding_text=preceding_text)
+                            else:
+                                allowed = is_feminine_instrumental_after_z_allowed(dn, preceding_text=preceding_text, series_bible=series_bible)
+                            if not allowed:
+                                return m.group(0)
+                        is_toponym = (
+                            dn.lower() in toponyms_set
+                            or classify_entity_category(dn, context=result, series_bible=series_bible) == EntityCategory.TOPONYM
+                            or (series_bible and (series_bible.is_non_character_entity(dn) or series_bible.get_entity_category(dn) == EntityCategory.TOPONYM))
+                            or dn.lower() in globals().get("KNOWN_FANTASY_TOPONYMS", set())
+                            or dn.lower() in globals().get("INDECLINABLE_FRENCH_TOPONYMS", set())
+                        )
+                        if is_toponym:
+                            return m.group(0)
+                        if re.search(rf"\b(?:{ORIGIN_GROUP_NOUNS_PATTERN}|{ABLATIVE_MOTION_VERBS_PATTERN})\s*$", preceding_text, re.IGNORECASE):
+                            return m.group(0)
+                    elif prep_lower == "za":
+                        start_pos = m.start()
+                        preceding = result[:start_pos]
+                        if re.search(r"\b(?:wyjść|wyjdzie|wyjdą|wyjdziesz|wyszła|wyszedł|wyszli|walczyć|walczę|walczy|walczą|modlić\s+się|modlę\s+się|modli\s+się)\s*$", preceding, re.IGNORECASE):
+                            if aform == dn:
+                                return m.group(0)
+                            return f"{prep} {_match_source_token_case(matched_tok, aform)}"
+                    if iform == dn:
+                        return m.group(0)
+                    return f"{prep} {_match_source_token_case(matched_tok, iform)}"
+
+                result = re.sub(
+                    rf"\b({ins_preps})\s+({re.escape(decl_name)}){tail_guard}",
+                    _ins_repl,
+                    result,
+                    flags=re.IGNORECASE
+                )
+
+        result = re.sub(r"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+(?:ym|im))em\b", r"\1", result)
+        return result
+
+    return _apply_outside_ass_tags(text, _transform_segment)
+
+
+fix_undecorated_male_names = _fix_undecorated_male_names_impl
 
 import unicodedata
 
@@ -2628,53 +2722,66 @@ def fix_undecorated_female_names(
         else:
             names = []
 
-    result = text
-    for name in names:
-        if not name or len(name) < 2:
-            continue
-        decl = generate_polish_name_declension(name, "FEMALE")
-        if not decl or decl.get("M") != name:
-            continue
+    tail_guard = r"(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])"
 
-        # 1. Dopełniacz: "dla <Imię>" -> "dla <Imię_D>"
-        result = re.sub(
-            rf"\b({gen_preps})\s+{re.escape(name)}\b",
-            lambda m, c=decl.get("D", name): f"{m.group(1)} {c}",
-            result,
-            flags=re.IGNORECASE
-        )
+    def _transform_fem_segment(seg: str) -> str:
+        result = seg
+        for raw_name in names:
+            if not raw_name or len(raw_name) < 2:
+                continue
+            decl_name = raw_name.title() if (raw_name.isupper() and len(raw_name) >= 2) else raw_name
+            decl = generate_polish_name_declension(decl_name, "FEMALE")
+            if not decl or decl.get("M") != decl_name:
+                continue
 
-        # 2. Celownik: "dzięki <Imię>" -> "dzięki <Imię_C>"
-        result = re.sub(
-            rf"\b({dat_preps}(?:\s+[a-ząćęłńóśźż]+)?)\s+{re.escape(name)}\b",
-            lambda m, c=decl.get("C", name): f"{m.group(1)} {c}",
-            result,
-            flags=re.IGNORECASE
-        )
+            # 1. Dopełniacz: "dla <Imię>" -> "dla <Imię_D>"
+            gen_f = decl.get("D", decl_name)
+            if gen_f != decl_name:
+                result = re.sub(
+                    rf"\b({gen_preps})\s+({re.escape(decl_name)}){tail_guard}",
+                    lambda m, c=gen_f: f"{m.group(1)} {_match_source_token_case(m.group(2), c)}",
+                    result,
+                    flags=re.IGNORECASE
+                )
 
-        # 3. Narzędnik: "z <Imię>" -> "z <Imię_N>" z dwupoziomową blokadą
-        def _ins_repl(m, n=name, d=decl):
-            prep = m.group(1)
-            prep_lower = prep.lower()
-            if prep_lower in ("z", "ze"):
-                start_pos = m.start()
-                preceding_text = result[max(0, start_pos - 60):start_pos]
-                if series_bible and hasattr(series_bible, "can_inflect_feminine_instrumental_after_z"):
-                    allowed = series_bible.can_inflect_feminine_instrumental_after_z(n, preceding_text=preceding_text)
-                else:
-                    allowed = is_feminine_instrumental_after_z_allowed(n, preceding_text=preceding_text, series_bible=series_bible)
-                if not allowed:
-                    return m.group(0)
-            return f"{prep} {d.get('N', n)}"
+            # 2. Celownik: "dzięki <Imię>" -> "dzięki <Imię_C>"
+            dat_f = decl.get("C", decl_name)
+            if dat_f != decl_name:
+                result = re.sub(
+                    rf"\b({dat_preps}(?:\s+[a-ząćęłńóśźż]+)?)\s+({re.escape(decl_name)}){tail_guard}",
+                    lambda m, c=dat_f: f"{m.group(1)} {_match_source_token_case(m.group(2), c)}",
+                    result,
+                    flags=re.IGNORECASE
+                )
 
-        result = re.sub(
-            rf"\b({ins_preps})\s+{re.escape(name)}\b",
-            _ins_repl,
-            result,
-            flags=re.IGNORECASE
-        )
+            # 3. Narzędnik: "z <Imię>" -> "z <Imię_N>" z dwupoziomową blokadą
+            ins_f = decl.get("N", decl_name)
+            if ins_f != decl_name:
+                def _ins_repl(m, n=decl_name, target_n=ins_f):
+                    prep = m.group(1)
+                    matched_tok = m.group(2)
+                    prep_lower = prep.lower()
+                    if prep_lower in ("z", "ze"):
+                        start_pos = m.start()
+                        preceding_text = result[max(0, start_pos - 60):start_pos]
+                        if series_bible and hasattr(series_bible, "can_inflect_feminine_instrumental_after_z"):
+                            allowed = series_bible.can_inflect_feminine_instrumental_after_z(n, preceding_text=preceding_text)
+                        else:
+                            allowed = is_feminine_instrumental_after_z_allowed(n, preceding_text=preceding_text, series_bible=series_bible)
+                        if not allowed:
+                            return m.group(0)
+                    return f"{prep} {_match_source_token_case(matched_tok, target_n)}"
 
-    return result
+                result = re.sub(
+                    rf"\b({ins_preps})\s+({re.escape(decl_name)}){tail_guard}",
+                    _ins_repl,
+                    result,
+                    flags=re.IGNORECASE
+                )
+
+        return result
+
+    return _apply_outside_ass_tags(text, _transform_fem_segment)
 
 
 def fix_undecorated_names(
@@ -2683,7 +2790,7 @@ def fix_undecorated_names(
     series_bible: Optional[Any] = None
 ) -> str:
     """Koryguje brak fleksji imion męskich i żeńskich po przyimkach z dwupoziomową bramką Klastra C."""
-    res = fix_undecorated_male_names(text, character_names=character_names, series_bible=series_bible)
+    res = _fix_undecorated_male_names_impl(text, character_names=character_names, series_bible=series_bible)
     res = fix_undecorated_female_names(res, character_names=character_names, series_bible=series_bible)
     return res
 
@@ -4256,28 +4363,51 @@ def sanitize_genitive_of_negation(text: str) -> str:
 
 CANON_OBLIQUE_CORRECTIONS = [
     # Narzędnik po z/ze/przed/nad/pod/za/między
-    (r"\b([Zz]e?|[Pp]rzed|[Nn]ad|[Pp]od|[Zz]a|[Mm]iędzy)\s+(?:Król|Królem)\s+Demonów\b", r"\1 Królem Demonów"),
-    (r"\b([Zz]e?|[Pp]rzed|[Nn]ad|[Pp]od|[Zz]a|[Mm]iędzy)\s+(?:Czarny\s+Rycerz|Czarnym\s+Rycerz|Czarny\s+Rycerzem)\b", r"\1 Czarnym Rycerzem"),
+    (r"\b([Zz]e?|[Pp]rzed|[Nn]ad|[Pp]od|[Zz]a|[Mm]iędzy)\s+(?:Król|Królem)\s+Demonów(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Królem Demonów"),
+    (r"\b([Zz]e?|[Pp]rzed|[Nn]ad|[Pp]od|[Zz]a|[Mm]iędzy)\s+(?:Czarny\s+Rycerz|Czarnym\s+Rycerz|Czarny\s+Rycerzem)(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Czarnym Rycerzem"),
 
     # Dopełniacz po u/do/od/dla/bez/zza
-    (r"\b([Dd]la|[Uu]|[Oo]d|[Dd]o|[Bb]ez|[Zz]za)\s+(?:Król|Króla)\s+Demonów\b", r"\1 Króla Demonów"),
-    (r"\b([Dd]la|[Uu]|[Oo]d|[Dd]o|[Bb]ez|[Zz]za)\s+(?:Czarny\s+Rycerz|Czarnego\s+Rycerz|Czarny\s+Rycerza)\b", r"\1 Czarnego Rycerza"),
+    (r"\b([Dd]la|[Uu]|[Oo]d|[Dd]o|[Bb]ez|[Zz]za)\s+(?:Król|Króla)\s+Demonów(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Króla Demonów"),
+    (r"\b([Dd]la|[Uu]|[Oo]d|[Dd]o|[Bb]ez|[Zz]za)\s+(?:Czarny\s+Rycerz|Czarnego\s+Rycerz|Czarny\s+Rycerza)(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Czarnego Rycerza"),
 
     # Celownik po przeciwko/ku/dzięki
-    (r"\b([Pp]rzeciwko|[Kk]u|[Dd]zięki)\s+(?:Król|Królowi)\s+Demonów\b", r"\1 Królowi Demonów"),
-    (r"\b([Pp]rzeciwko|[Kk]u|[Dd]zięki)\s+(?:Czarny\s+Rycerz|Czarnemu\s+Rycerz|Czarny\s+Rycerzowi)\b", r"\1 Czarnemu Rycerzowi"),
+    (r"\b([Pp]rzeciwko|[Kk]u|[Dd]zięki)\s+(?:Król|Królowi)\s+Demonów(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Królowi Demonów"),
+    (r"\b([Pp]rzeciwko|[Kk]u|[Dd]zięki)\s+(?:Czarny\s+Rycerz|Czarnemu\s+Rycerz|Czarny\s+Rycerzowi)(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Czarnemu Rycerzowi"),
 
     # Biernik po przez
-    (r"\b([Pp]rzez)\s+(?:Król|Króla)\s+Demonów\b", r"\1 Króla Demonów"),
-    (r"\b([Pp]rzez)\s+(?:Czarny\s+Rycerz|Czarnego\s+Rycerz|Czarny\s+Rycerza)\b", r"\1 Czarnego Rycerza"),
+    (r"\b([Pp]rzez)\s+(?:Król|Króla)\s+Demonów(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Króla Demonów"),
+    (r"\b([Pp]rzez)\s+(?:Czarny\s+Rycerz|Czarnego\s+Rycerz|Czarny\s+Rycerza)(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Czarnego Rycerza"),
 
     # Miejscownik po o/przy
-    (r"\b([Oo]|[Pp]rzy)\s+(?:Król|Królu)\s+Demonów\b", r"\1 Królu Demonów"),
-    (r"\b([Oo]|[Pp]rzy)\s+(?:Czarny\s+Rycerz|Czarnym\s+Rycerz|Czarny\s+Rycerzu)\b", r"\1 Czarnym Rycerzu"),
+    (r"\b([Oo]|[Pp]rzy)\s+(?:Król|Królu)\s+Demonów(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Królu Demonów"),
+    (r"\b([Oo]|[Pp]rzy)\s+(?:Czarny\s+Rycerz|Czarnym\s+Rycerz|Czarny\s+Rycerzu)(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])", r"\1 Czarnym Rycerzu"),
 ]
 
 _DYNAMIC_CANON_OBLIQUE_CORRECTIONS: Optional[List[Tuple[str, str]]] = None
 _DYNAMIC_CANON_ANTI_CALQUES: Optional[List[Tuple[str, str]]] = None
+
+_GENITIVE_SECOND_TOKEN_NOUNS: FrozenSet[str] = frozenset({
+    "świata", "wojny", "nocy", "króla", "śmierci", "cienia", "mocy", "krwi", "ognia",
+    "lodu", "nieba", "ziemi", "życia", "czasu", "losu", "prawa", "ducha", "boga",
+    "rodu", "miecza", "smoka", "mroku", "słońca", "księżyca", "wschodu", "zachodu",
+    "północy", "południa", "demonów", "bogów", "cieni", "gwiazd", "dusz", "piekła",
+    "raju", "królestwa", "cesarstwa", "imperium", "miasta", "lasu", "morza", "gór",
+    "wiatru", "burzy", "błyskawicy", "płomienia", "popiołu", "kresu", "początku",
+})
+
+
+def _is_genitive_or_common_second_token(t0: str, t1: str) -> bool:
+    t0_l = t0.lower()
+    t1_l = t1.lower()
+    if t1_l in _GENITIVE_SECOND_TOKEN_NOUNS:
+        return True
+    if t1_l.endswith(("ów", "ci", "ni")) and len(t1_l) >= 4:
+        return True
+    if t1_l.endswith("a") and len(t1_l) >= 4 and (t1_l[:-1] in KNOWN_HEAD_NOUNS or t1_l[:-1] in KNOWN_HEAD_NOUN_DECLENSIONS):
+        return True
+    if t0_l.endswith(("o", "e", "um")) and t1_l.endswith(("a", "u", "y", "i")):
+        return True
+    return False
 
 
 def _get_dynamic_canon_compound_oblique_corrections() -> List[Tuple[str, str]]:
@@ -4285,6 +4415,7 @@ def _get_dynamic_canon_compound_oblique_corrections() -> List[Tuple[str, str]]:
     if _DYNAMIC_CANON_OBLIQUE_CORRECTIONS is not None:
         return _DYNAMIC_CANON_OBLIQUE_CORRECTIONS
     corrections: List[Tuple[str, str]] = []
+    tail_guard = r"(?!['’A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])"
     try:
         candidate_terms = []
         from manga_canon import manga_canon_registry
@@ -4316,13 +4447,15 @@ def _get_dynamic_canon_compound_oblique_corrections() -> List[Tuple[str, str]]:
                 continue
             seen.add(v)
             tokens = v.split()
-            gen = "FEMALE" if (tokens[0].endswith("a") and tokens[1].endswith("a")) else "MALE"
+            t0_m, t1_m = tokens[0], tokens[1]
+            if _is_genitive_or_common_second_token(t0_m, t1_m):
+                continue
+            gen = "FEMALE" if (t0_m.endswith("a") and t1_m.endswith("a") and not t0_m.lower().endswith(("o", "e"))) else "MALE"
             d = generate_polish_name_declension(v, gen)
             if d and "M" in d and "D" in d and "N" in d and "C" in d and "B" in d and "Ms" in d:
                 m, d_c, c_c, b_c, n_c, ms_c = d["M"], d["D"], d["C"], d["B"], d["N"], d["Ms"]
-                d0 = generate_polish_name_declension(tokens[0], gen)
-                d1 = generate_polish_name_declension(tokens[1], gen)
-                t0_m, t1_m = tokens[0], tokens[1]
+                d0 = generate_polish_name_declension(t0_m, gen)
+                d1 = generate_polish_name_declension(t1_m, gen)
                 t0_n = d0["N"] if d0 and "N" in d0 else t0_m
                 t1_n = d1["N"] if d1 and "N" in d1 else t1_m
                 t0_d = d0["D"] if d0 and "D" in d0 else t0_m
@@ -4334,21 +4467,23 @@ def _get_dynamic_canon_compound_oblique_corrections() -> List[Tuple[str, str]]:
                 t0_ms = d0["Ms"] if d0 and "Ms" in d0 else t0_m
                 t1_ms = d1["Ms"] if d1 and "Ms" in d1 else t1_m
 
-                # Narzędnik po z/ze/przed/nad/pod/za/między
-                pat_n = rf"\b([Zz]e?|[Pp]rzed|[Nn]ad|[Pp]od|[Zz]a|[Mm]iędzy)\s+(?:{m}|{t0_n}\s+{t1_m}|{t0_m}\s+{t1_n})\b"
-                corrections.append((pat_n, rf"\1 {n_c}"))
-                # Dopełniacz po u/do/od/dla/bez/zza
-                pat_d = rf"\b([Dd]la|[Uu]|[Oo]d|[Dd]o|[Bb]ez|[Zz]za)\s+(?:{m}|{t0_d}\s+{t1_m}|{t0_m}\s+{t1_d})\b"
-                corrections.append((pat_d, rf"\1 {d_c}"))
-                # Celownik po przeciwko/ku/dzięki
-                pat_c = rf"\b([Pp]rzeciwko|[Kk]u|[Dd]zięki)\s+(?:{m}|{t0_c}\s+{t1_m}|{t0_m}\s+{t1_c})\b"
-                corrections.append((pat_c, rf"\1 {c_c}"))
-                # Biernik po przez
-                pat_b = rf"\b([Pp]rzez)\s+(?:{m}|{t0_b}\s+{t1_m}|{t0_m}\s+{t1_b})\b"
-                corrections.append((pat_b, rf"\1 {b_c}"))
-                # Miejscownik po o/przy
-                pat_ms = rf"\b([Oo]|[Pp]rzy)\s+(?:{m}|{t0_ms}\s+{t1_m}|{t0_m}\s+{t1_ms})\b"
-                corrections.append((pat_ms, rf"\1 {ms_c}"))
+                def _append_case_rule(prep_pat: str, target_val: str, t0_v: str, t1_v: str) -> None:
+                    if not target_val or target_val == m:
+                        return
+                    # Never emit a rule that reverts an already-inflected member back to nominative
+                    alts: List[str] = [re.escape(m)]
+                    if t0_v != t0_m and f"{t0_v} {t1_m}" != target_val and not target_val.endswith(f" {t1_m}"):
+                        alts.append(rf"{re.escape(t0_v)}\s+{re.escape(t1_m)}")
+                    if t1_v != t1_m and t0_v != t0_m and f"{t0_m} {t1_v}" != target_val and not target_val.endswith(f" {t1_m}"):
+                        alts.append(rf"{re.escape(t0_m)}\s+{re.escape(t1_v)}")
+                    pat = rf"\b({prep_pat})\s+(?:{'|'.join(alts)}){tail_guard}"
+                    corrections.append((pat, rf"\1 {target_val}"))
+
+                _append_case_rule(r"[Zz]e?|[Pp]rzed|[Nn]ad|[Pp]od|[Zz]a|[Mm]iędzy", n_c, t0_n, t1_n)
+                _append_case_rule(r"[Dd]la|[Uu]|[Oo]d|[Dd]o|[Bb]ez|[Zz]za", d_c, t0_d, t1_d)
+                _append_case_rule(r"[Pp]rzeciwko|[Kk]u|[Dd]zięki", c_c, t0_c, t1_c)
+                _append_case_rule(r"[Pp]rzez", b_c, t0_b, t1_b)
+                _append_case_rule(r"[Oo]|[Pp]rzy", ms_c, t0_ms, t1_ms)
     except Exception:
         logger.warning("Generowanie dynamicznych korekt przypadków zależnych zakończone wyjątkiem", exc_info=True)
     _DYNAMIC_CANON_OBLIQUE_CORRECTIONS = corrections
@@ -4397,17 +4532,21 @@ def _get_dynamic_manga_canon_anti_calque_patterns() -> List[Tuple[str, str]]:
 
 def sanitize_canon_compound_oblique_cases(text: str, series_bible: Optional[Any] = None) -> str:
     """
-    Corrects frozen nominative compound canon syntagmas governed by prepositions (Filar CLXXXVIII / 0.00 PLN).
-    'dla <Syntagma>' -> 'dla <Syntagmy>', 'z <Syntagma>' -> 'z <Syntagmą>'.
+    Corrects frozen nominative compound canon syntagmas governed by prepositions (B2-3 / Filar CLXXXVIII).
+    Protects ASS `{...}` blocks and guarantees idempotence.
     """
     if not text:
         return ""
-    res = text
-    for pat, repl in CANON_OBLIQUE_CORRECTIONS:
-        res = re.sub(pat, repl, res)
-    for pat, repl in _get_dynamic_canon_compound_oblique_corrections():
-        res = re.sub(pat, repl, res)
-    return res
+
+    def _transform_canon(seg: str) -> str:
+        res = seg
+        for pat, repl in CANON_OBLIQUE_CORRECTIONS:
+            res = re.sub(pat, repl, res)
+        for pat, repl in _get_dynamic_canon_compound_oblique_corrections():
+            res = re.sub(pat, repl, res)
+        return res
+
+    return _apply_outside_ass_tags(text, _transform_canon)
 
 
 def sanitize_lexical_text(text: str) -> str:
@@ -4766,35 +4905,49 @@ def _load_dynamic_fantasy_toponyms() -> Set[str]:
                                     chars_all_set.update(al_words)
 
                     TOPONYM_KEYWORDS = ["toponim", "kraina", "miasto", "cesarstwo", "królestwo", "prowincja", "okręg", "lokacja", "zamek", "twierdza"]
+                    entity_cats = data.get("entity_categories") or data.get("entities") or {}
+                    anthro_keys = {ek.lower() for ek, ec in entity_cats.items() if ec == "ANTHROPONYM"}
+
+                    def _can_register_toponym(cand: str, orig_key: str, explicit_toponym: bool = False) -> bool:
+                        c_l = cand.lower().strip()
+                        if len(c_l) < 5:
+                            return False
+                        if c_l in anthro_keys or orig_key.lower() in anthro_keys:
+                            return False
+                        if orig_key in chars_set or cand in chars_set:
+                            return False
+                        if c_l in rel_participants or normalize_name_nfkd(c_l) in rel_participants or normalize_ascii_diacritics(c_l) in rel_participants:
+                            return False
+                        if not explicit_toponym and (c_l in chars_all_set or is_proper_noun_homonym(c_l)):
+                            return False
+                        return True
+
                     for k, v in data.get("glossary", {}).items():
                         if isinstance(v, str):
                             k_l = k.lower()
-                            k_norm = normalize_name_nfkd(k_l)
-                            k_ascii = normalize_ascii_diacritics(k_l)
                             if any(kw in v.lower() for kw in TOPONYM_KEYWORDS):
-                                if k not in chars_set and v.split()[0] not in chars_set and k_l not in rel_participants and k_norm not in rel_participants and k_ascii not in rel_participants:
+                                if _can_register_toponym(k_l, k, explicit_toponym=True):
                                     toponyms.add(k_l)
-                                    toponyms.add(v.split()[0].lower())
-                            elif k == v and len(k.split()) == 1 and k_l not in chars_all_set and k_l not in rel_participants and k_norm not in rel_participants and k_ascii not in rel_participants:
+                                v0 = v.split()[0] if v.split() else ""
+                                if v0 and _can_register_toponym(v0, k, explicit_toponym=True):
+                                    toponyms.add(v0.lower())
+                            elif k == v and len(k.split()) == 1 and _can_register_toponym(k_l, k, explicit_toponym=False):
                                 toponyms.add(k_l)
                     for k, v in data.get("custom_glossary", {}).items():
                         if isinstance(v, str):
                             k_l = k.lower()
-                            k_norm = normalize_name_nfkd(k_l)
-                            k_ascii = normalize_ascii_diacritics(k_l)
                             if any(kw in v.lower() for kw in TOPONYM_KEYWORDS):
-                                if k not in chars_set and v.split()[0] not in chars_set and k_l not in rel_participants and k_norm not in rel_participants and k_ascii not in rel_participants:
+                                if _can_register_toponym(k_l, k, explicit_toponym=True):
                                     toponyms.add(k_l)
-                                    toponyms.add(v.split()[0].lower())
-                            elif k == v and len(k.split()) == 1 and k_l not in chars_all_set and k_l not in rel_participants and k_norm not in rel_participants and k_ascii not in rel_participants:
+                                v0 = v.split()[0] if v.split() else ""
+                                if v0 and _can_register_toponym(v0, k, explicit_toponym=True):
+                                    toponyms.add(v0.lower())
+                            elif k == v and len(k.split()) == 1 and _can_register_toponym(k_l, k, explicit_toponym=False):
                                 toponyms.add(k_l)
-                    entity_cats = data.get("entity_categories") or data.get("entities") or {}
                     for k, cat in entity_cats.items():
                         if cat in ("TOPONYM", "CHREMATONYM"):
                             k_l = k.lower()
-                            k_norm = normalize_name_nfkd(k_l)
-                            k_ascii = normalize_ascii_diacritics(k_l)
-                            if k not in chars_set and k_l not in rel_participants and k_norm not in rel_participants and k_ascii not in rel_participants:
+                            if _can_register_toponym(k_l, k, explicit_toponym=True):
                                 toponyms.add(k_l)
                 except Exception:
                     logger.warning("Klasyfikacja toponimu ze słownika zakończona wyjątkiem", exc_info=True)
@@ -4823,7 +4976,7 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
     # 1. False Instrumental of origin for realms/toponyms ending in consonants across all series
     # Helper to fix preposition (z/ze) before toponyms with support for ASS line breaks (\N, \n, \h) and inline tags
     def _fix_toponym_companionship(src: str, inflected_names: str, target: str) -> str:
-        pat = rf"(^|\\[Nnh]|[^\w])([Zz])(?:e)?((?:\s|\\[Nnh]|\{{[^}}]+\}})+)(?:{inflected_names})\b"
+        pat = rf"(^|\\[Nnh]|[^\w])([Zz])(?:e)?((?:\s|\\[Nnh]|\{{[^}}]+\}})+)(?:{inflected_names})\b(?!\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż])"
         return re.sub(pat, rf"\g<1>\g<2>\g<3>{target}", src)
 
     # Dynamic and baseline toponym normalization
@@ -4854,8 +5007,8 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
             return f"{prefix_lead}{trigger}{sep1}{prep}{sep2}{target_gen}"
         return m.group(0)
 
-    pat_origin_fem = rf"(^|\\[Nnh]|[^\w])({ORIGIN_GROUP_NOUNS_PATTERN}|{ABLATIVE_MOTION_VERBS_PATTERN})((?:\s|\\[Nnh])+)([Zz])(?:e)?((?:\s|\\[Nnh])+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+ą)\b"
-    res = re.sub(pat_origin_fem, _repl_origin_feminine_inst, res, flags=re.IGNORECASE)
+    pat_origin_fem = rf"(^|\\[Nnh]|[^\w])((?i:{ORIGIN_GROUP_NOUNS_PATTERN}|{ABLATIVE_MOTION_VERBS_PATTERN}))((?:\s|\\[Nnh])+)([Zz])(?:[Ee])?((?:\s|\\[Nnh])+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{{3,}}ą)\b"
+    res = re.sub(pat_origin_fem, _repl_origin_feminine_inst, res)
 
     # 1b-2. False Instrumental of origin for institutional nouns after z
     INSTITUTION_GENITIVE_MAP = {

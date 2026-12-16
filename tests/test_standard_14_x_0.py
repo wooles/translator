@@ -1674,6 +1674,64 @@ def test_b2_2_generate_polish_name_declension_and_adjective_guards():
     assert d_ua["D"] == "Manui" and d_ua["W"] == "Manuo"
 
 
+def test_b2_3_origin_undecorated_names_and_canon_oblique():
+    """B2-3: Origin case sensitivity + surname lookahead, undecorated names idempotence/casing/gender guard, and canon oblique ASS/idempotence."""
+    from series_memory import (
+        sanitize_toponymic_origin_and_companionship as fn_orig,
+        fix_undecorated_names as fn_undec,
+        _fix_undecorated_male_names_impl as fn_undec_m,
+        sanitize_canon_compound_oblique_cases as fn_canon,
+    )
+
+    # 1. sanitize_toponymic_origin_and_companionship: NO mutation on lowercase pronouns/common nouns
+    for safe_s in (
+        "Wrócili z nią do domu.",
+        "Przyszli z tobą na naradę.",
+        "Wyszli ze mną przed bramę.",
+        "Przybyli z pomocą o świcie.",
+        "Wrócił z dziewczyną z miasta.",
+    ):
+        assert fn_orig(safe_s) == safe_s, f"Mutated safe lowercase instrumental: {safe_s} -> {fn_orig(safe_s)}"
+
+    # Toponym companionship with custom glossary: strips -em alone, skips when followed by capitalized surname
+    cg = {"Valdoren": "Królestwo Valdoren"}
+    out_top = fn_orig("Sojusz z Valdorenem trwa.", custom_glossary=cg)
+    assert out_top == "Sojusz z Valdoren trwa."
+    assert fn_orig(out_top, custom_glossary=cg) == out_top
+    out_surname = fn_orig("Rozmawiałem z Valdorenem Kowalskim wczoraj.", custom_glossary=cg)
+    assert out_surname == "Rozmawiałem z Valdorenem Kowalskim wczoraj."
+
+    # 2. fix_undecorated_names: case preservation, female/invariable protection, ASS tag protection, 100% idempotence
+    assert fn_undec("Poszedłem z Karo po pracy.", character_names=["KARO"]) == "Poszedłem z Karo po pracy."
+    assert fn_undec("Idę do Tomasz po pracy.", character_names=["TOMASZ"]) == "Idę do Tomasza po pracy."
+    assert fn_undec("List od Mire!", character_names=["Mire"]) == "List od Mire!"
+    assert fn_undec("Rozmawiałem z Eveline.", character_names=["Eveline"]) == "Rozmawiałem z Eveline."
+    assert fn_undec("Prezent dla Ave!", character_names=["Ave"]) == "Prezent dla Ave!"
+    assert fn_undec(r"{\pos(10,20)}Idę do Tomasz.", character_names=["Tomasz"]) == r"{\pos(10,20)}Idę do Tomasza."
+    assert fn_undec(r"{\komentarz do Tomasz}Cześć.", character_names=["Tomasz"]) == r"{\komentarz do Tomasz}Cześć."
+
+    # Idempotence on explicit male names
+    for sample in (
+        "Idę do Tomasz po pracy.",
+        "To jest prezent dla Marek.",
+        "Poszedłem z Piotr na spacer.",
+    ):
+        once = fn_undec(sample, character_names=["Tomasz", "Marek", "Piotr"])
+        assert fn_undec(once, character_names=["Tomasz", "Marek", "Piotr"]) == once
+
+    # Direct apostrophe idempotence in fix_undecorated_male_names
+    assert fn_undec_m("List od Pete'a!", character_names=["Pete"]) == "List od Pete'a!"
+
+    # 3. sanitize_canon_compound_oblique_cases: ASS block protection & full idempotence
+    assert fn_canon("Walczy dla Król Demonów.") == "Walczy dla Króla Demonów."
+    assert fn_canon("Walczy dla Króla Demonów.") == "Walczy dla Króla Demonów."
+    assert fn_canon(r"{\komentarz dla Król Demonów}Idziemy.") == r"{\komentarz dla Król Demonów}Idziemy."
+    assert fn_canon("Rozmawiamy o Drzewo Świata.") == "Rozmawiamy o Drzewo Świata."
+    assert fn_canon("Idę do Taro Kamury.") == "Idę do Taro Kamury."
+    assert fn_canon("Rozmawiam z Karo Moryną.") == "Rozmawiam z Karo Moryną."
+
+
+
 
 
 
