@@ -100,6 +100,7 @@ from series_memory import (
     classify_entity_category, generate_polish_name_declension, is_plural_actor,
     is_identity_english_title_glossary_leak, _ACTOR_MODE_TOKENS,
     _is_multi_speaker_delimited_tag, POLISH_NON_VERB_CIE_SSOT, is_prepositional_non_verb_cie,
+    POLISH_NON_VERB_LEM_SSOT, is_prepositional_non_verb_lem,
     COLLECTIVE_LABELS,
 )
 
@@ -4709,28 +4710,52 @@ def _should_capitalize_after_sentence_end(
     last_end_ms_by_speaker: Optional[Dict[str, int]] = None,
     last_ended_ellipsis_by_speaker: Optional[Dict[str, bool]] = None,
     orig_en: Optional[str] = None,
+    last_end_ms_by_track: Optional[Dict[str, int]] = None,
+    last_ended_ellipsis_by_track: Optional[Dict[str, bool]] = None,
 ) -> bool:
-    """Determines whether a lowercase dialogue line follows a full sentence end or a >5 s post-ellipsis pause."""
+    """Determines whether a lowercase dialogue line follows a full sentence end, a >=3.5 s pause, or a post-ellipsis uppercase EN start."""
     if not curr_text or not isinstance(curr_text, str):
         return False
     m = re.match(r"^((?:\{[^}]*\}|\s)*(?:[-–—](?:\{[^}]*\}|\s)+)?)", curr_text)
     rest = curr_text[len(m.group(1)):] if m else curr_text
     if not rest or rest.startswith("...") or rest.startswith("…") or not rest[0].islower():
         return False
+    en_vis = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+    en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
+    en_starts_upper_new = bool(en_vis and en_vis[0].isupper() and not en_vis.startswith(("...", "…")))
     spk_low = (curr_speaker or "").strip().lower()
     if (
         spk_low
         and spk_low not in _GENERIC_CONTINUITY_SPEAKERS
         and curr_start_ms is not None
         and last_end_ms_by_speaker is not None
-        and last_ended_ellipsis_by_speaker is not None
-        and last_ended_ellipsis_by_speaker.get(spk_low) is True
         and spk_low in last_end_ms_by_speaker
-        and (int(curr_start_ms) - int(last_end_ms_by_speaker[spk_low])) > 8000
     ):
-        en_vis = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
-        en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
-        if en_vis and en_vis[0].isupper() and not en_vis.startswith(("...", "…")):
+        gap_ms = int(curr_start_ms) - int(last_end_ms_by_speaker[spk_low])
+        if gap_ms >= 3500 and (en_starts_upper_new or not en_vis):
+            return True
+        if (
+            gap_ms >= 0
+            and last_ended_ellipsis_by_speaker is not None
+            and last_ended_ellipsis_by_speaker.get(spk_low) is True
+            and en_starts_upper_new
+        ):
+            return True
+    elif (
+        (not spk_low or spk_low in _GENERIC_CONTINUITY_SPEAKERS)
+        and curr_start_ms is not None
+        and last_end_ms_by_track is not None
+        and curr_track in last_end_ms_by_track
+    ):
+        gap_track_ms = int(curr_start_ms) - int(last_end_ms_by_track[curr_track])
+        if gap_track_ms >= 3500 and (en_starts_upper_new or not en_vis):
+            return True
+        if (
+            gap_track_ms >= 0
+            and last_ended_ellipsis_by_track is not None
+            and last_ended_ellipsis_by_track.get(curr_track) is True
+            and en_starts_upper_new
+        ):
             return True
     if spk_low and spk_low not in _GENERIC_CONTINUITY_SPEAKERS:
         if last_ended_by_speaker.get(spk_low) is False:
@@ -5460,6 +5485,239 @@ def _has_polish_2p_sg_gendered_form(pl_text: str) -> bool:
     if not clean:
         return False
     return bool(_PL_2P_SG_PAST_COND_RE.search(clean) or _PL_2P_SG_SUBJUNCTIVE_RE.search(clean))
+
+
+# Standard 14.x-0n (RC-2): Deterministic verified 1P/2P gender mismatch detectors for mandatory F2 escalation
+_NON_PAST_LAM_NOUNS_F2 = frozenset({
+    "chłam", "szlam", "błam", "odłam", "wyłom", "przełam", "ułam", "rozłam", "wyłam", "złam", "nadłam", "załam",
+})
+_NON_PAST_LAM_PREFIXED_F2_RE = re.compile(
+    r"^(?:"
+    r"[a-ząćęłńóśźż]*wołam|"
+    r"(?:za|po|od|współ|na|prze|wy|przeciw|z)?działam|"
+    r"(?:za|roz)?pałam|"
+    r"(?:o|s|na|za|prze)?kłam|"
+    r"(?:z|po|wy|u)?dołam|"
+    r"(?:wy|po|za|u|roz)?tułam|"
+    r"(?:z|od|nad|wy|prze|roz|za|u)?łam"
+    r")$",
+    re.IGNORECASE,
+)
+_PAST_FEM_DZIALAM_GUARD_F2_RE = re.compile(
+    r"(?:widziałam|wiedziałam|siedziałam|odziałam)$",
+    re.IGNORECASE,
+)
+_PREP_BEFORE_LAM_NOUN_F2_RE = re.compile(
+    r"(?:^|(?<!\w))(?:w|we|na|przez|bez|beze|do|od|ode|z|ze|o|za|pod|pode|nad|nade|przed|przede)\s+$",
+    re.IGNORECASE,
+)
+_FEM_1P_MISMATCH_F2_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łam|łabym|łyśmy|łybyśmy)|(?:nie)?powinnam|powinnabym)\b",
+    re.IGNORECASE,
+)
+_MASC_1P_MISMATCH_F2_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łem|łbym)|(?:nie)?powinienem|powinienbym)\b",
+    re.IGNORECASE,
+)
+_MASC_2P_VERB_F2_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łeś|łbyś)|(?:nie)?powinieneś|powinienbyś)\b",
+    re.IGNORECASE,
+)
+_FEM_2P_VERB_F2_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łaś|łabyś)|(?:nie)?powinnaś|powinnabyś)\b",
+    re.IGNORECASE,
+)
+_SUBJUNCTIVE_2P_MASC_F2_RE = re.compile(
+    r"\b(?:gdybyś|żebyś|abyś|obyś|jakbyś)\s+"
+    r"(?:(?:nie|się|go|ją|je|mu|jej|mi|ci|nam|wam|ich|tu|tam|tak|już|wcale|kiedyś|jeszcze)\s+){0,2}"
+    r"([a-ząćęłńóśźż]{3,}(?:ił|ył|ał|ął|ół|ógł|egł|ekł|edł|adł|arł|iósł|ózł|ósł))\b",
+    re.IGNORECASE,
+)
+_SUBJUNCTIVE_2P_FEM_F2_RE = re.compile(
+    r"\b(?:gdybyś|żebyś|abyś|obyś|jakbyś)\s+"
+    r"(?:(?:nie|się|go|ją|je|mu|jej|mi|ci|nam|wam|ich|tu|tam|tak|już|wcale|kiedyś|jeszcze)\s+){0,2}"
+    r"([a-ząćęłńóśźż]{3,}(?:iła|yła|ała|ęła|óła|ogła|egła|ekła|edła|adła|arła|iosła|ozła|osła))\b",
+    re.IGNORECASE,
+)
+_MASC_2P_PRED_F2_RE = re.compile(
+    r"\b(?:jesteś|bądź|byłeś|będziesz)\s+"
+    r"(?:(?:taki|tak|bardzo|zbyt|całkiem|zupełnie|naprawdę|już|jeszcze|wciąż|nie|za)\s+){0,2}"
+    r"(pewien|pewny|gotowy|gotów|sam|szczęśliwy|chory|zmęczony|zły|wściekły|smutny|dumny|"
+    r"winny|bezpieczny|ostrożny|silny|słaby|młody|stary|dobry|miły|głupi|mądry|naiwny|"
+    r"szczery|wolny|żywy|martwy|zdrowy|samotny|zazdrosny|wdzięczny|ciekawy|godzien|wesoły|chętny|zdolny|zaskoczony)\b",
+    re.IGNORECASE,
+)
+_FEM_2P_PRED_F2_RE = re.compile(
+    r"\b(?:jesteś|bądź|byłaś|będziesz)\s+"
+    r"(?:(?:taka|tak|bardzo|zbyt|całkiem|zupełnie|naprawdę|już|jeszcze|wciąż|nie|za)\s+){0,2}"
+    r"(pewna|gotowa|sama|szczęśliwa|chora|zmęczona|zła|wściekła|smutna|dumna|"
+    r"winna|bezpieczna|ostrożna|silna|słaba|młoda|stara|dobra|miła|głupia|mądra|naiwna|"
+    r"szczera|wolna|żywa|martwa|zdrowa|samotna|zazdrosna|wdzięczna|ciekawa|godna|wesoła|chętna|zdolna|zaskoczona)\b",
+    re.IGNORECASE,
+)
+_TELEMETRY_SPEAKER_GENDER_F2_RE = re.compile(
+    r"Mówca:\s*(?:([^|\]]+?)\s*\(\s*)?(MASCULINE|FEMININE|MALE|FEMALE)(?:\s*\))?",
+    re.IGNORECASE,
+)
+_TELEMETRY_ADDRESSEE_GENDER_F2_RE = re.compile(
+    r"Adresat:\s*(?:([^|\]]+?)\s*\(\s*)?(MASCULINE|FEMININE|MALE|FEMALE)(?:\s*\))?",
+    re.IGNORECASE,
+)
+_PLURAL_ROLE_MARKER_F2_RE = re.compile(
+    r"\b(?:grupa|dwie|dwaj|para|dual|plural|wszyscy|tłum|crowd|everyone|both|all)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_non_past_or_noun_lam_f2(word_low: str, text: str = "", match_start: int = -1) -> bool:
+    """Returns True when a -łam token is a gender-neutral present/future/imperative verb or noun."""
+    w = (word_low or "").strip().lower()
+    if not w:
+        return False
+    if w in _NON_PAST_LAM_NOUNS_F2:
+        return True
+    if _NON_PAST_LAM_PREFIXED_F2_RE.match(w) and not _PAST_FEM_DZIALAM_GUARD_F2_RE.search(w):
+        return True
+    if text and match_start > 0:
+        prefix = text[:match_start].replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+        if _PREP_BEFORE_LAM_NOUN_F2_RE.search(prefix):
+            return True
+    return False
+
+
+def _normalize_binary_gender_f2(raw_val: Optional[str]) -> Optional[str]:
+    """Maps explicit singular gender labels to 'MALE' or 'FEMALE', returning None for plural/unknown."""
+    if not raw_val:
+        return None
+    low = str(raw_val).strip().lower()
+    if low in ("male", "masculine", "mężczyzna", "mezczyzna"):
+        return "MALE"
+    if low in ("female", "feminine", "kobieta"):
+        return "FEMALE"
+    return None
+
+
+def _extract_verified_speaker_gender_f2(item: Dict[str, Any]) -> Optional[str]:
+    """Extracts verified singular speaker gender from item fields or telemetry_tag, excluding collective roles."""
+    spk_name_raw = str(item.get("speaker_name") or item.get("raw_actor") or "").strip()
+    is_collective_spk = bool(
+        item.get("is_collective")
+        or str(item.get("speaker_gender_source") or "").strip().lower() == "collective_shield"
+        or (
+            spk_name_raw
+            and (
+                _is_multi_speaker_delimited_tag(spk_name_raw)
+                or is_plural_actor(spk_name_raw)
+                or spk_name_raw.lower() in COLLECTIVE_LABELS
+            )
+        )
+    )
+    if is_collective_spk:
+        return None
+    spk_conf = item.get("speaker_confidence")
+    if spk_conf is not None and float(spk_conf) < 0.85:
+        return None
+    spk_bin = _normalize_binary_gender_f2(item.get("speaker_gender") or item.get("speaker_gender_gram"))
+    if spk_bin:
+        return spk_bin
+    tel = str(item.get("telemetry_tag") or "")
+    if tel:
+        m_spk = _TELEMETRY_SPEAKER_GENDER_F2_RE.search(tel)
+        if m_spk:
+            tel_spk_lbl = (m_spk.group(1) or "").strip()
+            if tel_spk_lbl and (
+                _PLURAL_ROLE_MARKER_F2_RE.search(tel_spk_lbl)
+                or _is_multi_speaker_delimited_tag(tel_spk_lbl)
+                or tel_spk_lbl.lower() in COLLECTIVE_LABELS
+            ):
+                return None
+            return _normalize_binary_gender_f2(m_spk.group(2))
+    return None
+
+
+def _extract_verified_addressee_gender_f2(item: Dict[str, Any]) -> Optional[str]:
+    """Extracts verified singular addressee gender from item fields or telemetry_tag when not muted or plural."""
+    if item.get("is_internal_monologue") or item.get("is_uncertain_2p_gender"):
+        return None
+    tgt_conf = item.get("target_confidence")
+    if tgt_conf is not None and float(tgt_conf) < 0.85:
+        return None
+    tel = str(item.get("telemetry_tag") or "")
+    if tel and re.search(r"Adresat_2os:\s*UNCERTAIN", tel, re.IGNORECASE):
+        return None
+    spk_name_raw = str(item.get("speaker_name") or item.get("raw_actor") or "").strip()
+    raw_tgt_g = item.get("target_gender") or item.get("addressee_gender") or item.get("addressee")
+    raw_tgt_low = str(raw_tgt_g or "").strip().lower()
+    addr_lbl_raw = str(item.get("addressee_label") or "").strip()
+    is_plural_addr = bool(
+        item.get("is_plural_addressee")
+        or str(item.get("addressee_number") or "").strip().upper() == "PLURAL"
+        or bool(_PLURAL_ROLE_MARKER_F2_RE.search(raw_tgt_low))
+        or bool(_PLURAL_ROLE_MARKER_F2_RE.search(addr_lbl_raw))
+    )
+    if is_plural_addr:
+        return None
+    if spk_name_raw and addr_lbl_raw and spk_name_raw.lower() == addr_lbl_raw.lower():
+        return None
+    tgt_bin = _normalize_binary_gender_f2(raw_tgt_g)
+    if tgt_bin:
+        return tgt_bin
+    if tel:
+        m_tgt = _TELEMETRY_ADDRESSEE_GENDER_F2_RE.search(tel)
+        if m_tgt:
+            tel_tgt_lbl = (m_tgt.group(1) or "").strip()
+            if tel_tgt_lbl and _PLURAL_ROLE_MARKER_F2_RE.search(tel_tgt_lbl):
+                return None
+            if spk_name_raw and tel_tgt_lbl and spk_name_raw.lower() == tel_tgt_lbl.lower():
+                return None
+            return _normalize_binary_gender_f2(m_tgt.group(2))
+    return None
+
+
+def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optional[str]) -> Optional[str]:
+    """Returns the first offending 1P Polish token when draft contradicts verified speaker gender."""
+    spk_bin = _normalize_binary_gender_f2(speaker_gender)
+    if not spk_bin or not pl_text:
+        return None
+    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not clean:
+        return None
+    if spk_bin == "MALE":
+        for m in _FEM_1P_MISMATCH_F2_RE.finditer(clean):
+            w_low = m.group(1).lower()
+            if w_low.endswith("łam") and _is_non_past_or_noun_lam_f2(w_low, clean, m.start()):
+                continue
+            return m.group(1)
+    elif spk_bin == "FEMALE":
+        for m in _MASC_1P_MISMATCH_F2_RE.finditer(clean):
+            w_low = m.group(1).lower()
+            if w_low in POLISH_NON_VERB_LEM_SSOT:
+                continue
+            if w_low.endswith("łem") and is_prepositional_non_verb_lem(clean, m.start()):
+                continue
+            return m.group(1)
+    return None
+
+
+def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional[str]) -> Optional[str]:
+    """Returns the first offending 2P singular Polish form when draft contradicts verified addressee gender."""
+    tgt_bin = _normalize_binary_gender_f2(target_gender)
+    if not tgt_bin or not pl_text:
+        return None
+    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not clean:
+        return None
+    if tgt_bin == "FEMALE":
+        for pat in (_MASC_2P_VERB_F2_RE, _SUBJUNCTIVE_2P_MASC_F2_RE, _MASC_2P_PRED_F2_RE):
+            m = pat.search(clean)
+            if m:
+                return m.group(0)
+    elif tgt_bin == "MALE":
+        for pat in (_FEM_2P_VERB_F2_RE, _SUBJUNCTIVE_2P_FEM_F2_RE, _FEM_2P_PRED_F2_RE):
+            m = pat.search(clean)
+            if m:
+                return m.group(0)
+    return None
 
 
 def _has_formal_tv_drift_in_pl(pl_text: str, tv_context_str: str) -> bool:
@@ -11887,6 +12145,62 @@ class MultimodalTranslator:
             critical_cot = True
             reasons.append("tv_register_drift:+120")
 
+        # Standard 14.x-0n (RC-2): Mandatory F2 escalation for explicit verified 1P/2P gender contradictions
+        has_verified_1p_mismatch = False
+        has_verified_2p_mismatch = False
+        if not item.get("is_sign") and not item.get("is_song") and pl_val:
+            spk_bin_g = _extract_verified_speaker_gender_f2(item)
+            if spk_bin_g:
+                matched_1p = _detect_verified_1p_gender_mismatch_f2(pl_val, spk_bin_g)
+                if matched_1p:
+                    has_verified_1p_mismatch = True
+                    score += 250
+                    critical_cot = True
+                    reasons.append("verified_1p_gender_mismatch:+250")
+                    grp_g = str(item.get("plural_group_gender") or item.get("group_gender") or "").strip().upper()
+                    existing_notes_1p = str(item.get("notes") or "").strip()
+                    if spk_bin_g == "MALE" and matched_1p.lower().endswith(("łyśmy", "łybyśmy")):
+                        virile_lbl = "VIRILE" if grp_g == "VIRILE" else "męskoosobowej"
+                        note_1p = (
+                            f"[Korekta płci 1. os. lm.: mówca potwierdzony jako mężczyzna "
+                            f"(grupa {virile_lbl}), wykryto formę '{matched_1p}' — "
+                            f"użyj formy męskoosobowej (-liśmy/-libyśmy) lub czasu przyszłego zgodnie z EN]"
+                        )
+                    elif spk_bin_g == "MALE":
+                        note_1p = (
+                            f"[Korekta płci 1. os.: mówca potwierdzony jako mężczyzna, "
+                            f"wykryto formę żeńską '{matched_1p}' — użyj formy męskiej (-łem/-łbym) zgodnie z EN]"
+                        )
+                    else:
+                        note_1p = (
+                            f"[Korekta płci 1. os.: mówczyni potwierdzona jako kobieta, "
+                            f"wykryto formę męską '{matched_1p}' — użyj formy żeńskiej (-łam/-łabym) zgodnie z EN]"
+                        )
+                    if note_1p not in existing_notes_1p:
+                        item["notes"] = f"{existing_notes_1p} {note_1p}".strip()
+
+            tgt_bin_g = _extract_verified_addressee_gender_f2(item)
+            if tgt_bin_g:
+                matched_2p = _detect_verified_2p_gender_mismatch_f2(pl_val, tgt_bin_g)
+                if matched_2p:
+                    has_verified_2p_mismatch = True
+                    score += 250
+                    critical_cot = True
+                    reasons.append("verified_2p_gender_mismatch:+250")
+                    existing_notes_2p = str(item.get("notes") or "").strip()
+                    if tgt_bin_g == "FEMALE":
+                        note_2p = (
+                            f"[Korekta płci 2. os.: adresatka potwierdzona jako kobieta, "
+                            f"wykryto formę męską '{matched_2p}' — dostosuj do rodzaju żeńskiego 2. os. lp.]"
+                        )
+                    else:
+                        note_2p = (
+                            f"[Korekta płci 2. os.: adresat potwierdzony jako mężczyzna, "
+                            f"wykryto formę żeńską '{matched_2p}' — dostosuj do rodzaju męskiego 2. os. lp.]"
+                        )
+                    if note_2p not in existing_notes_2p:
+                        item["notes"] = f"{existing_notes_2p} {note_2p}".strip()
+
         # D-2 (12.0.0): Suppress trivial <=3-word replies when free of critical/editorial alerts
         is_trivial_short = (
             word_cnt <= 3
@@ -11905,6 +12219,8 @@ class MultimodalTranslator:
             and not has_official_announcement
             and not has_unverified_2p_gender
             and not has_tv_register_drift
+            and not has_verified_1p_mismatch
+            and not has_verified_2p_mismatch
         )
         if is_trivial_short:
             new_score = max(0, score - 25)
@@ -12029,8 +12345,25 @@ class MultimodalTranslator:
         is_b2_ellipsis_gap = bool(
             prev_pl_vis.endswith(("...", "…"))
             and signed_gap_ms is not None
-            and signed_gap_ms > 1000
+            and signed_gap_ms >= 0
             and en_starts_new
+            and en_alpha_only not in ("and", "but", "or", "so")
+        )
+        en_is_fresh_discourse_or_excl = bool(
+            en_starts_new
+            and (len(en_words) >= 2 or en_vis_tail.endswith(("!", "?")))
+            and (
+                en_vis_tail.endswith(("!", "?"))
+                or bool(
+                    re.match(
+                        r"^(?:oh|well|let['’]s|wait|hey|now|come|coming|look|hold|right|okay|ok|yes|no|sure|fine|"
+                        r"anyway|sorry|thanks|thank|please|ah|um|uh|actually|listen|stop|go|hurry|watch|careful|"
+                        r"excuse|pardon|hello|hi|bye|goodbye|good)\b",
+                        en_vis,
+                        re.IGNORECASE,
+                    )
+                )
+            )
         )
         prev_is_mono = _is_mono_item(prev_item)
         curr_is_mono = _is_mono_item(curr_item)
@@ -12061,6 +12394,11 @@ class MultimodalTranslator:
         if has_known_pair:
             if spk_prev != spk_curr:
                 return True
+            if not prev_is_mono and not curr_is_mono:
+                if signed_gap_ms is not None and signed_gap_ms >= 3500 and (en_starts_new or not en_vis):
+                    return True
+                if is_b2_ellipsis_gap and en_is_fresh_discourse_or_excl:
+                    return True
             return is_k10_channel_switch
         if signed_gap_ms is not None and (signed_gap_ms >= 3500 or signed_gap_ms <= -300):
             return True
@@ -12181,6 +12519,7 @@ class MultimodalTranslator:
         high_cps_positions: set = set()
         high_cpl_positions: set = set()
         l1_escalated_positions: set = set()
+        hard_l1_gender_positions: set = set()
 
         def _apply_l1_p90_topup(sc_in: int, r_list: List[str], pos_i: int) -> int:
             l1_bonus = max(120, int(p90_weight))
@@ -12192,6 +12531,16 @@ class MultimodalTranslator:
                         if l1_bonus > 120:
                             sc_out += l1_bonus - 120
                             r_list[r_i] = f"{tag_pfx}+{l1_bonus}"
+                        break
+            for tag_pfx in ("verified_1p_gender_mismatch:", "verified_2p_gender_mismatch:"):
+                for r_i, r_val in enumerate(r_list):
+                    if r_val.startswith(tag_pfx):
+                        l1_escalated_positions.add(pos_i)
+                        hard_l1_gender_positions.add(pos_i)
+                        hard_bonus = max(250, int(p90_weight))
+                        if hard_bonus > 250:
+                            sc_out += hard_bonus - 250
+                            r_list[r_i] = f"{tag_pfx}+{hard_bonus}"
                         break
             return sc_out
 
@@ -12304,6 +12653,7 @@ class MultimodalTranslator:
                             for entry_pos, entry in chosen_map.items()
                             if entry_pos != anchor_pos
                             and entry_pos not in paired_positions
+                            and entry_pos not in hard_l1_gender_positions
                             and not entry[2]
                             and entry[0] <= anchor_score
                         ]
@@ -12319,12 +12669,12 @@ class MultimodalTranslator:
                             paired_positions.add(b_p)
                             linked_pairs.append((a_p, b_p))
 
-            # Standard 12.2.8 / 12.3.0 / 13.x-4b (L1 + OBS-40 + K9 + P3): Controlled overflow guaranteeing F2 entry
+            # Standard 12.2.8 / 12.3.0 / 13.x-4b / 14.x-0n (Hard L1 Gender + L1 + OBS-40 + K9 + P3): Controlled overflow guaranteeing F2 entry
             obs40_max_cap = min(hard_half_cap, int(episode_line_cap or 115), batch_cap + 4)
             overflow_targets = sorted(
-                l1_escalated_positions | high_cps_positions | high_cpl_positions,
+                hard_l1_gender_positions | l1_escalated_positions | high_cps_positions | high_cpl_positions,
                 key=lambda p: (
-                    0 if p in l1_escalated_positions else (1 if p in high_cps_positions else 2),
+                    0 if p in hard_l1_gender_positions else (1 if p in l1_escalated_positions else (2 if p in high_cps_positions else 3)),
                     -final_score_by_pos[p],
                     p,
                 ),
@@ -12334,13 +12684,17 @@ class MultimodalTranslator:
                     continue
                 h_it = pass1_items[h_pos]
                 h_entry = (final_score_by_pos[h_pos], h_pos, detailed_scores[h_pos][1], h_it, h_pos in spk_ch_positions)
-                if len(chosen_map) < obs40_max_cap:
+                if h_pos in hard_l1_gender_positions:
+                    # Standard 14.x-0n (RC-2): Unconditional cap bypass for explicit verified 1P/2P gender mismatches
+                    chosen_map[h_pos] = (final_score_by_pos[h_pos], h_pos, True, h_it, h_pos in spk_ch_positions)
+                elif len(chosen_map) < obs40_max_cap:
                     chosen_map[h_pos] = h_entry
                 else:
                     evict_cands = [
                         (entry[0], entry_pos)
                         for entry_pos, entry in chosen_map.items()
-                        if entry_pos not in l1_escalated_positions
+                        if entry_pos not in hard_l1_gender_positions
+                        and entry_pos not in l1_escalated_positions
                         and entry_pos not in high_cps_positions
                         and entry_pos not in high_cpl_positions
                         and entry_pos not in paired_positions
@@ -15135,6 +15489,8 @@ class MultimodalTranslator:
         last_ended_by_speaker: Dict[str, bool] = {}
         last_end_ms_by_speaker: Dict[str, int] = {}
         last_ended_ellipsis_by_speaker: Dict[str, bool] = {}
+        last_end_ms_by_track: Dict[str, int] = {}
+        last_ended_ellipsis_by_track: Dict[str, bool] = {}
         last_speaker_by_track: Dict[str, str] = {}
         for orig_idx, orig_event, _, ts_prefix in raw_all_entries:
             master_id = sub_to_master.get(orig_idx, orig_idx)
@@ -15255,12 +15611,16 @@ class MultimodalTranslator:
                     last_end_ms_by_speaker=last_end_ms_by_speaker,
                     last_ended_ellipsis_by_speaker=last_ended_ellipsis_by_speaker,
                     orig_en=orig_en_line,
+                    last_end_ms_by_track=last_end_ms_by_track,
+                    last_ended_ellipsis_by_track=last_ended_ellipsis_by_track,
                 ):
                     clean_translated_text = _capitalize_leading_dialogue_char(clean_translated_text)
                 ended_flag = _is_full_sentence_end(clean_translated_text)
                 plain_end = re.sub(r"\{[^}]*\}", "", clean_translated_text or "").replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip().rstrip(" \"'»”)]")
                 ended_ellipsis_flag = plain_end.endswith(("...", "…"))
                 last_ended_by_track[curr_track] = ended_flag
+                last_end_ms_by_track[curr_track] = int(getattr(orig_event, "end", 0) or 0)
+                last_ended_ellipsis_by_track[curr_track] = ended_ellipsis_flag
                 last_speaker_by_track[curr_track] = curr_spk
                 spk_key = curr_spk.lower()
                 if spk_key and spk_key not in _GENERIC_CONTINUITY_SPEAKERS:

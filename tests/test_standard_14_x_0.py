@@ -2694,6 +2694,269 @@ def test_14x0n_rc1_locked_glossary_preserves_inflected_3word_numeral_phrases():
     assert wrong_2w == "Dobył Miecz Ognia."
 
 
+def test_14x0n_rc2_f2_escalates_verified_1p_and_2p_gender_mismatch_past_cap():
+    """14.x-0n (RC-2): Verified 1P/2P gender contradictions score +250, bypass batch_cap/hard_half_cap, and emit 0 FP."""
+    from translator import MultimodalTranslator
+
+    score_fn = MultimodalTranslator._score_phase2_editorial_risk_detailed
+
+    # 1. All 4 contradiction directions trigger +250, critical_cot=True, and append corrective F2 note
+    positive_cases = [
+        # (item, expected_reason_prefix)
+        (
+            {
+                "id": 1, "en": "We got it right!", "pl": "Dostałyśmy właściwą odpowiedź!",
+                "speaker_name": "HeroAlpha", "speaker_gender": "MALE", "speaker_confidence": 0.98,
+                "plural_group_gender": "VIRILE", "notes": "",
+            },
+            "verified_1p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 2, "en": "I saw it yesterday.", "pl": "Widziałam to wczoraj.",
+                "speaker_name": "HeroAlpha", "speaker_gender_gram": "MASCULINE", "notes": "",
+            },
+            "verified_1p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 3, "en": "I should leave.", "pl": "Powinnam już iść.",
+                "telemetry_tag": "[Mówca: HeroAlpha (MASCULINE)]", "notes": "",
+            },
+            "verified_1p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 4, "en": "I did my best.", "pl": "Zrobiłem wszystko, co mogłem.",
+                "speaker_name": "HeroineBeta", "speaker_gender": "FEMALE", "speaker_confidence": 0.97, "notes": "",
+            },
+            "verified_1p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 5, "en": "I would go there.", "pl": "Poszedłbym tam od razu.",
+                "telemetry_tag": "[Mówca: HeroineBeta (FEMININE)]", "notes": "",
+            },
+            "verified_1p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 6, "en": "Did you forget?", "pl": "Zapomniałeś o naszym planie?",
+                "target_gender": "FEMALE", "target_confidence": 0.95, "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 7, "en": "You should rest.", "pl": "Powinieneś teraz odpocząć.",
+                "addressee_gender": "FEMININE", "target_confidence": 0.92, "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 8, "en": "Are you sure?", "pl": "Jesteś pewien, że dasz radę?",
+                "telemetry_tag": "[Mówca: HeroAlpha (MASCULINE) | Adresat: HeroineBeta (FEMININE)]", "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 9, "en": "Could you help me?", "pl": "Mógłbyś mi w tym pomóc?",
+                "target_gender": "FEMALE", "target_confidence": 0.90, "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 10, "en": "Did you see him?", "pl": "Widziałaś go przed chwilą?",
+                "target_gender": "MALE", "target_confidence": 0.96, "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 11, "en": "You should listen.", "pl": "Powinnaś posłuchać uważnie.",
+                "telemetry_tag": "[Mówca: HeroineBeta (FEMININE) | Adresat: HeroAlpha (MASCULINE)]", "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+        (
+            {
+                "id": 12, "en": "Are you ready?", "pl": "Jesteś gotowa na start?",
+                "target_gender": "MASCULINE", "target_confidence": 0.88, "notes": "",
+            },
+            "verified_2p_gender_mismatch:+250",
+        ),
+    ]
+    for it, expected_reason in positive_cases:
+        sc, crit, reasons = score_fn(it)
+        assert expected_reason in reasons, f"Missing {expected_reason} for {it['pl']!r}: {reasons}"
+        assert sc >= 250 and crit is True
+        assert "[Korekta płci" in it["notes"]
+
+    # 2. Zero false positives on present/imperative/noun -łam, instrumental -łem, quotes, collectives, low-conf, plural
+    negative_cases = [
+        {"en": "I am calling you!", "pl": "Wołam cię od rana!", "speaker_gender": "MALE"},
+        {"en": "I act calmly.", "pl": "Działam spokojnie i zdołam to skończyć.", "speaker_gender": "MALE"},
+        {"en": "What trash!", "pl": "Co za chłam, nie kłam i nie złam umowy!", "speaker_gender": "MALE"},
+        {"en": "She said it.", "pl": 'Powiedziała: „Zrobiłam to wczoraj”.', "speaker_gender": "MALE"},
+        {"en": "My whole body hurts.", "pl": "Drżę całym ciałem przy tym stole.", "speaker_gender": "FEMALE"},
+        {"en": "Under the table.", "pl": "Klucz leży pod stołem, walczymy ze złem.", "speaker_gender": "FEMALE"},
+        {"en": "In this test.", "pl": "W tym teście nie było żadnych pułapek.", "speaker_gender": "FEMALE"},
+        {"en": "He said it.", "pl": 'Powiedział: „Zrobiłem wszystko”.', "speaker_gender": "FEMALE"},
+        {"en": "Collective line.", "pl": "Zrobiłyśmy to razem!", "speaker_gender": "MALE", "is_collective": True},
+        {"en": "Multi-speaker.", "pl": "Zrobiłyśmy to razem!", "speaker_name": "HeroAlpha/HeroineBeta", "speaker_gender": "MALE"},
+        {"en": "Low conf speaker.", "pl": "Zrobiłam to.", "speaker_gender": "MALE", "speaker_confidence": 0.60},
+        {"en": "Plural addressee.", "pl": "Zrobiłeś to dobrze.", "target_gender": "FEMALE", "is_plural_addressee": True},
+        {"en": "Uncertain 2P.", "pl": "Zrobiłeś to dobrze.", "target_gender": "FEMALE", "is_uncertain_2p_gender": True},
+        {"en": "Low conf target.", "pl": "Zrobiłeś to dobrze.", "target_gender": "FEMALE", "target_confidence": 0.70},
+        {"en": "Monologue.", "pl": "Zrobiłeś to dobrze.", "target_gender": "FEMALE", "is_internal_monologue": True},
+    ]
+    for it in negative_cases:
+        _, _, reasons = score_fn(it)
+        assert not any(r.startswith(("verified_1p_gender_mismatch:", "verified_2p_gender_mismatch:")) for r in reasons), (
+            f"False positive gender mismatch for {it['pl']!r}: {reasons}"
+        )
+
+    # 3. Hard bypass past batch_cap / hard_half_cap / obs40_max_cap even with episode_line_cap=1 and high p90
+    tr = MultimodalTranslator.__new__(MultimodalTranslator)
+    high_risk_fillers = [
+        {
+            "id": i,
+            "en": f"High risk missing and singing filler sentence number {i} with many words here.",
+            "pl": f"Wypełniacz wysokiego ryzyka numer {i} z wieloma słowami.",
+            "is_missing_translation": True,
+            "is_song": True,
+            "calque_score": 0.9,
+            "cps": 32.0,
+            "audio_alert": "alert",
+            "ambiguity_note": "note",
+            "canonical_glossary_term": "term",
+            "notes": "pułapka_profilera zmiana trybu przełom relacji",
+            "speaker_name": "NeutralSpeaker",
+            "start_ms": i * 2000,
+            "end_ms": i * 2000 + 1500,
+        }
+        for i in range(1, 17)
+    ]
+    mismatch_targets = [
+        {
+            "id": 101, "en": "We ran away!", "pl": "Uciekłyśmy!",
+            "speaker_name": "HeroAlpha", "speaker_gender": "MALE", "speaker_confidence": 0.99,
+            "start_ms": 40000, "end_ms": 41500, "notes": "",
+        },
+        {
+            "id": 102, "en": "I won.", "pl": "Wygrałem.",
+            "speaker_name": "HeroineBeta", "speaker_gender": "FEMALE", "speaker_confidence": 0.99,
+            "start_ms": 42000, "end_ms": 43500, "notes": "",
+        },
+        {
+            "id": 103, "en": "You knew it!", "pl": "Wiedziałeś o tym!",
+            "speaker_name": "HeroAlpha", "target_gender": "FEMALE", "target_confidence": 0.95,
+            "start_ms": 44000, "end_ms": 45500, "notes": "",
+        },
+        {
+            "id": 104, "en": "You shouldn't go.", "pl": "Nie powinnaś tam iść.",
+            "speaker_name": "HeroineBeta", "target_gender": "MALE", "target_confidence": 0.95,
+            "start_ms": 46000, "end_ms": 47500, "notes": "",
+        },
+    ]
+    batch_items = high_risk_fillers + mismatch_targets
+    selected = tr._select_hydrogen_phase2_candidates(
+        batch_items,
+        total_batches=20,
+        episode_line_cap=1,
+    )
+    selected_ids = {it["id"] for it in selected}
+    for target_id in (101, 102, 103, 104):
+        assert target_id in selected_ids, f"Gender mismatch line #{target_id} failed to bypass batch_cap: {selected_ids}"
+    for m_it in mismatch_targets:
+        assert m_it["f2_selected"] is True
+
+
+def test_14x0n_rc4_lowercase_capitalization_after_ellipsis_and_long_pause():
+    """14.x-0n (RC-4): Same-speaker capitalization on >=3500 ms pause and 0 ms post-ellipsis uppercase EN start."""
+    from translator import MultimodalTranslator, _should_capitalize_after_sentence_end
+
+    # 1. _is_speaker_change_lowercase (Bug A)
+    # 5000 ms pause & exact 3500 ms pause for SAME known speaker -> True
+    prev_spk = {"style": "Default", "speaker_name": "HeroAlpha", "start_ms": 1000, "end_ms": 2500, "pl": "Dobrze,", "is_internal_monologue": False}
+    assert MultimodalTranslator._is_speaker_change_lowercase(
+        prev_spk,
+        {"style": "Default", "speaker_name": "HeroAlpha", "start_ms": 7500, "end_ms": 9000, "en": "We should leave now.", "pl": "powinniśmy już iść.", "is_internal_monologue": False},
+    ) is True
+    assert MultimodalTranslator._is_speaker_change_lowercase(
+        prev_spk,
+        {"style": "Default", "speaker_name": "HeroAlpha", "start_ms": 6000, "end_ms": 7500, "en": "We should leave now.", "pl": "powinniśmy już iść.", "is_internal_monologue": False},
+    ) is True
+
+    # 0 ms gap after '...' with uppercase EN discourse/exclamation start ("Oh yes...", "Let's go...", "Coming!") -> True
+    prev_ell = {"style": "Default", "speaker_name": "HeroAlpha", "start_ms": 1000, "end_ms": 2500, "pl": "Czekaj...", "is_internal_monologue": False}
+    for en_fresh, pl_low in [
+        ("Oh yes, I remember...", "och tak, pamiętam..."),
+        ("Let's go right now...", "chodźmy od razu..."),
+        ("Coming!", "już idę!"),
+    ]:
+        assert MultimodalTranslator._is_speaker_change_lowercase(
+            prev_ell,
+            {"style": "Default", "speaker_name": "HeroAlpha", "start_ms": 2500, "end_ms": 4000, "en": en_fresh, "pl": pl_low, "is_internal_monologue": False},
+        ) is True, f"Failed to detect post-ellipsis fresh start for EN={en_fresh!r}"
+
+    # Continuation in EN lowercase after '...' with 200 ms pause -> False
+    assert MultimodalTranslator._is_speaker_change_lowercase(
+        prev_ell,
+        {"style": "Default", "speaker_name": "HeroAlpha", "start_ms": 2700, "end_ms": 4000, "en": "and then we stepped outside.", "pl": "a potem wyszliśmy na zewnątrz.", "is_internal_monologue": False},
+    ) is False
+
+    # 2. _should_capitalize_after_sentence_end (Bug B — deterministic even when skipped by F2)
+    # 5000 ms pause and 3500 ms pause without ellipsis -> True
+    for gap_ms in (5000, 3500):
+        assert _should_capitalize_after_sentence_end(
+            curr_text="ruszajmy natychmiast.",
+            curr_speaker="HeroAlpha",
+            curr_track="bottom",
+            last_ended_by_track={"bottom": False},
+            last_ended_by_speaker={"heroalpha": False},
+            curr_start_ms=2500 + gap_ms,
+            last_end_ms_by_speaker={"heroalpha": 2500},
+            last_ended_ellipsis_by_speaker={"heroalpha": False},
+            orig_en="Move out right now.",
+        ) is True
+
+    # 0 ms post-ellipsis pause with uppercase EN start -> True
+    for en_fresh, pl_low in [
+        ("Oh yes...", "och tak..."),
+        ("Let's go...", "chodźmy..."),
+        ("Coming!", "już idę!"),
+    ]:
+        assert _should_capitalize_after_sentence_end(
+            curr_text=pl_low,
+            curr_speaker="HeroAlpha",
+            curr_track="bottom",
+            last_ended_by_track={"bottom": False},
+            last_ended_by_speaker={"heroalpha": False},
+            curr_start_ms=2500,
+            last_end_ms_by_speaker={"heroalpha": 2500},
+            last_ended_ellipsis_by_speaker={"heroalpha": True},
+            orig_en=en_fresh,
+        ) is True, f"Deterministic capitalization failed for EN={en_fresh!r}"
+
+    # Lowercase EN continuation after '...' at 200 ms pause -> False
+    assert _should_capitalize_after_sentence_end(
+        curr_text="i tak już zostało.",
+        curr_speaker="HeroAlpha",
+        curr_track="bottom",
+        last_ended_by_track={"bottom": False},
+        last_ended_by_speaker={"heroalpha": False},
+        curr_start_ms=2700,
+        last_end_ms_by_speaker={"heroalpha": 2500},
+        last_ended_ellipsis_by_speaker={"heroalpha": True},
+        orig_en="and that is how it stayed.",
+    ) is False
+
+
+
 
 
 
