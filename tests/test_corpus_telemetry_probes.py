@@ -344,8 +344,9 @@ def test_phase_s_s17_sign_vectors_and_s18_full_replay(tmp_path: Path):
     s17.add_sign(r"{}{\pos(200,140)}Tablica Ogłoszeń", "SynthSeries", "ep01", en_hint="Notice Board")
     s17.finalize_sign_stress()
     res17 = s17.to_dict()
-    assert res17["corpus_vectors_detected"] == 1
-    assert res17["corpus_vectors_escaped_spaced_p"] == 1
+    assert res17["synth_vector_missed"] == 0
+    assert res17["corpus_vectors_detected"] == 2
+    assert res17["corpus_vectors_escaped_spaced_p"] == 0
     assert res17["empty_brace_prefix_hits"] == 1
     assert res17["sign_idempotence_failures"] == 0
     assert res17["sign_tag_corruptions"] == 0

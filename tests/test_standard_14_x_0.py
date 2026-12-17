@@ -3281,6 +3281,51 @@ def test_b3_4_strong_relation_ram_heal_and_courtly_tv_guard(tmp_path):
         assert _has_formal_tv_drift_in_pl(true_drift, tv_ctx) is True, f"Missed true drift: {true_drift}"
 
 
+def test_b3_5_spaced_and_raw_vector_detection_and_empty_braces():
+    """B3-5 (S17): Detect spaced \\ p[1-9] and raw ASS coordinate vectors; strip leading empty '{}' prefixes cleanly."""
+    from avt_formatter import is_ass_vector_drawing, split_subtitle_syntactically
+    from translator import _strip_spurious_positioned_sign_parens, extract_typesetting_tags
+
+    # 1. Spaced \ p[1-9] tags and raw ASS coordinate bodies MUST be detected as vector drawings
+    for vec in (
+        r"{\p1}m 0 0 l 100 0 100 100{\p0}",
+        r"{\ p1}m 0 0 l 100 0 100 100{\p0}",
+        r"{\an7\ p4}m 0 0 l 50 50{\p0}",
+        r"{\ c & HFEFEFE & \ an7 \ pos (0,0) \ p1\c&HFFFFFF&} m 786 410 l 779 364 899 348 910 395",
+        r"{\an7\pos(0,0)}m 0 0 l 100 0 100 50 0 50",
+        r"m 0 0 b 10 10 20 20 30 30 c",
+        r"m 0 0 l 10 0 10 10 m 2 2 l 8 2 8 8",
+    ):
+        assert is_ass_vector_drawing(vec) is True, f"Missed vector drawing: {vec}"
+        assert split_subtitle_syntactically(vec, max_line_len=24, is_ass=True, is_sign=True) == vec
+
+    # 2. Non-vector signs & dialogues MUST stay False (0 FP)
+    for non_vec in (
+        r"{\pos(960,540)}Normalny szyld",
+        r"{\p0}Reset tylko",
+        r"m 10 20 metrów od bramy",
+        r"M 12 to oznaczenie sektora",
+        r"Zwykłe zdanie dialogowe.",
+    ):
+        assert is_ass_vector_drawing(non_vec) is False, f"FP vector drawing: {non_vec}"
+
+    # 3. Leading empty brace prefix '{}{\org...}' stripped cleanly while preserving all real ASS tags
+    raw_sign = r"{}{\org(1317.4,901.6)\pos(500,300)}Tablica Ogłoszeń"
+    ts_pref, clean_body = extract_typesetting_tags(raw_sign)
+    assert ts_pref == r"{\org(1317.4,901.6)\pos(500,300)}"
+    assert clean_body == "Tablica Ogłoszeń"
+
+    sp_sign = split_subtitle_syntactically(raw_sign, max_line_len=34, is_ass=True, is_sign=True)
+    assert sp_sign.startswith(r"{\org(1317.4,901.6)\pos(500,300)}")
+    assert not sp_sign.startswith("{}")
+    assert split_subtitle_syntactically(sp_sign, max_line_len=34, is_ass=True, is_sign=True) == sp_sign
+
+    assert _strip_spurious_positioned_sign_parens(
+        r"{}{\pos(200,150)}(Znak)", orig_en="Sign", ts_prefix=r"{}{\pos(200,150)}"
+    ) == r"{}{\pos(200,150)}Znak"
+
+
+
 
 
 

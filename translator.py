@@ -1014,7 +1014,11 @@ def extract_typesetting_tags(raw_text: str) -> Tuple[str, str]:
     """
     if not raw_text:
         return "", ""
-    
+    # B3-5 (S17): Strip leading empty brace blocks (e.g. '{}{\org...}') before extracting ts_prefix
+    raw_text = re.sub(r"^(?:\{\s*\})+", "", raw_text)
+    if not raw_text:
+        return "", ""
+
     # Detect leading ASS tag blocks
     match = re.match(r"^((?:\{[^}]+\})+)", raw_text)
     if match:
@@ -4825,7 +4829,7 @@ def _strip_spurious_positioned_sign_parens(pl_text: str, orig_en: str, ts_prefix
     """
     if not pl_text or not isinstance(pl_text, str):
         return pl_text
-    prefix_str = str(ts_prefix or "")
+    prefix_str = re.sub(r"^(?:\{\s*\})+", "", str(ts_prefix or ""))
     if is_ass_vector_drawing(prefix_str) or is_ass_vector_drawing(pl_text) or is_ass_vector_drawing(orig_en):
         return pl_text
     if not re.search(r"\\(?:pos|move)\s*\(", prefix_str):

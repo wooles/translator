@@ -11,16 +11,30 @@ Contains:
 import re
 from typing import List, Tuple, Optional
 
-ASS_VECTOR_DRAWING_RE = re.compile(r"\{[^}]*\\p[1-9]\d*(?=[\\}])")
+ASS_VECTOR_DRAWING_RE = re.compile(r"\{[^}]*\\\s*p[1-9]\d*(?=[\\\s}])")
+_RAW_ASS_VECTOR_BODY_RE = re.compile(
+    r"^\s*m\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?"
+    r"(?:\s+(?:[mnlbsp](?:\s+-?\d+(?:\.\d+)?)+|c))+\s*$",
+    re.IGNORECASE,
+)
 
 
 def is_ass_vector_drawing(text: Optional[str]) -> bool:
     """
     Zwraca True wyłącznie dla zdarzeń ASS uruchamiających tryb rysowania wektorowego
-    (\\p1, \\p2, \\p4 itd. wewnątrz bloku {...}).
-    NIE dopasowuje \\pos(...), \\p0 bez \\p[1-9] ani tekstu poza klamrami.
+    (\\p1, \\p2, \\p4 itd. wewnątrz bloku {...}, także ze spacją po '\\')
+    albo surowych ciał ścieżek wektorowych ASS (m x y l/b/s/n/p/c ...).
+    NIE dopasowuje \\pos(...), \\p0 bez \\p[1-9] ani zwykłego tekstu/szyldów.
     """
-    return bool(text and ASS_VECTOR_DRAWING_RE.search(text))
+    if not text:
+        return False
+    if ASS_VECTOR_DRAWING_RE.search(text):
+        return True
+    body = re.sub(r"\{[^}]*\}", "", text).strip()
+    if len(body) >= 7 and body[0] in ("m", "M") and body[1].isspace():
+        if _RAW_ASS_VECTOR_BODY_RE.match(body):
+            return True
+    return False
 
 # Safe maximum number of characters per line in subtitle formatting
 MAX_LINE_LENGTH = 38
@@ -186,6 +200,10 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
         return ""
     if is_ass_vector_drawing(text):
         return text
+    if is_ass and text.startswith("{"):
+        text = re.sub(r"^(?:\{\s*\})+", "", text)
+        if not text:
+            return ""
 
     sep = "\\N" if is_ass else "\n"
 
