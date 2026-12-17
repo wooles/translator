@@ -73,7 +73,7 @@ _NON_SPEAKER_TOP_ACTOR_RE = re.compile(
 # Standard 14.x-0n (RC-3): Spoken dialogue style/actor predicates protecting Main dialogue from SIGN_OVERLAY
 _SPOKEN_NON_CHAR_ACTOR_RE = re.compile(
     r"(?<![a-ząćęłńóśźż])(?:sign|signs|txt|text|title|titles|eptitle|board|screen|on-screen|card|caption|captions|"
-    r"note|notes|op|ed|lyrics?|credits|staff|top|bottom|ts|typeset|typesetting|sfx|poster|graphic|"
+    r"note|notes|op|ed|ntp|os|lyrics?|credits|staff|top|bottom|ts|typeset|typesetting|sfx|poster|graphic|"
     r"znak|znaki|szyld|szyldy|plansza|plansze|tablica|tabliczka|tytul|tytuł|tytuly|tytuły|ekran|napisy?|napisy_ekranowe)(?![a-ząćęłńóśźż])",
     re.IGNORECASE,
 )

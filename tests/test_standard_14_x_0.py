@@ -3325,6 +3325,57 @@ def test_b3_5_spaced_and_raw_vector_detection_and_empty_braces():
     ) == r"{}{\pos(200,150)}Znak"
 
 
+def test_b3_6_plural_2p_non_verb_cie_and_vocative_names():
+    """B3-6 (S15 + S11): Extended POLISH_NON_VERB_CIE_SSOT, vocative proper names on -cie, and NTP/OS sign actors."""
+    from series_memory import POLISH_NON_VERB_CIE_SSOT
+    from style_matrix import EventRole, StyleMatrixReport
+    from translator import _is_verified_plural_2p_line
+
+    # 1. All 11 S15 Top-20 non-verb -cie words present in SSOT and rejected by _is_verified_plural_2p_line
+    expected_non_verbs = (
+        "dwieście", "goście", "niesamowicie", "nieszczęście", "palancie",
+        "paznokcie", "przeczucie", "reszcie", "wyśmienicie", "śmiecie", "wzięcie",
+    )
+    for w in expected_non_verbs:
+        assert w in POLISH_NON_VERB_CIE_SSOT, f"Missing from SSOT: {w}"
+        assert _is_verified_plural_2p_line(f"To niesłychane {w} dzisiaj.", "That is remarkable today.") is False
+
+    # 2. Vocative proper names on -cie (with EN match or mid-sentence -ercie/-arcie/-orcie) must NOT trigger plural 2P
+    for pl_voc, en_voc in (
+        ("Uważaj, Albercie!", "Be careful, Albert!"),
+        ("Albercie, czy to ty?", "Albert, is that you?"),
+        ("Posłuchaj mnie, Robercie.", "Listen to me, Robert."),
+        ("Gdzie byłeś, Gilbercie?", "Where were you, Gilbert?"),
+        ("Dziękuję ci, Hubercie.", "Thank you, Hubert."),
+        ("Zaczekaj, Vincencie!", "Wait, Vincent!"),
+        ("Cieszę się, że wróciłeś, Robercie.", ""),
+    ):
+        assert _is_verified_plural_2p_line(pl_voc, en_voc) is False, f"FP plural 2P on vocative name: {pl_voc}"
+
+    # 3. Genuine 2P plural verbs and pronouns MUST remain True
+    for pl_plur in (
+        "Wracacie już do domu?",
+        "Jesteście gotowi na start?",
+        "Możecie wejść pierwsi.",
+        "To dla was przygotowałem.",
+    ):
+        assert _is_verified_plural_2p_line(pl_plur, "Are you ready?") is True, f"Missed true plural 2P: {pl_plur}"
+
+    # 4. S11: Technical fansub sign actors NTP / OS classify NEXT TIME ALL-CAPS cards as SIGN_OVERLAY,
+    #    while normal spoken character actors remain protected as DIALOGUE_BOTTOM.
+    subs = pysubs2.SSAFile()
+    subs.styles["Default"] = pysubs2.SSAStyle(alignment=2)
+    ev_ntp = pysubs2.SSAEvent(start=1000, end=4000, style="Default", name="NTP", text=r"NEXT TIME\NTHE FINAL TRIAL")
+    ev_os = pysubs2.SSAEvent(start=4100, end=7000, style="Default", name="OS", text=r"WAITING ROOM\NFOR WITNESSES")
+    ev_spoken = pysubs2.SSAEvent(start=7100, end=8500, style="Default", name="Oscar", text="HEY!")
+    subs.events.extend([ev_ntp, ev_os, ev_spoken])
+    report = StyleMatrixReport(subs)
+    assert report.classify_single_event(ev_ntp)[0] == EventRole.SIGN_OVERLAY
+    assert report.classify_single_event(ev_os)[0] == EventRole.SIGN_OVERLAY
+    assert report.classify_single_event(ev_spoken)[0] == EventRole.DIALOGUE_BOTTOM
+
+
+
 
 
 

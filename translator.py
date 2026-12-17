@@ -6145,14 +6145,33 @@ def _is_verified_plural_2p_line(pl_text: str, en_text: str = "") -> bool:
     if _PLURAL_2P_PRONOUN_STRICT_RE.search(pl_no_court):
         return True
 
+    en_clean = re.sub(r"\{[^}]*\}", "", str(en_text or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
     for m in re.finditer(r"\b([a-ząćęłńóśźż]{3,}cie)\b", pl_no_court, re.IGNORECASE):
-        w_low = m.group(1).lower()
+        tok_raw = m.group(1)
+        w_low = tok_raw.lower()
         if w_low in POLISH_NON_VERB_CIE_SSOT:
             continue
         if _VERBAL_NOUN_CIE_SUFFIX_RE.search(w_low):
             continue
         if is_prepositional_non_verb_cie(pl_no_court, m.start(1)):
             continue
+        # B3-6 (S15): Skip vocative proper names ending in -cie (-cie -> -t / -ście -> -st in EN,
+        # or mid-sentence capitalized vocatives on -ercie/-arcie/-orcie).
+        if tok_raw[0].isupper() and len(tok_raw) >= 5:
+            if en_clean:
+                cand_names = [tok_raw[:-3] + "t"]
+                if w_low.endswith("ście") and len(tok_raw) >= 6:
+                    cand_names.append(tok_raw[:-4] + "st")
+                if any(re.search(rf"\b{re.escape(cn)}\b", en_clean) for cn in cand_names if len(cn) >= 3):
+                    continue
+            before_tok = pl_no_court[:m.start(1)].rstrip()
+            at_sent_start = (
+                not before_tok
+                or before_tok[-1] in ".?!…–—-"
+                or before_tok.endswith(('"', "„", "«"))
+            )
+            if not at_sent_start and w_low.endswith(("ercie", "arcie", "orcie")):
+                continue
         return True
     return False
 
