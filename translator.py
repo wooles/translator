@@ -5466,7 +5466,10 @@ _PL_2P_SG_SUBJUNCTIVE_RE = re.compile(
     re.IGNORECASE,
 )
 _PL_TV_FORMAL_GUARD_RE = re.compile(
-    r"\b(?:pan|pani|pana|panią|panu|panie|pańsk\w*|proszę\s+[a-ząćęłńóśźż]+ć|wasz[aey]\s+(?:wysokość|ekscelencj|mość))\b",
+    r"\b(?:pan|pani|pana|panią|panu|panie|pańsk\w*|proszę\s+[a-ząćęłńóśźż]+ć|"
+    r"panienko|panno|mistrzu|mistrzyni|królu|królowo|książę|księżniczko|"
+    r"cesarzu|cesarzowo|hrabio|hrabino|baronie|lordzie|milordzie|ekscelencjo|"
+    r"wasz[aąey]\w*\s+(?:wysokoś\w*|miłoś\w*|królewsk\w*\s+moś\w*|cesarsk\w*\s+moś\w*|ekscelencj\w*|moś\w*))\b",
     re.IGNORECASE,
 )
 _PL_TV_INFORMAL_DRIFT_RE = re.compile(
@@ -5739,6 +5742,9 @@ def _has_formal_tv_drift_in_pl(pl_text: str, tv_context_str: str) -> bool:
     elif "pan/pani" in ctx_low and "na ty" not in ctx_low:
         has_formal_tv = True
     if not has_formal_tv:
+        return False
+    raw_no_ass = re.sub(r"\{[^}]*\}", "", str(pl_text or "")).replace(r"\N", " ").replace("\n", " ")
+    if raw_no_ass and _PL_TV_FORMAL_GUARD_RE.search(raw_no_ass):
         return False
     clean = _strip_ass_and_quotes_for_13x4b(pl_text)
     if not clean or _PL_TV_FORMAL_GUARD_RE.search(clean):

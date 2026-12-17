@@ -3714,8 +3714,8 @@ _NEUTRAL_EPICENE_ROLE_EXCLUSIONS: Set[str] = {
 }
 
 _REL_ZWROT_FEMALE_RE = re.compile(
-    r"\b(?:moja\s+pani|pani|panienko|panienka|panno|panna|królowo|księżniczko|cesarzowo|"
-    r"księżno|hrabino|wicehrabino|baronowo|margrabino|markizo|mistrzyni|władczyni|bogini|"
+    r"\b(?:moja\s+pani|pani|panienko|panienka|panno|panna|królowo|księżniczko|cesarzowo|caryco|sułtanko|"
+    r"księżno|hrabino|wicehrabino|baronowo|margrabino|markizo|mistrzyni|arcymistrzyni|władczyni|bogini|"
     r"kapłanko|siostro|siostrzyczko|mamo|matko|mamusi|babciu|babko|ciociu|ciotko|córko|"
     r"córeczko|kuzynko|dziewczynko|dziewczyno|dziewko|wiedźmo|czarownico|damo|milady|madame|"
     r"lady|miss|mrs|małżonko|żono|narzeczono|przyjaciółko|koleżanko|szefowo|dyrektorko|"
@@ -3724,11 +3724,13 @@ _REL_ZWROT_FEMALE_RE = re.compile(
 )
 
 _REL_ZWROT_MALE_RE = re.compile(
-    r"\b(?:mój\s+panie|panie|pan|królu|książę|królewiczu|cesarzu|hrabio|wicehrabio|baronie|"
-    r"margrabio|markizie|lordzie|mistrzu|władco|dowódco|kapitanie|generale|komendancie|"
-    r"bracie|braciszku|ojcze|tato|tatusiu|dziadku|wujku|wuju|stryju|synu|synku|kuzynie|"
-    r"chłopcze|chłopaku|mężczyzno|rycerzu|kapłanie|czarodzieju|trenerze|doktorze|profesorze|"
-    r"szefie|dyrektorze|kierowniku|nauczycielu|przyjacielu|kolego|mężu|narzeczony|sir|mister)\b",
+    r"\b(?:mój\s+panie|panie|pan|królu|książę|królewiczu|cesarzu|monarcho|chanie|wielki\s+chan|kaganie|"
+    r"sułtanie|szogunie|emirze|kalifie|faraonie|wezyrze|hrabio|wicehrabio|baronie|"
+    r"margrabio|markizie|lordzie|milordzie|mistrzu|arcymistrzu|władco|dowódco|kapitanie|generale|"
+    r"komendancie|marszałku|admirale|bracie|braciszku|ojcze|tato|tatusiu|dziadku|wujku|wuju|stryju|"
+    r"synu|synku|kuzynie|chłopcze|chłopaku|mężczyzno|rycerzu|kapłanie|czarodzieju|trenerze|"
+    r"doktorze|profesorze|szefie|dyrektorze|kierowniku|nauczycielu|przyjacielu|kolego|mężu|"
+    r"narzeczony|sir|mister)\b",
     re.IGNORECASE,
 )
 
@@ -3837,14 +3839,14 @@ def _has_corrupt_declension(
     return False
 
 
-def infer_relation_addressee_gender_from_description(desc_val: str) -> Optional[str]:
+def infer_relation_addressee_gender_strong(desc_val: str) -> Tuple[Optional[str], int]:
     """
-    14.x-0m F3/F4 SSOT: Infers unambiguous addressee gender ('FEMALE' or 'MALE') from
-    the direct 'Zwrot: ...' form and/or the addressee side of '(... -> <role>)' or '(<role> do <role>)'.
-    Returns None when evidence is absent or mixed (Pure Positive Domain).
+    14.x-0m F3/F4 + B3-4 SSOT: Infers unambiguous addressee gender ('FEMALE' or 'MALE')
+    together with the count of independent agreeing cues (Zwrot + addressee role after '->'/'do').
+    Returns (None, 0) when evidence is absent or mixed (Pure Positive Domain).
     """
     if not desc_val or not isinstance(desc_val, str):
-        return None
+        return None, 0
     fem_cues = 0
     male_cues = 0
 
@@ -3888,10 +3890,20 @@ def infer_relation_addressee_gender_from_description(desc_val: str) -> Optional[
             male_cues += 1
 
     if fem_cues > 0 and male_cues == 0:
-        return "FEMALE"
+        return "FEMALE", fem_cues
     if male_cues > 0 and fem_cues == 0:
-        return "MALE"
-    return None
+        return "MALE", male_cues
+    return None, 0
+
+
+def infer_relation_addressee_gender_from_description(desc_val: str) -> Optional[str]:
+    """
+    14.x-0m F3/F4 SSOT: Infers unambiguous addressee gender ('FEMALE' or 'MALE') from
+    the direct 'Zwrot: ...' form and/or the addressee side of '(... -> <role>)' or '(<role> do <role>)'.
+    Returns None when evidence is absent or mixed (Pure Positive Domain).
+    """
+    gender_inf, _ = infer_relation_addressee_gender_strong(desc_val)
+    return gender_inf
 
 
 def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[str, str]:
@@ -8777,23 +8789,33 @@ class SeriesBible:
                                         else:
                                             self.data[rel_dict_name][rel_k] = new_desc
 
-                        # 14.x-0m F3: RAM-only auto-healing of explicit addressee tag vs Zwrot / (-> role) contradictions
+                        # 14.x-0m F3 + B3-4: RAM-only auto-healing of explicit addressee tag vs Zwrot / (-> role) contradictions
                         tag_g = None
                         if re.search(r"\[MĘŻCZYZNA\s+\(Adresat[^\]]*\]", desc_val, re.IGNORECASE):
                             tag_g = "MALE"
                         elif re.search(r"\[KOBIETA\s+\(Adresat[^\]]*\]", desc_val, re.IGNORECASE):
                             tag_g = "FEMALE"
-                        inferred_rel_g = infer_relation_addressee_gender_from_description(desc_val)
+                        inferred_rel_g, strong_cues = infer_relation_addressee_gender_strong(desc_val)
                         if tag_g and inferred_rel_g and tag_g != inferred_rel_g:
                             ch_conf = float(ch_entry.get("confidence", 0.0) or 0.0) if isinstance(ch_entry, dict) else 0.0
                             ch_ver = bool(ch_entry.get("has_verified_gender", False)) if isinstance(ch_entry, dict) else False
                             ch_g_cur = str(ch_entry.get("gender", "")).upper() if isinstance(ch_entry, dict) else ""
+                            desc_ch_low = str(ch_entry.get("description") or "").strip().lower() if isinstance(ch_entry, dict) else ""
+                            is_generic_placeholder_char = desc_ch_low in {
+                                "",
+                                "postać",
+                                "postać (postać)",
+                                "postać (unknown)",
+                                "postać epizodyczna / tło",
+                            }
+                            is_strong_placeholder_override = (strong_cues >= 2 and is_generic_placeholder_char)
                             can_heal_rel = (
                                 ch_entry is None
                                 or is_auto_from_rel
                                 or not ch_ver
                                 or ch_conf < 0.90
                                 or ch_g_cur == inferred_rel_g
+                                or is_strong_placeholder_override
                             )
                             if can_heal_rel:
                                 if inferred_rel_g == "FEMALE":
@@ -8815,14 +8837,16 @@ class SeriesBible:
                                         rel_desc["description"] = healed_desc
                                     else:
                                         self.data[rel_dict_name][rel_k] = healed_desc
-                                    if is_auto_from_rel and isinstance(ch_entry, dict) and ch_g_cur != inferred_rel_g:
+                                    if (is_auto_from_rel or is_strong_placeholder_override) and isinstance(ch_entry, dict) and ch_g_cur != inferred_rel_g:
                                         ch_entry["gender"] = inferred_rel_g
                                         ch_entry["grammatical_gender"] = "FEMININE" if inferred_rel_g == "FEMALE" else "MASCULINE"
                                     logger.warning(
-                                        "[SeriesBible RAM Auto-Heal F3] Relacja '%s': naprawiono znacznik adresata %s -> %s na podstawie opisu/zwrotu.",
+                                        "[SeriesBible RAM Auto-Heal F3/B3-4] Relacja '%s': naprawiono znacznik adresata %s -> %s (strong_cues=%d, placeholder=%s).",
                                         rel_k,
                                         tag_g,
                                         inferred_rel_g,
+                                        strong_cues,
+                                        is_generic_placeholder_char,
                                     )
 
             # 4. Spójność relacji T/V i reżimu formalnego (Operacja 2C.5, R3.1)

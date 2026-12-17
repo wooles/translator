@@ -3196,6 +3196,92 @@ def test_b3_3_number_omission_pol_boundary_and_compound_numerals():
         )
 
 
+def test_b3_4_strong_relation_ram_heal_and_courtly_tv_guard(tmp_path):
+    """B3-4 (S14): Strong >=2-cue RAM auto-heal for placeholder P0 records + courtly/titular T-V vocative guard."""
+    import json
+    from series_memory import SeriesBible, infer_relation_addressee_gender_strong
+    from translator import _has_formal_tv_drift_in_pl
+
+    # 1. Strong 2-cue inference (Zwrot + -> role agree) vs single-cue inference
+    desc_strong_m = (
+        "Zwrot: 'Wielki Chanie' (poddana -> monarcha) "
+        "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
+    )
+    assert infer_relation_addressee_gender_strong(desc_strong_m) == ("MALE", 2)
+
+    desc_single_m = (
+        "Zwrot: 'ty' (poddana -> monarcha) "
+        "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
+    )
+    assert infer_relation_addressee_gender_strong(desc_single_m) == ("MALE", 1)
+
+    # 2. RAM auto-heal when P0 character has generic placeholder description AND strong_cues >= 2 (0 B disk write)
+    bible_path = tmp_path / "SynthB3Four_bible.json"
+    bible_payload = {
+        "series_name": "SynthB3Four",
+        "characters": {
+            "SovereignAlpha": {
+                "gender": "FEMALE",
+                "grammatical_gender": "FEMININE",
+                "confidence": 0.95,
+                "priority": "P0",
+                "has_verified_gender": True,
+                "description": "postać (Postać)",
+            },
+            "VerifiedLady": {
+                "gender": "FEMALE",
+                "grammatical_gender": "FEMININE",
+                "confidence": 0.98,
+                "priority": "P0",
+                "has_verified_gender": True,
+                "description": "Księżniczka i dowódczyni gwardii królewskiej",
+            },
+        },
+        "relations": {
+            "ScholarBeta -> SovereignAlpha": desc_strong_m,
+            "ScholarBeta -> VerifiedLady": desc_strong_m,
+        },
+        "declensions": {},
+        "glossary": {},
+    }
+    bible_path.write_text(json.dumps(bible_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    raw_before = bible_path.read_bytes()
+
+    loaded = SeriesBible("SynthB3Four", storage_dir=tmp_path)
+    assert "[MĘŻCZYZNA (Adresat)" in loaded.data["relations"]["ScholarBeta -> SovereignAlpha"]
+    assert loaded.data["characters"]["SovereignAlpha"]["gender"] == "MALE"
+    assert loaded.data["characters"]["SovereignAlpha"]["grammatical_gender"] == "MASCULINE"
+    # Rich non-placeholder P0 description MUST NOT be overwritten
+    assert loaded.data["characters"]["VerifiedLady"]["gender"] == "FEMALE"
+    assert "[KOBIETA (Adresat)" in loaded.data["relations"]["ScholarBeta -> VerifiedLady"]
+    assert bible_path.read_bytes() == raw_before
+
+    # 3. _has_formal_tv_drift_in_pl: courtly/titular vocatives and quoted formal phrases must NOT false-trigger,
+    #    while true informal drift under [Zwrot T-V: pan/pani] MUST still return True (100% TP recall).
+    tv_ctx = "[Zwrot T-V: pan/pani]"
+    for ok_courtly in (
+        "Odnalazłaś coś ciekawego w tej kałuży, panienko?",
+        "Mistrzu, rozumiem, co miałeś na myśli.",
+        "Królu, twoja armia czeka pod bramą.",
+        "Książę, czy słyszałeś te wieści?",
+        "Hrabino, wyglądasz dziś na zmęczoną.",
+        "Wasza Miłość, zapomniałeś o pieczęci.",
+        "Waszej Królewskiej Mości nie wypada czekać, słyszysz?",
+        "Chciałeś powiedzieć „proszę pana”.",
+    ):
+        assert _has_formal_tv_drift_in_pl(ok_courtly, tv_ctx) is False, f"FP formal drift: {ok_courtly}"
+
+    for true_drift in (
+        "Wiesz przecież, że to niemożliwe.",
+        "Zrobiłeś to bez mojej zgody!",
+        "Chcesz mi coś powiedzieć?",
+        "Powinnaś teraz wrócić do domu.",
+        "Twoja decyzja zaskoczyła wszystkich.",
+    ):
+        assert _has_formal_tv_drift_in_pl(true_drift, tv_ctx) is True, f"Missed true drift: {true_drift}"
+
+
+
 
 
 
