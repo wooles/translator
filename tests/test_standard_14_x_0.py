@@ -3154,6 +3154,49 @@ def test_b3_2_capitalize_after_new_speaker_pause_and_ellipsis():
     ) is False
 
 
+def test_b3_3_number_omission_pol_boundary_and_compound_numerals():
+    """B3-3 (S13): 'pół' must not match geographic/lexical 'północ'/'półwysep', while compound Polish numerals must match."""
+    import tools.audit_e1_gate as gate
+
+    # 1. 'północ' / 'półwysep' / 'półkula' / 'półmrok' / 'półcień' must NOT mask dropped EN numbers
+    for pl_false_pol in (
+        "Żołnierze ruszyli na północ.",
+        "Flota minęła skalisty półwysep.",
+        "Zbadano całą zachodnią półkulę.",
+        "W korytarzu panował gęsty półmrok.",
+        "Stali w głębokim półcieniu.",
+    ):
+        assert gate._find_dropped_dialogue_number("20,000 soldiers marched north.", pl_false_pol) == "20,000", (
+            f"False 'pół' prefix masked dropped number in: {pl_false_pol}"
+        )
+
+    # 2. Genuine 'pół' / 'półtora' / 'półsetki' / 'półmilionowy' still recognized as numeral words
+    for pl_true_pol in (
+        "Minęło pół godziny.",
+        "To zajęło półtora dnia.",
+        "Zebrało się półmilionowe miasto.",
+        "To było półtysięczne zgromadzenie.",
+    ):
+        assert gate._find_dropped_dialogue_number("It took 30 minutes.", pl_true_pol) is None, (
+            f"Valid 'pół*' numeral missed in: {pl_true_pol}"
+        )
+
+    # 3. Compound Polish numeral adjectives/nouns (stuletnia, dwutysięczna, kilkusetletni, pięciokrotnie, etc.)
+    for en_s, pl_s in (
+        ("Master and the army of 2,000.", "Mistrz i dwutysięczna armia."),
+        ("A 100-year promise.", "Stuletnia obietnica."),
+        ("An army of 100,000 soldiers.", "Stutysięczna armia żołnierzy."),
+        ("A 10-year journey.", "Dziesięcioletnia podróż."),
+        ("It is 500 years old.", "Kilkusetletnia twierdza stoi dalej."),
+        ("He is 15 years old.", "To kilkunastoletni uczeń."),
+        ("A 40-year wait.", "Kilkudziesięcioletnie oczekiwanie."),
+    ):
+        assert gate._find_dropped_dialogue_number(en_s, pl_s) is None, (
+            f"Compound Polish numeral caused FP: EN={en_s!r} | PL={pl_s!r}"
+        )
+
+
+
 
 
 
