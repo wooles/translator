@@ -3967,10 +3967,11 @@ def sanitize_sub_text(text: str, is_ass: bool = True, preserve_ass_tags: bool = 
         text,
         flags=re.IGNORECASE,
     )
-    # Standard B2-7: Remove (?<=\s) so legal mid-sentence ' \Nale' / ' \Nod' is NEVER turned into 'Nale'/'Nod'
+    # Standard Z16-amendment #16 (B2-7 completion): Anchor \N<vowel> strictly to line start / opening punct
+    # + optional leading tag blocks so mid-line '{\i0}\Nale' and per-char gradient '}\Nakademickie' are NEVER corrupted.
     text = re.sub(
-        r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b|N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
-        r"\1",
+        r"(^|(?<=[\-–—\"„(\[]))((?:\{[^}]*\})*)\\(N[ao]\b|N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+        r"\1\2\3",
         text,
     )
 

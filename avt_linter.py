@@ -6604,8 +6604,15 @@ class EpisodeQualityGate:
         res = re.sub(r"\{([^{}]+)\}", _clean_ass_block, res)
 
         # 2. Deduplikacja nadmiarowych znaczników {\i0} oraz czyszczenie osieroconych {\i0}
+        # Liczymy \i1 i \i0 we WSZYSTKICH blokach {...} (w tym scalonych typu {\an8\i1}), aby 2. przebieg był w 100% idempotentny.
         res = re.sub(r"(?:\{\\i0\}\s*){2,}", r"{\\i0}", res)
-        while res.count(r"{\i0}") > res.count(r"{\i1}"):
+        def _count_ass_italic_tag(s: str, val: str) -> int:
+            total = 0
+            for blk in re.findall(r"\{([^{}]*)\}", s):
+                total += len(re.findall(rf"\\i{val}(?![0-9])", blk))
+            return total
+
+        while r"{\i0}" in res and _count_ass_italic_tag(res, "0") > _count_ass_italic_tag(res, "1"):
             idx_last = res.rfind(r"{\i0}")
             if idx_last != -1:
                 res = res[:idx_last] + res[idx_last + 5:]
@@ -6629,48 +6636,76 @@ class EpisodeQualityGate:
                     'fn': 13, 'fs': 14, 'fscx': 15, 'fscy': 16, 'fsp': 17,
                     'fad': 20, 'fade': 21
                 }
+                _ass_cmd_key_re = re.compile(
+                    r"^\\(1c|2c|3c|4c|1a|2a|3a|4a|alpha|an|pos|move|org|"
+                    r"xbord|ybord|bord|xshad|yshad|shad|blur|be|fn|fscx|fscy|fsp|fs|"
+                    r"frz|frx|fry|fax|fay|fade|fad|iclip|clip|kf|ko|kt|k|t|r|q|p|c|i|b|u|s)",
+                    re.IGNORECASE,
+                )
                 def _get_priority(tok: str) -> int:
-                    m = re.match(r"^\\([a-zA-Z0-9]+)", tok)
+                    m = _ass_cmd_key_re.match(tok)
                     if not m:
                         return 99
                     k_tok = m.group(1).lower()
-                    for k in sorted(canonical_tag_order.keys(), key=lambda x: -len(x)):
-                        if k_tok == k or k_tok.startswith(k):
-                            return canonical_tag_order[k]
-                    return 99
+                    return canonical_tag_order.get(k_tok, 99)
 
-                attr_map = {}
-                for block in individual_blocks:
-                    if not block or not block.strip():
-                        continue
-                    normalized_block = "\\" + block.lstrip("\\")
-                    tokens = []
-                    cur = []
-                    paren_depth = 0
-                    for ch in normalized_block:
-                        if ch == "\\" and paren_depth == 0:
-                            if cur:
-                                tokens.append("".join(cur))
-                            cur = [ch]
-                        else:
-                            cur.append(ch)
-                            if ch == "(":
-                                paren_depth += 1
-                            elif ch == ")" and paren_depth > 0:
-                                paren_depth -= 1
-                    if cur:
-                        tokens.append("".join(cur))
-                    for tok in tokens:
-                        m_key = re.match(r"^(\\[a-zA-Z0-9]+)", tok)
-                        if m_key:
-                            key = m_key.group(1).lower()
-                            if key == "\\t":
-                                key = f"\\t#{len(attr_map)}"
-                            attr_map[key] = tok
+                def _merge_tag_blocks(blocks: List[str]) -> Tuple[str, int]:
+                    attr_map: Dict[str, str] = {}
+                    fill_color_hits = 0
+                    for block in blocks:
+                        if not block or not block.strip():
+                            continue
+                        normalized_block = "\\" + block.lstrip("\\")
+                        tokens = []
+                        cur = []
+                        paren_depth = 0
+                        for ch in normalized_block:
+                            if ch == "\\" and paren_depth == 0:
+                                if cur:
+                                    tokens.append("".join(cur))
+                                cur = [ch]
+                            else:
+                                cur.append(ch)
+                                if ch == "(":
+                                    paren_depth += 1
+                                elif ch == ")" and paren_depth > 0:
+                                    paren_depth -= 1
+                        if cur:
+                            tokens.append("".join(cur))
+                        for tok in tokens:
+                            m_key = _ass_cmd_key_re.match(tok)
+                            if m_key:
+                                cmd_low = m_key.group(1).lower()
+                                key = "\\1c" if cmd_low == "c" else f"\\{cmd_low}"
+                                if key == "\\1c":
+                                    fill_color_hits += 1
+                                if key == "\\t":
+                                    key = f"\\t#{len(attr_map)}"
+                                attr_map[key] = tok
+                            else:
+                                m_fb = re.match(r"^(\\[a-zA-Z0-9]+)", tok)
+                                if m_fb:
+                                    attr_map[m_fb.group(1).lower()] = tok
 
-                sorted_tokens = sorted(attr_map.values(), key=_get_priority)
-                merged_content = "".join(sorted_tokens)
-                res = f"{{{merged_content}}}{rest_of_text}"
+                    sorted_tokens = sorted(attr_map.values(), key=_get_priority)
+                    return "".join(sorted_tokens), fill_color_hits
+
+                merged_content, fill_color_hits = _merge_tag_blocks(individual_blocks)
+                merged_block = f"{{{merged_content}}}"
+                if is_sign and fill_color_hits > 1:
+                    try:
+                        from typesetting_matcher import TypesettingColorMatcher
+                        contrasted = TypesettingColorMatcher.ensure_sign_contrast(merged_block)
+                        if contrasted != merged_block:
+                            c_blocks = re.findall(r"\{([^{}]+)\}", contrasted)
+                            if len(c_blocks) > 1:
+                                merged_content, _ = _merge_tag_blocks(c_blocks)
+                                merged_block = f"{{{merged_content}}}"
+                            else:
+                                merged_block = contrasted
+                    except Exception:
+                        pass
+                res = f"{merged_block}{rest_of_text}"
 
         # 4. Domykanie ciągłości kursywy w monologu wewnętrznym (Standard 9.2, Zmiana 4)
         if (res.startswith("...") or res.startswith("…")) and prev_same_speaker_italic and next_same_speaker_italic:
@@ -11313,17 +11348,11 @@ class EpisodeQualityGate:
         # 2. Usuwanie zbędnych spacji wewnątrz tagów ASS (np. {\an8  ...} -> {\an8...})
         ev.text = re.sub(r"\{\\([^}]*?)\s+\}", r"{\\\1}", ev.text)
 
-        # 3. Wiązanie syntaktyczne przed \N (Sekcja 2 pkt 3):
-        # a) Przenoszenie wiszących spójników przed \N do nowego wiersza (np. " i \N" -> "\Ni ")
-        ev.text = re.sub(r"\s+\b(i|że|bo|czy|ale)\s*\\N\s*", r"\\N\1 ", ev.text)
+        # 3. Wiązanie syntaktyczne przed \N (Sekcja 2 pkt 3, Z16-amendment #16):
+        # Wykonywane wyłącznie poza blokami tagów {...}, z wymogiem poprzedzającego wyrazu (?<=\S)[ \t]+
+        # (nigdy na początku linii ani bezpośrednio po \N) oraz do punktu stałego f(f(x)) == f(x).
+        gloss_pairs: List[Tuple[str, str]] = []
         if strict_positive_domain:
-            # b) Czasownik + enklityczny zaimek zwrotny lub osobowy (bał się, zrobił to, widział go)
-            ev.text = re.sub(r"\b([A-Za-ząćęłńóśźż]+)\s*\\N\s*(się|go|ją|mi|cię|mu|je|ich|nam|wam)\b", r"\\N\1 \2", ev.text)
-            # c) Przyimek + wyraz
-            ev.text = re.sub(r"(?i)\b(w|we|z|ze|do|na|o|u|od|po|za|pod|nad|przed|przy|dla|bez)\s*\\N\s*([A-Za-ząćęłńóśźż]+)\b", r"\\N\1 \2", ev.text)
-            # d) Półpauza/dywiz podpisu + nazwa nadawcy (podpis nadawcy po \N)
-            ev.text = re.sub(r"\s*([—–\-]+)\s*\\N\s*", r"\\N\1 ", ev.text)
-            # e) Wielowyrazowe terminy kanoniczne z glosariusza
             gloss_terms = []
             if custom_glossary and isinstance(custom_glossary, dict):
                 gloss_terms.extend(custom_glossary.values())
@@ -11335,21 +11364,57 @@ class EpisodeQualityGate:
                 if isinstance(g_term, str) and " " in g_term:
                     parts = g_term.strip().split()
                     if len(parts) == 2:
-                        p1, p2 = parts[0], parts[1]
-                        split_pat = rf"\b{re.escape(p1)}\s*\\N\s*{re.escape(p2)}\b"
-                        if re.search(split_pat, ev.text, re.IGNORECASE):
-                            ev.text = re.sub(split_pat, rf"\\N{p1} {p2}", ev.text, flags=re.IGNORECASE)
-            # K17: Po przesunięciu \N przed wielowyrazową nazwę własną / termin kanoniczny wycofaj \N przed osierocony spójnik/przyimek
-            ev.text = re.sub(r"\s+\b(i|że|bo|czy|ale|a)\s*\\N\s*", r"\\N\1 ", ev.text)
-            ev.text = re.sub(
-                r"(?i)\s*\b(w|we|z|ze|do|na|o|u|od|po|za|pod|nad|przed|przy|dla|bez|i|a)\s*\\N\s*([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)\b",
-                r"\\N\1 \2",
-                ev.text,
+                        gloss_pairs.append((parts[0], parts[1]))
+
+        def _bind_newlines_segment(seg: str) -> str:
+            if r"\N" not in seg:
+                return seg
+            cur = re.sub(r"[ \t]*\\N[ \t]*", r"\\N", seg)
+            for _ in range(4):
+                prev_s = cur
+                # a) Przenoszenie wiszących spójników przed \N do nowego wiersza (np. " i \N" -> "\Ni ")
+                cur = re.sub(r"(?<=\S)[ \t]+\b(i|że|bo|czy|ale)[ \t]*\\N[ \t]*", r"\\N\1 ", cur)
+                if strict_positive_domain:
+                    # b) Czasownik + enklityczny zaimek zwrotny lub osobowy (bał się, zrobił to, widział go)
+                    cur = re.sub(
+                        r"(?<=\S)[ \t]+\b([A-Za-ząćęłńóśźż]+)[ \t]*\\N[ \t]*(się|go|ją|mi|cię|mu|je|ich|nam|wam)\b",
+                        r"\\N\1 \2",
+                        cur,
+                    )
+                    # c) Przyimek + wyraz
+                    cur = re.sub(
+                        r"(?i)(?<=\S)[ \t]+\b(w|we|z|ze|do|na|o|u|od|po|za|pod|nad|przed|przy|dla|bez)[ \t]*\\N[ \t]*([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)\b",
+                        r"\\N\1 \2",
+                        cur,
+                    )
+                    # d) Półpauza/dywiz podpisu + nazwa nadawcy (podpis nadawcy po \N)
+                    cur = re.sub(r"(?<=\S)[ \t]+([—–\-]+)[ \t]*\\N[ \t]*", r"\\N\1 ", cur)
+                    # e) Wielowyrazowe terminy kanoniczne z glosariusza
+                    for p1, p2 in gloss_pairs:
+                        split_pat = rf"(?<=\S)[ \t]+\b{re.escape(p1)}[ \t]*\\N[ \t]*{re.escape(p2)}\b"
+                        if re.search(split_pat, cur, re.IGNORECASE):
+                            cur = re.sub(split_pat, rf"\\N{p1} {p2}", cur, flags=re.IGNORECASE)
+                    # K17: Po przesunięciu \N przed wielowyrazową nazwę własną / termin kanoniczny wycofaj \N przed osierocony spójnik/przyimek
+                    cur = re.sub(r"(?<=\S)[ \t]+\b(i|że|bo|czy|ale|a)[ \t]*\\N[ \t]*", r"\\N\1 ", cur)
+                    cur = re.sub(
+                        r"(?i)(?<=\S)[ \t]+\b(w|we|z|ze|do|na|o|u|od|po|za|pod|nad|przed|przy|dla|bez|i|a)[ \t]*\\N[ \t]*([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+)\b",
+                        r"\\N\1 \2",
+                        cur,
+                    )
+                if cur == prev_s:
+                    break
+            return cur
+
+        if r"\N" in ev.text:
+            ev.text = "".join(
+                seg if seg.startswith("{") else _bind_newlines_segment(seg)
+                for seg in re.split(r"(\{[^}]*\})", ev.text)
             )
-        # OBS-46: Ochrona przed zjadaniem litery 'N' w polskich słowach (\Nie, \Nikt, \Na...) i wiszących '\'
+        # OBS-46 (Z16-amendment #16): Naprawa uszkodzonych nagłosów \Nie/\Na/\Nikt wyłącznie na początku linii
+        # (lub po znaku otwierającym i wiodących blokach tagów), bez zjadania legalnych mid-line '\Nale'/'\Nod'.
         ev.text = re.sub(
-            r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
-            r"\1\2",
+            r"(^|(?<=[\-–—\"„(\[]))((?:\{[^}]*\})*)\\(N[ao]\b|N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+            r"\1\2\3",
             ev.text,
         )
         if "\\" in ev.text:
@@ -11388,9 +11453,9 @@ class EpisodeQualityGate:
             if ev.text != old_t:
                 fixes.append(f"[Episode Quality Gate - Filar LX Typografia] {line_lbl}: usunięto japońską tyldę i znormalizowano wykrzykniki")
         # Remove comma before "czy" in direct binary alternatives (Filar LX, Standard 11.2.24 / Z16-amendment #15)
-        if re.search(r"\b([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b", ev.text):
+        if re.search(r"(?:(?<=\\[Nnh])|\b(?<!\\))([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b", ev.text):
             old_t = ev.text
-            ev.text = re.sub(r"\b([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b", strip_binary_alt_comma_before_czy, ev.text)
+            ev.text = re.sub(r"(?:(?<=\\[Nnh])|\b(?<!\\))([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b", strip_binary_alt_comma_before_czy, ev.text)
             if ev.text != old_t:
                 fixes.append(f"[Episode Quality Gate - Filar LX Interpunkcja] {line_lbl}: usunięto zbędny przecinek przed 'czy' w alternatywie rozłącznej")
         # Replace trailing cut-off speech glued en-dash with ellipsis (Filar LX)
@@ -11399,7 +11464,7 @@ class EpisodeQualityGate:
             fixes.append(f"[Episode Quality Gate - Filar LX Interpunkcja] Linia #{i+1}: zamieniono przyklejony myślnik urwanej mowy na wielokropek")
         # Remove misplaced question mark on pure affirmative statements like "Rozumiem?" -> "Rozumiem."
         src_en_q = str(getattr(ev, "source_en", "") or "")
-        if not is_sign and "?" not in src_en_q and re.match(r"^(\s*\{[^\}]*\})*(?:Rozumiem|Jasne|D-Dobrze|Dobrze|Oczywiście)\?+(\{[^\}]*\}\s*)*$", ev.text.strip()):
+        if not is_sign and bool(src_en_q.strip()) and "?" not in src_en_q and re.match(r"^(\s*\{[^\}]*\})*(?:Rozumiem|Jasne|D-Dobrze|Dobrze|Oczywiście)\?+(\{[^\}]*\}\s*)*$", ev.text.strip()):
             ev.text = re.sub(r"\?+", ".", ev.text)
             fixes.append(f"[Episode Quality Gate - Higiena Pytajnika] Linia #{i+1}: usunięto pytajnik z potwierdzenia twierdzącego")
         # 6. ENGLISH REMAINDER SWEEP (Zero Untranslated English Lines Guarantee)
@@ -11418,7 +11483,17 @@ class EpisodeQualityGate:
                 from avt_formatter import split_subtitle_syntactically
                 old_lines_cnt = len(parts)
                 ev.text = split_subtitle_syntactically(ev.text, max_line_len=42, is_ass=True, is_sign=False)
-                fixes.append(f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: zredukowano {old_lines_cnt} wiersze do standardowych 2 wierszy AVT")
+                new_lines_cnt = len([p for p in ev.text.split(r"\N") if p.strip()])
+                if new_lines_cnt < old_lines_cnt:
+                    fixes.append(
+                        f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: "
+                        f"zredukowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
+                    )
+                elif new_lines_cnt != old_lines_cnt:
+                    fixes.append(
+                        f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: "
+                        f"przeformatowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
+                    )
 
         # 7b. SIGN & TITLE OVERFLOW PROTECTION (Filar XCVIII / Title-Safe Area 80%)
         # Ensure no individual line in a sign/title exceeds 45 characters, and purge chained bracket leaks '] ['
