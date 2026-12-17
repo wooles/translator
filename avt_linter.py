@@ -21,7 +21,8 @@ from series_memory import (
     FEMALE_ROLE_KEYWORDS, MALE_ROLE_KEYWORDS, BOY_ROLE_KEYWORDS,
     resolve_actor_gender, is_plural_actor,
     INDECLINABLE_FRENCH_TOPONYMS, WORLD_CAPITAL_TOPONYMS,
-    strip_binary_alt_comma_before_czy
+    strip_binary_alt_comma_before_czy,
+    _DESCRIPTOR_STUTTER_RE, _DESCRIPTOR_PLEONASM_RES,
 )
 
 MALE_GENDER_TOKENS = tuple("male mezczyzna mężczyzna chłopiec chlopiec chłopak chlopak".upper().split())
@@ -181,57 +182,23 @@ def _harmonize_canon_term_declension(
     return res, fixes
 
 
-def _fix_honorific_kun_chan_match(m: Any) -> str:
-    honorific = m.group(1)
-    name = m.group(2)
-    EXCLUDED_TITLES = {
-        "doktor", "profesor", "pan", "pani", "prezydent", "premier", "minister",
-        "dyrektor", "kierownik", "generał", "kapitan", "major", "pułkownik", "porucznik",
-        "sierżant", "komisarz", "inspektor", "oficer", "policjant", "detektyw", "nauczyciel",
-        "mistrz", "pisarz", "autor", "aktor", "artysta", "mecenas", "sędzia", "książę",
-        "król", "hrabia", "baron", "lord", "prezes", "kolega", "koleżanka", "sąsiad", "sąsiadka"
-    }
-    if name.lower() in EXCLUDED_TITLES:
-        return m.group(0)
-
-    # Autentyczny wołacz formalny w języku polskim ("Panie [Nazwisko]", "panie [Nazwisko]") jest nienaruszalny
-    if honorific.lower() == "panie":
-        return m.group(0)
-
-    # Konstrukcje przyimkowe ("od pana", "dla pana", "u pana", "z panem", "o panu", itp.) są w 100% autentyczne w polszczyźnie
+def _fix_dobrej_nocy_match(m: Any) -> str:
     before = m.string[:m.start()]
-    if re.search(r"\b(?:od|do|dla|u|o|z|ze|przez|wobec|przy|po|nad|pod|za|między|na|w|we)\s+$", before, re.IGNORECASE):
+    if re.search(
+        r"\bżycz\w*(?:\s+(?:ci|wam|panu|pani|im|mu|jej|tobie|wszystkim|państwu)){0,2}\s+$",
+        before,
+        re.IGNORECASE,
+    ):
         return m.group(0)
+    return "Dobranoc" if m.group(0)[0].isupper() else "dobranoc"
 
-    # Formalny podmiot zdania po czasowniku pytającym ("Czy widział pan X?", "Zna pan X?")
-    if re.search(r"\b(?:widział|widziała|widzieli|widziały|widziałby|widzi|słyszy|słyszał|zna|znał|szuka|szukał|pamięta|pamiętał)\s+$", before, re.IGNORECASE):
+
+def _fix_triple_question_outside_ass(m: Any) -> str:
+    prefix = m.string[:m.start()]
+    if prefix.count("{") > prefix.count("}"):
         return m.group(0)
+    return "?"
 
-    # Polskie nazwiska na -ski, -cki, -dzki / -ska, -cka, -dzka (Pan Kowalski, Pani Nowicka)
-    if name.lower().endswith(("ski", "cki", "dzki", "ska", "cka", "dzka")):
-        return m.group(0)
-
-    # Ochrona polskich i uniwersalnych imion żeńskich z tytułem "Pani" ("Pani Marta", "Pani Agata")
-    from series_memory import POLISH_FEMALE_NAMES, is_inherently_female_name
-    if honorific.lower() == "pani" and (name.lower() in POLISH_FEMALE_NAMES or is_inherently_female_name(name)):
-        return m.group(0)
-
-    # Japońskie nazwiska zakończone na sylabę -da z tytułem Pan/Pani
-    if name.lower().endswith("da"):
-        return m.group(0)
-
-    # Zwrot formalny "Pani [Nazwisko]" w wołaczu (przed przecinkiem/interpunkcją lub po powitaniu)
-    after = m.string[m.end():]
-    if honorific.lower() == "pani":
-        if re.match(r"^\s*[,!?—\-]", after):
-            return m.group(0)
-        if re.search(r"\b(?:dzień\s+dobry|dobry\s+wieczór|witaj|witajcie|witam|droga|szanowna)\s*,?\s*$", before, re.IGNORECASE):
-            return m.group(0)
-
-    simplified = re.sub(r"([b-df-hj-np-tv-z])\1", r"\1", name.lower())
-    if re.match(r"^(?:[a-z]{1,3}[aeiouy]|n)+$", simplified):
-        return name
-    return m.group(0)
 
 def _resolve_strict_positive_flag(passed_val: bool, frame_depth: int = 1) -> bool:
     if passed_val is False:
@@ -324,22 +291,6 @@ def _fix_robic_sens_match(m: Any) -> str:
     if neg:
         sens = "sensu"
     return f"{neg}{miec_verb} {middle}{sens}"
-
-def _fix_witaj_z_powrotem_match(m: Any) -> str:
-    ending = m.group(2)
-    punct = m.group(3) or ""
-    forms = {
-        "j": "Witaj",
-        "jcie": "Witajcie",
-        "m": "Witam",
-        "my": "Witamy"
-    }
-    word = forms.get(ending, "Witaj")
-    if punct == "!":
-        return f"{word}!"
-    elif punct in [".", ",", "..."]:
-        return f"{word}{punct}"
-    return f"{word}!"
 
 def _fix_hazard_biologiczny(m: Any) -> str:
     is_cap = m.group(1).isupper()
@@ -519,10 +470,6 @@ class AVTLinter:
         (r"(^|[^\w]|\\[Nnh])dobrejsz(y|ego|emu|ym|a|ej|ą|e|ych|ymi)?\b", r"\g<1>lepsz\g<2>", "Filar CLXIV - Eliminacja Zniekształcenia Leksykalnego 'dobrejszy' -> 'lepszy'"),
         (r"(^|[^\w]|\\[Nnh])Dobrejsz(y|ego|emu|ym|a|ej|ą|e|ych|ymi)?\b", r"\g<1>Lepsz\g<2>", "Filar CLXIV - Eliminacja Zniekształcenia Leksykalnego 'dobrejszy' -> 'lepszy'"),
 
-        # Americanisms and lexical calques (Pillar IV / XXXVI / CLXVI)
-        (r"\b([Ww])ita(j|jcie|m|my)\s+z\s+powrotem(!|\.|\.\.\.|,)?(?=\s|$|[,\.!\?])", _fix_witaj_z_powrotem_match, "Filar IV/XXXVI/CLXVI - Eliminacja Kalek Amerykańskich ('Witaj z powrotem')"),
-        (r"\b([Nn])ie\s+ma\s+mowy,?\s+(?:że|a)?by(śmy|ście|m|ś)?\b", lambda m: ("Wykluczone, by" if m.group(1).isupper() else "wykluczone, by") + (m.group(2) or ""), "Filar CLXVI - Likwidacja Kalki 'There is no way that' -> 'Wykluczone, by'"),
-        
         # Inflections of "mieć taką nadzieję" -> "mieć nadzieję"
         (r"\b([Mm](?:am|asz|a|amy|acie|ają|iałem|iałam|iał|iała|iało|ieliśmy|iałyśmy|ieli|iały|iałby|iałaby|iałoby|ieliby|iałyby)|[Bb]ęd(?:ę|ziesz|zie|ziemy|ziecie|dą)\s+mieć)\s+taką\s+nadzieję\b", r"\1 nadzieję", "Filar IV/CLXVI - Czystość Idiomatyczna (Eliminacja 'mieć taką nadzieję')"),
         (r"\b([Mm](?:am|asz|a|amy|acie|ają|iałem|iałam|iał|iała|iało|ieliśmy|iałyśmy|ieli|iały|iałby|iałaby|iałoby|ieliby|iałyby)|[Bb]ęd(?:ę|ziesz|zie|ziemy|ziecie|dą)\s+mieć)\s+nadzieję\s+na\s+to\b", r"\1 nadzieję", "Filar IV/CLXVI - Czystość Idiomatyczna (Eliminacja 'mieć nadzieję na to')"),
@@ -570,7 +517,7 @@ class AVTLinter:
         (r"\b[Bb]yłam w stanie to znaleźć\b", "Udało mi się to znaleźć", "Filar IV - Konstrukcje Obce"),
         (r"\b[Ww]ygląda jakby miało padać\b", "Chyba będzie padać", "Filar XXXII - Modalność Epistemiczna"),
         (r"\b[Mm]am uczucie że\b", "Coś mi mówi, że", "Filar IV - Naturalność Mówiona"),
-        (r"\b[Ww]ydaje się być\b", "Wydaje się", "Filar IV - Konstrukcje Obce"),
+        (r"\b[Ww]ydaje się być\b", lambda m: "Wydaje się" if m.group(0)[0].isupper() else "wydaje się", "Filar IV - Konstrukcje Obce"),
         (r"\b[Pp]oniosło klapę\b", "Nie wyszło", "Filar IV - Idiomatyka"),
         (r"\b[Ww]asz [Hh]onor\b", "Wysoki Sądzie", "Filar XVI - Realia Sądownicze"),
         
@@ -579,10 +526,10 @@ class AVTLinter:
         (r"(^|\\[Nnh]|[-–]\s*)\s*[Nn]ie da się pomóc([.!?…]*(?:\s*(?=$|\\[Nnh])))", r"\1nic na to nie poradzimy\2", "Filar CXLVII - Eliminacja Kalki 'It can't be helped'"),
         (r"(^|\\[Nnh]|[-–]\s*)\s*[Nn]ie można pomóc([.!?…]*(?:\s*(?=$|\\[Nnh])))", r"\1nic nie poradzimy\2", "Filar CXLVII - Eliminacja Kalki 'It can't be helped'"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Oho,?\s+spokojnie(?:\.{1,3}|[!])\s*(?=$|\\[Nnh])", r"\1Ło, ło, ło...", "Filar XVIII - Eliminacja Kalki Somatycznej 'Whoa, easy' (Ottotto)"),
-        (r"(^|\\[Nnh]|[-–]\s*)\s*[Tt]o\s+jest\s+gorące(?:[!]+(?:\s*(?=[A-ZĄĆĘŁŃÓŚŹŻ])|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", r"\1Parzy!", "Filar XVIII - Eliminacja Opisu Bólu (Acchichi)"),
-        (r"(^|\\[Nnh]|[-–]\s*)\s*[Tt]o\s+boli(?:[!]+(?:\s*(?=[A-ZĄĆĘŁŃÓŚŹŻ])|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", r"\1Ała!", "Filar XVIII - Eliminacja Opisu Bólu (Itta)"),
-        (r"(^|\\[Nnh]|[-–]\s*)\s*[Nn]iebezpiecznie[!]+(?:\s*(?=[A-ZĄĆĘŁŃÓŚŹŻ])|\s*$|\s*\\[Nnh])", r"\1Uważaj!", "Filar CLII - Eliminacja Opisu Zagrożenia (Abunai)"),
-        (r"(^|\\[Nnh]|[-–]\s*)\s*[Tt]o\s+jest\s+niebezpieczne(?:[!]+(?:\s*(?=[A-ZĄĆĘŁŃÓŚŹŻ])|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", r"\1Uważaj!", "Filar CLII - Eliminacja Opisu Zagrożenia (Abunai)"),
+        (r"(^|\\[Nnh]|(?:^|(?<=\\[Nnh])|(?<=\s))[-–]\s*)\s*(?<!-)[Tt]o\s+jest\s+gorące(?:[!]+(\s*)(?=[A-ZĄĆĘŁŃÓŚŹŻ]|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", lambda m: f"{m.group(1)}Parzy!{m.group(2) or ''}", "Filar XVIII - Eliminacja Opisu Bólu (Acchichi)"),
+        (r"(^|\\[Nnh]|(?:^|(?<=\\[Nnh])|(?<=\s))[-–]\s*)\s*(?<!-)[Tt]o\s+boli(?:[!]+(\s*)(?=[A-ZĄĆĘŁŃÓŚŹŻ]|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", lambda m: f"{m.group(1)}Ała!{m.group(2) or ''}", "Filar XVIII - Eliminacja Opisu Bólu (Itta)"),
+        (r"(^|\\[Nnh]|(?:^|(?<=\\[Nnh])|(?<=\s))[-–]\s*)\s*(?<!-)[Nn]iebezpiecznie[!]+(\s*)(?=[A-ZĄĆĘŁŃÓŚŹŻ]|\s*$|\s*\\[Nnh])", lambda m: f"{m.group(1)}Uważaj!{m.group(2) or ''}", "Filar CLII - Eliminacja Opisu Zagrożenia (Abunai)"),
+        (r"(^|\\[Nnh]|(?:^|(?<=\\[Nnh])|(?<=\s))[-–]\s*)\s*(?<!-)[Tt]o\s+jest\s+niebezpieczne(?:[!]+(\s*)(?=[A-ZĄĆĘŁŃÓŚŹŻ]|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", lambda m: f"{m.group(1)}Uważaj!{m.group(2) or ''}", "Filar CLII - Eliminacja Opisu Zagrożenia (Abunai)"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Ocal\s+mnie[!.]*\s*(?=$|\\[Nnh])", r"\1Ratunku!", "Filar CLII - Eliminacja Teatralnego Zwrotu (Tasukete)"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Będę\s+przeszkadzał[!.]*\s*(?=$|\\[Nnh])", r"\1Przepraszam za najście", "Filar CLI - Formuła Ojama Shimasu"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Wróciłe[mś]\s+do\s+domu[!.]*\s*(?=$|\\[Nnh])", r"\1Wróciłem!", "Filar CLI - Formuła Tadaima"),
@@ -625,7 +572,7 @@ class AVTLinter:
         (r"\bW\s+klozecie\b", "W szafie", "Filar IV - False Friends ('in the closet' -> 'w szafie')"),
 
         # Pivot English Clichés & Dialogue Templates (Filar IV / CXXXVII / CLXVI)
-        (r"\b([Cc])o\s+masz\s+na\s+myśli\?", lambda m: "O co ci chodzi?" if m.group(1) == "C" else "o co ci chodzi?", "Filar CXXXVII - Eliminacja Kalki 'What do you mean?'"),
+        (r"(?<!-)\b([Cc])o\s+masz\s+na\s+myśli\?", lambda m: "O co ci chodzi?" if m.group(1) == "C" else "o co ci chodzi?", "Filar CXXXVII - Eliminacja Kalki 'What do you mean?'"),
         (r"\b([Cc])o\s+jest\s+nie\s+tak\?", lambda m: "Co się stało?" if m.group(1) == "C" else "co się stało?", "Filar CXXXVII - Eliminacja Kalki 'What's wrong?'"),
         (r"\b([Jj])estem\s+w\s+porządku([!\.\?]*)", lambda m: ("Nic mi nie jest" if m.group(1) == "J" else "nic mi nie jest") + m.group(2), "Filar CXXXVII - Eliminacja Kalki 'I'm fine / I'm okay'"),
         (r"\b([Bb])ądź\s+ostrożn(y|a)\b", lambda m: "Uważaj" if m.group(1) == "B" else "uważaj", "Filar CXXXVII - Eliminacja Kalki 'Be careful'"),
@@ -635,7 +582,6 @@ class AVTLinter:
         (r"\b([Ww])\s+ten\s+czy\s+inny\s+sposób\b", lambda m: "Tak czy inaczej" if m.group(1) == "W" else "tak czy inaczej", "Filar CXXXVII - Eliminacja Kalki 'One way or another'"),
         (r"\b([Ww])szystko,?\s+co\s+musisz\s+zrobić,?\s+to\b", lambda m: "Wystarczy, że" if m.group(1) == "W" else "wystarczy, że", "Filar CXXXVII - Eliminacja Kalki 'All you have to do is'"),
         (r"\b([Nn])ie\s+masz\s+pojęcia,?\s+jak\b", lambda m: "Pojęcia nie masz, jak" if m.group(1) == "N" else "pojęcia nie masz, jak", "Filar CXXXVII - Eliminacja Kalki 'You have no idea how'"),
-        (r"\b([Mm])ówię\s+poważnie\b", lambda m: "Mówię serio" if m.group(1) == "M" else "mówię serio", "Filar CXXXVII - Eliminacja Kalki 'I mean it'"),
         (r"\b([Zz])aufaj\s+mi\s+na\s+tym\b", lambda m: "Wierz mi" if m.group(1) == "Z" else "wierz mi", "Filar CXXXVII - Eliminacja Kalki 'Trust me on this'"),
         (r"\b([Oo])piekuj\s+się\s+sobą\b", lambda m: "Trzymaj się" if m.group(1) == "O" else "trzymaj się", "Filar CXXXVII - Eliminacja Kalki 'Take care'"),
         (r"\b([Mm])am\s+złe\s+uczucie\b", lambda m: "Mam złe przeczucia" if m.group(1) == "M" else "mam złe przeczucia", "Filar CXXXVII - Eliminacja Kalki 'I have a bad feeling'"),
@@ -691,13 +637,10 @@ class AVTLinter:
         (r"\bDrogowskaz,\s*kretynko\b", "To drogowskaz, głupia", "Filar X - Rejestr Stylistyczny Obelgi"),
         (r"(?:^|[,\.!\?…]\s*|\bNo\s+)I(?:\s+|\\N)+gitara(?=[!\.\?…]*\s*(?:\\N|$))", "Doskonale", "Filar X - Rejestr Dark Fantasy (I gitara)"),
         (r"(?:^|[,\.!\?…]\s*|\bNo\s+)i(?:\s+|\\N)+gitara(?=[!\.\?…]*\s*(?:\\N|$))", "doskonale", "Filar X - Rejestr Dark Fantasy (i gitara)"),
-        (r"\b[Ss]tul(?:\s+|\\N)+pysk\b", lambda m: "Zamilcz" if m.group(0)[0].isupper() else "zamilcz", "Filar X - Rejestr Dark Fantasy (stul pysk)"),
         (r"\bkłamstwo(?:\s+|\\N)+jak(?:\s+|\\N)+byk\b", "bezczelne kłamstwo", "Filar X - Rejestr Dark Fantasy (kłamstwo jak byk)"),
         (r"\bKłamstwo(?:\s+|\\N)+jak(?:\s+|\\N)+byk\b", "Bezczelne kłamstwo", "Filar X - Rejestr Dark Fantasy (kłamstwo jak byk)"),
         (r"\bprzejmuję(?:\s+|\\N)+stery\b", "teraz ja mówię", "Filar X - Rejestr Dark Fantasy (przejmuję stery)"),
         (r"\bPrzejmuję(?:\s+|\\N)+stery\b", "Teraz ja mówię", "Filar X - Rejestr Dark Fantasy (przejmuję stery)"),
-        (r"\bdla(?:\s+|\\N)+zabicia(?:\s+|\\N)+czasu\b", "dla rozrywki", "Filar X - Rejestr Dark Fantasy (dla zabicia czasu)"),
-        (r"\bDla(?:\s+|\\N)+zabicia(?:\s+|\\N)+czasu\b", "Dla rozrywki", "Filar X - Rejestr Dark Fantasy (dla zabicia czasu)"),
         (r"\bnie(?:\s+|\\N)+władzasz\b", "nie władasz", "Filar IV - Fleksja Czasownika (władać)"),
         (r"\bprzez(?:\s+|\\N)+czarny(?:\s+|\\N)+posok\b", "przez czarną posokę", "Filar IV - Rząd i Rodzaj Rzeczownika Posoka"),
         (r"\bPrzez(?:\s+|\\N)+czarny(?:\s+|\\N)+posok\b", "Przez czarną posokę", "Filar IV - Rząd i Rodzaj Rzeczownika Posoka"),
@@ -710,8 +653,6 @@ class AVTLinter:
         (r"(?i)\b(to\s+)?oberwę([!\?…\.]*)$", lambda m: ("to poniosę karę" if m.group(1) else ("Poniosę karę" if m.group(0)[0].isupper() else "poniosę karę")) + m.group(2), "Filar X - Rejestr Dark Fantasy (oberwę)"),
         (r"\bPani(?:\s+|\\N)+bohaterko\b", "Pani Bohaterko", "Filar CLVII - Tytulatura Bohaterki"),
         (r"\btrzecia(?:\s+|\\N)+z(?:\s+|\\N)+najlepszych\b", "trzecia pod względem siły", "Filar X - Kalka Składniowa (trzecia z najlepszych)"),
-        (r"\bBez\s+jaj[!]+", "Niemożliwe!", "Filar X - Rejestr Dark Fantasy (Bez jaj)"),
-        (r"\bbez\s+jaj[!]+", "niemożliwe!", "Filar X - Rejestr Dark Fantasy (bez jaj)"),
         (r"\b[Gg]uzik\s+mnie\s+to\s+obchodzi\b", lambda m: "Nic mnie to nie obchodzi" if m.group(0)[0].isupper() else "nic mnie to nie obchodzi", "Filar X - Rejestr Dark Fantasy (guzik mnie to obchodzi)"),
         (r"\b([Pp]ora|[Cc]zas)\s+stąd\s+zwiewać\b", r"\1 stąd uciekać", "Filar X - Rejestr Dark Fantasy (pora stąd zwiewać)"),
         (r"\b[Mm]am\s+przez\s+(?:nie|nich)\s+uraz\b", lambda m: "Mam do nich uraz" if m.group(0)[0].isupper() else "mam do nich uraz", "Filar IV - Kalka Składniowa Rządu (uraz przez coś -> uraz do czegoś)"),
@@ -740,7 +681,7 @@ class AVTLinter:
         (r"\b(przed|z|ze)\s+Mongolem\b", r"\1 Mongołami", "Filar IV - Fleksja Etnonimów (Mongołami)"),
         (r"\b(Przed|Z|Ze)\s+Mongolem\b", r"\1 Mongołami", "Filar IV - Fleksja Etnonimów (Mongołami)"),
         (
-            r"\b[Cc]-[Cc]zekaj\b",
+            r"\b(?:[Cc]-)+[Cc]zekaj\b",
             lambda m: "Czekaj" if m.group(0)[0].isupper() else "czekaj",
             "Likwidacja Literowego Jąkania Fansuberskiego (C-Czekaj)"
         ),
@@ -828,8 +769,8 @@ class AVTLinter:
         (r"\bpan\s+Wielki\s+Generał\b", "Wielki Generał", "Filar XXVII - Eliminacja hybrydy 'Pan Wielki Generał'"),
         (r"\b[Pp]anie\s+[Ss]hishou\b", "Mistrzu", "Filar XLVIII - Eliminacja Hybryd Honoryfikatywnych (Panie Shishou => Mistrzu)"),
         (r"\b[Pp]anie\s+[Tt]aichou\b", "Kapitanie", "Filar XLVIII - Eliminacja Hybryd Honoryfikatywnych (Panie Taichou => Kapitanie)"),
-        (r"\b([Zz]e?|[Dd]o|[Oo]d|[Dd]la|[Oo]|[Uu])\s+[Pp]an(?:i|a|u|em|ie|ią)?\s+([Ss]ensei|[Ss]enpai|[Kk]ohai|[Ss]hishou|[Tt]aichou|[Ss]ama|[Dd]ono)\b", r"\1 \2", "Filar XXVII/XLVIII - Eliminacja Hybryd Honoryfikatywnych po przyimku"),
-        (r"\b[Pp]an(?:i|a|u|em|ie|ią)?\s+([Ss]ensei|[Ss]enpai|[Kk]ohai|[Ss]hishou|[Tt]aichou|[Ss]ama|[Dd]ono)\b", r"\1", "Filar XXVII/XLVIII - Eliminacja Hybryd Honoryfikatywnych"),
+        (r"\b([Zz]e?|[Dd]o|[Oo]d|[Dd]la|[Oo]|[Uu])\s+[Pp]an(?:i|a|u|em|ie|ią)?\s+([Ss]ensei|[Ss]enpai|[Kk]ohai|[Ss]hishou|[Tt]aichou|[Dd]ono)\b", r"\1 \2", "Filar XXVII/XLVIII - Eliminacja Hybryd Honoryfikatywnych po przyimku"),
+        (r"\b[Pp]an(?:i|a|u|em|ie|ią)?\s+([Ss]ensei|[Ss]enpai|[Kk]ohai|[Ss]hishou|[Tt]aichou|[Dd]ono)\b", r"\1", "Filar XXVII/XLVIII - Eliminacja Hybryd Honoryfikatywnych"),
         
         # Epic & Military Collocations (Pillars IV / XLVII)
         (r"\b[Pp]owołał\s+armię\b", "zebrał armię", "Filar IV/XLVII - Epickość i naturalność ('zebrał armię' zamiast 'powołał armię')"),
@@ -885,16 +826,12 @@ class AVTLinter:
 
         # Audiovisual punctuation (Pillar LX)
         (r'([”"»])\s+([,.:;!?…])', r'\1\2', "Filar LX - Eliminacja spacji przed interpunkcją po cudzysłowie"),
-        (r'([„"«])\s+', r'\1', "Filar LX - Eliminacja spacji po cudzysłowie otwierającym"),
+        (r'([„«])\s+', r'\1', "Filar LX - Eliminacja spacji po cudzysłowie otwierającym"),
         (r"!\?", "?!", "Filar LX - Zespolone Znaki Interpunkcyjne"),
         (r"!\?\?", "?!", "Filar LX - Zespolone Znaki Interpunkcyjne"),
-        (r"\?\?\?", "?", "Filar LX - Zespolone Znaki Interpunkcyjne"),
-
-        # Japanese -kun/-chan honorific & Yobisute first-name de-formalization (Pillar XLVI / IX)
-        (r"\b([Pp]an(?:a|u|em|ie)?|[Pp]ani)\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,15})\b", _fix_honorific_kun_chan_match, "Filar XLVI - Eliminacja sztucznego 'pan/pani' przy imieniu własnym (-kun/-chan)"),
+        (r"\?{3,}", _fix_triple_question_outside_ass, "Filar LX - Zespolone Znaki Interpunkcyjne"),
 
         # Aizuchi & Conversational Reactive Expressions (Pillar XLIII)
-        (r"\b[Cc]zyż nie\?", "prawda?", "Filar XLIII - Eliminacja archaizmu 'Czyż nie?' (Desho)"),
         (r"\b[Cc]o to za rzecz\?", "Co to ma być?", "Filar XLIII - Naturalne zdziwienie (Nani kore)"),
 
         # Cultural realia and Pedersen ECR (Pillar XIV) - Full Prepositional Declension Matrix
@@ -911,7 +848,7 @@ class AVTLinter:
         (r"\b6\s+stóp\b", "prawie dwa metry", "Filar LIX - Metryzacja Miar"),
 
         # Epistemic modality & natural exponents (Pillar XLVI)
-        (r"\b[Nn]ie ma wątpliwości, że\b", "bez wątpienia", "Filar XLVI - Modalność Epistemiczna"),
+        (r"\b[Nn]ie ma wątpliwości, że\b", lambda m: "Bez wątpienia" if m.group(0)[0].isupper() else "bez wątpienia", "Filar XLVI - Modalność Epistemiczna"),
         (r"\b[Jj]est możliwe, że\b", "być może", "Filar XLVI - Modalność Epistemiczna"),
 
         # Japanese somatic idioms and grammatical traps (Pillars XV / VI / IX)
@@ -982,23 +919,22 @@ class AVTLinter:
         # Dialogic calques & gestural idioms (Filar IV / CXXXVII / XVIII)
         (r"\b[Zz]rób\s+swoje\s+najlepsze\b", lambda m: "Daj z siebie wszystko" if m.group(0)[0].isupper() else "daj z siebie wszystko", "Filar IV/CLIII - Eliminacja Kalki 'Zrób swoje najlepsze'"),
         (r"\b[Zz]róbcie\s+swoje\s+najlepsze\b", lambda m: "Dajcie z siebie wszystko" if m.group(0)[0].isupper() else "dajcie z siebie wszystko", "Filar IV/CLIII - Eliminacja Kalki 'Zróbcie swoje najlepsze'"),
-        (r"\b[Dd]obrej\s+nocy\b", lambda m: "Dobranoc" if m.group(0)[0].isupper() else "dobranoc", "Filar IV - Eliminacja Kalki 'Dobrej nocy' -> 'Dobranoc'"),
+        (r"\b[Dd]obrej\s+nocy\b", _fix_dobrej_nocy_match, "Filar IV - Eliminacja Kalki 'Dobrej nocy' -> 'Dobranoc'"),
         (r"^\s*[Zz]gadnij\s+co\?([!\.\?]*)\s*$", r"Wiesz co?\1", "Filar CXXXVII - Eliminacja Kalki 'Guess what?'"),
         (r"^\s*[Tt]o\s+jest\s+to,?\s+o\s+czym\s+mówię([!\.\?]*)\s*$", r"O tym właśnie mówię\1", "Filar CXXXVII - Eliminacja Kalki 'That's what I'm talking about'"),
         (r"\b[Tt]utaj\s+masz\b", lambda m: "Trzymaj" if m.group(0)[0].isupper() else "trzymaj", "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here you go' -> 'Trzymaj'"),
         (r"\b[Oo]to\s+masz\b", lambda m: "Trzymaj" if m.group(0)[0].isupper() else "trzymaj", "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here you go' -> 'Trzymaj'"),
-        (r"\b[Oo]to\s+jest\b", lambda m: "Proszę" if m.group(0)[0].isupper() else "proszę", "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here it is' -> 'Proszę'"),
+        (r"^\s*([Oo])to\s+jest([!.…]*)\s*$", lambda m: ("Proszę" if m.group(1).isupper() else "proszę") + m.group(2), "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here it is' -> 'Proszę'"),
 
         # Historical & Fantasy Register Governance & English Calques (Filar IV / CLXVII)
-        (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Dobre\s+pytanie[!.]*\s*(?=$|\\[Nnh])", lambda m: f"{m.group(1)}{'Trudno powiedzieć' if 'D' in m.group(0) else 'trudno powiedzieć'}", "Filar IV/CLXVII - Eliminacja Angielskiej Kalki 'Good question'"),
+        (r"(?i)(^|\\[Nnh]|(?:^|(?<=\\[Nnh])|(?<=\s))[-–]\s*)\s*([Dd])obre\s+pytanie([!.…]*)\s*(?=$|\\[Nnh])", lambda m: f"{m.group(1)}{'Trudno powiedzieć' if m.group(2).isupper() else 'trudno powiedzieć'}{m.group(3)}", "Filar IV/CLXVII - Eliminacja Angielskiej Kalki 'Good question'"),
         (r"\b[Ww]\s+sumie\s+to\s+nam\s+na\s+rękę\b", lambda m: "W istocie to nam na rękę" if m.group(0)[0].isupper() else "w istocie to nam na rękę", "Filar CLXVII - Puryzm Rejestru Historycznego 'W sumie' -> 'W istocie'"),
-        (r"\b[Oo]j\s+tam[!,\?]?\b", lambda m: "Daj spokój" if m.group(0)[0].isupper() else "daj spokój", "Filar CLXVII - Eliminacja Slangu 'Oj tam' w Dramacie Historycznym"),
 
         # Otaku slang & honorifics adaptation (Filar XXVII)
         (r"\b([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)-(?:senpai|taso|tan)\b", r"\1", "Filar XXVII - Adaptacja Sufiksów Honoryfikatywnych"),
 
         # Binary alternative comma eradication (Filar LX, Standard 11.2.24 / Z16-amendment #15 - ochrona wołacza W i pytań zależnych)
-        (r"\b([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b",
+        (r"(?:(?<=\\[Nnh])|\b(?<!\\))([A-Za-ząćęłńóśźż0-9\-]+),\s+czy\s+(bez|nie|tak)\b",
          strip_binary_alt_comma_before_czy,
          "Filar LX - Eliminacja Przecinka przed Czy w Alternatywie Rozłącznej"),
 
@@ -1057,13 +993,18 @@ class AVTLinter:
          lambda m: f"{m.group(1)} {m.group(2)}",
          "Filar CLXXXIII - Likwidacja zdublowanej tytulatury (pana Hayamy)"),
 
-        # Filar CLXXXIV: Eliminacja Pleonazmów Toponimicznych i Jąkania Słownikowego
-        (r"\b([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})(?:\s+|\\N)+\1\b",
+        # Filar CLXXXIV: Eliminacja Pleonazmów Toponimicznych i Jąkania Deskryptorów (SSOT B2-1)
+        (_DESCRIPTOR_STUTTER_RE.pattern,
          r"\1",
-         "Filar CLXXXIV - Likwidacja mechanicznego jąkania słownikowego"),
-        (r"\b(prowincj[a-ząćęłńóśźż]*|prefektur[a-ząćęłńóśźż]*|gór[a-ząćęłńóśźż]*|rzek[a-ząćęłńóśźż]*|jezior[a-ząćęłńóśźż]*|morz[a-ząćęłńóśźż]*|dolin[a-ząćęłńóśźż]*|wysp[a-ząćęłńóśźż]*|zatok[a-ząćęłńóśźż]*|zamk[a-ząćęłńóśźż]*|zamek|twierdz[a-ząćęłńóśźż]*|świątyni[a-ząćęłńóśźż]*|chram[a-ząćęłńóśźż]*|bram[a-ząćęłńóśźż]*|miast[a-ząćęłńóśźż]*|kronik[a-ząćęłńóśźż]*|księg[a-ząćęłńóśźż]*)(?:\s+|\\N)+(?:[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*\1[a-ząćęłńóśźż]*(?:\s+|\\N)+)+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)\b",
-         r"\1 \2",
-         "Filar CLXXXIV - Eliminacja Pleonazmu Toponimicznego"),
+         "Filar CLXXXIV - Likwidacja mechanicznego jąkania deskryptorów"),
+        *[
+            (
+                _desc_pat.pattern,
+                r"\1\2",
+                "Filar CLXXXIV - Eliminacja Pleonazmu Toponimicznego",
+            )
+            for _desc_pat in _DESCRIPTOR_PLEONASM_RES
+        ],
     ]
 
     @classmethod
@@ -5239,8 +5180,8 @@ def strip_false_ablative_instrumental(text: str, series_bible: Optional[Any] = N
         fixes.append(f"[Ablative Stripper] Usunięto fałszywy narzędnik pochodzenia: '{m.group(0).strip()}' -> '{lead.lstrip()}{target_name}'")
         return f"{lead}{target_name}"
 
-    pat_group = rf"((?:^|\\[Nnh]|[^\w])(?:{GROUP_ORIGIN_NOUNS_PATTERN}){SEP}(?:z|ze){SEP})([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)em\b"
-    result = re.sub(pat_group, _repl_group, result, flags=re.IGNORECASE)
+    pat_group = rf"((?:^|\\[Nnh]|[^\w])(?i:{GROUP_ORIGIN_NOUNS_PATTERN}){SEP}(?i:z|ze){SEP})([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{{3,}})em\b"
+    result = re.sub(pat_group, _repl_group, result)
 
     # 2. Direct ablative-verb pattern:
     def _repl_verb(m):
@@ -5264,8 +5205,8 @@ def strip_false_ablative_instrumental(text: str, series_bible: Optional[Any] = N
         fixes.append(f"[Ablative Stripper] Usunięto fałszywy narzędnik po czasowniku ablatywnym: '{m.group(0).strip()}' -> '{lead.lstrip()}{target_name}'")
         return f"{lead}{target_name}"
 
-    pat_verb = rf"((?:^|\\[Nnh]|[^\w])(?:{ABLATIVE_ORIGIN_VERBS_PATTERN}){SEP}(?:z|ze){SEP})([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)em\b"
-    result = re.sub(pat_verb, _repl_verb, result, flags=re.IGNORECASE)
+    pat_verb = rf"((?:^|\\[Nnh]|[^\w])(?i:{ABLATIVE_ORIGIN_VERBS_PATTERN}){SEP}(?i:z|ze){SEP})([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{{3,}})em\b"
+    result = re.sub(pat_verb, _repl_verb, result)
 
     # 3. Known toponyms registered in series_bible with false -em directly after 'z' or 'ze'
     if series_bible:
