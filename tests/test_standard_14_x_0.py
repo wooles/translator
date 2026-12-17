@@ -2410,6 +2410,64 @@ def test_z16_amendment_16_avt_linter_and_somatic_safety():
         assert sanitize_closed_idioms_and_prepositions(keep_reg) == keep_reg
 
 
+def test_14x0m_f1_parenthetical_keys_and_hrabia_titles_declension():
+    """14.x-0m F1: 100%-domain declension of parenthetical '(...)' keys and -hrabia/-grabia masculine titles."""
+    import re
+    from series_memory import generate_polish_name_declension
+
+    paren_suffix_bad_re = re.compile(r"\)[a-ząćęłńóśźż]+")
+
+    # 1. Trailing balanced parenthetical alias — decline head only, never glue suffix after ')'
+    for g in ("FEMALE", "UNKNOWN"):
+        d_f = generate_polish_name_declension("Bohaterka A (Imię B)", gender=g)
+        assert d_f["M"] == "Bohaterka A (Imię B)"
+        assert d_f["D"] == "Bohaterki A (Imię B)"
+        assert d_f["C"] == "Bohaterce A (Imię B)"
+        assert d_f["B"] == "Bohaterkę A (Imię B)"
+        assert d_f["N"] == "Bohaterką A (Imię B)"
+        assert d_f["Ms"] == "Bohaterce A (Imię B)"
+        assert d_f["W"] == "Bohaterko A (Imię B)"
+        assert all(not paren_suffix_bad_re.search(v) for v in d_f.values())
+
+    d_m = generate_polish_name_declension("Mistrz X (Alias Y)", gender="MALE")
+    assert d_m["M"] == "Mistrz X (Alias Y)"
+    assert d_m["D"] == "Mistrza X (Alias Y)"
+    assert d_m["C"] == "Mistrzowi X (Alias Y)"
+    assert d_m["N"] == "Mistrzem X (Alias Y)"
+    assert d_m["Ms"] == "Mistrzu X (Alias Y)"
+    assert all(not paren_suffix_bad_re.search(v) for v in d_m.values())
+
+    # Leading/middle parenthesis never takes case suffix on ')'
+    d_lead = generate_polish_name_declension("(Alias) Mistrz", gender="MALE")
+    assert all(not paren_suffix_bad_re.search(v) for v in d_lead.values())
+
+    # 2. All prefixed masculine noble titles ending in -hrabia / -grabia (NEVER *hrabii)
+    for g in ("MALE", "UNKNOWN"):
+        d_w = generate_polish_name_declension("Wicehrabia Północy", gender=g)
+        assert d_w["M"] == "Wicehrabia Północy"
+        assert d_w["D"] == "Wicehrabiego Północy"
+        assert d_w["C"] == "Wicehrabiemu Północy"
+        assert d_w["B"] == "Wicehrabiego Północy"
+        assert d_w["N"] == "Wicehrabią Północy"
+        assert d_w["Ms"] == "Wicehrabim Północy"
+        assert d_w["W"] == "Wicehrabio Północy"
+
+        d_b = generate_polish_name_declension("Burgrabia Zamek", gender=g)
+        assert d_b["M"] == "Burgrabia Zamek"
+        assert d_b["D"] == "Burgrabiego Zamek"
+        assert d_b["C"] == "Burgrabiemu Zamek"
+        assert d_b["B"] == "Burgrabiego Zamek"
+        assert d_b["N"] == "Burgrabią Zamek"
+        assert d_b["Ms"] == "Burgrabim Zamek"
+        assert d_b["W"] == "Burgrabio Zamek"
+
+    d_land = generate_polish_name_declension("Landgrabia", gender="MALE")
+    assert d_land["D"] == "Landgrabiego" and d_land["C"] == "Landgrabiemu" and d_land["Ms"] == "Landgrabim"
+    d_pal = generate_polish_name_declension("Palatyn-hrabia", gender="MALE")
+    assert d_pal["D"] == "Palatyn-hrabiego" and d_pal["W"] == "Palatyn-hrabio"
+
+
+
 
 
 

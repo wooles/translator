@@ -3178,6 +3178,7 @@ KNOWN_HEAD_NOUN_DECLENSIONS = {
     "gubernator": {'M': 'Gubernator', 'D': 'Gubernatora', 'C': 'Gubernatorowi', 'B': 'Gubernatora', 'N': 'Gubernatorem', 'Ms': 'Gubernatorze', 'W': 'Gubernatorze'},
     "kanclerz": {'M': 'Kanclerz', 'D': 'Kanclerza', 'C': 'Kanclerzowi', 'B': 'Kanclerza', 'N': 'Kanclerzem', 'Ms': 'Kanclerzu', 'W': 'Kanclerzu'},
     "hrabia": {'M': 'Hrabia', 'D': 'Hrabiego', 'C': 'Hrabiemu', 'B': 'Hrabiego', 'N': 'Hrabią', 'Ms': 'Hrabim', 'W': 'Hrabio'},
+    "wicehrabia": {'M': 'Wicehrabia', 'D': 'Wicehrabiego', 'C': 'Wicehrabiemu', 'B': 'Wicehrabiego', 'N': 'Wicehrabią', 'Ms': 'Wicehrabim', 'W': 'Wicehrabio'},
     "hrabina": {'M': 'Hrabina', 'D': 'Hrabiny', 'C': 'Hrabinie', 'B': 'Hrabinę', 'N': 'Hrabiną', 'Ms': 'Hrabinie', 'W': 'Hrabino'},
     "margrabia": {'M': 'Margrabia', 'D': 'Margrabiego', 'C': 'Margrabiemu', 'B': 'Margrabiego', 'N': 'Margrabią', 'Ms': 'Margrabim', 'W': 'Margrabio'},
     "baron": {'M': 'Baron', 'D': 'Barona', 'C': 'Baronowi', 'B': 'Barona', 'N': 'Baronem', 'Ms': 'Baronie', 'W': 'Baronie'},
@@ -3623,6 +3624,21 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
             is_female = True
     if not n:
         return {}
+
+    # Standard 14.x-0m (F1): Balanced trailing parenthetical alias '(...)' —
+    # decline ONLY the main head/name and reattach '(...)' untouched (never append case endings after ')').
+    m_trailing_paren = re.match(r"^(.+?)\s*(\([^()]+\))$", n)
+    if m_trailing_paren:
+        main_part = m_trailing_paren.group(1).strip()
+        paren_suffix = m_trailing_paren.group(2).strip()
+        if main_part:
+            decl_main = generate_polish_name_declension(main_part, gender=gender)
+            if decl_main and decl_main.get("M"):
+                return {
+                    case: f"{decl_main.get(case, main_part)} {paren_suffix}"
+                    for case in ("M", "D", "C", "B", "N", "Ms", "W")
+                }
+
     if len(n) <= 1 or not any(c.isalpha() for c in n) or not is_valid_anthroponymic_phonotactics(n):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
@@ -3660,13 +3676,16 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         # B. Check for Noun + Genitive Attribute (Przydawka dopełniaczowa)
         # Noun + Genitive Attribute (Przydawka dopełniaczowa)
         first_lower = words[0].lower()
-        if (first_lower in KNOWN_HEAD_NOUNS or first_lower in KNOWN_HEAD_NOUN_DECLENSIONS) and len(words) >= 2 and not (len(words) == 2 and is_polish_adjective(words[1])):
+        is_hrabia_title = first_lower.endswith(("hrabia", "grabia"))
+        if (first_lower in KNOWN_HEAD_NOUNS or first_lower in KNOWN_HEAD_NOUN_DECLENSIONS or is_hrabia_title) and len(words) >= 2 and not (len(words) == 2 and is_polish_adjective(words[1])):
             if first_lower in KNOWN_HEAD_NOUN_DECLENSIONS:
                 is_cap = words[0][0].isupper()
                 head_decl = {
                     c: (v.capitalize() if is_cap else v.lower())
                     for c, v in KNOWN_HEAD_NOUN_DECLENSIONS[first_lower].items()
                 }
+            elif is_hrabia_title:
+                head_decl = generate_polish_name_declension(words[0], "MALE")
             else:
                 head_gender = "FEMALE" if (first_lower.endswith("a") or first_lower in ("pieczęć", "krew", "opowieść", "pieśń")) else (
                     "NEUTER" if first_lower.endswith(("o", "e")) else (
@@ -3748,6 +3767,8 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
 
         # D. Default multi-word: decline each word
         def _decline_sub_word(w):
+            if "(" in w or ")" in w:
+                return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
             if is_adjectival_oblique_token(w):
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
             if w.lower().endswith(("ów", "ow", "om", "ami", "ach")):
@@ -3805,9 +3826,19 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         if not stem:
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
-        # Phonological alternations in Polish (B2-2 full vowel-stem PWN paradigm):
-        # -V+ia (vowel + ia) -> single -i in D./C./Ms.; -C+ia (consonant + ia) -> -ii in D./C./Ms.
+        # Phonological alternations in Polish (B2-2 full vowel-stem PWN paradigm + 14.x-0m F1 -hrabia/-grabia):
+        # Masculine noble titles ending in -hrabia / -grabia take adjectival D/C/B/Ms (-iego/-iemu/-im), NEVER -ii.
         if stem.endswith("i"):
+            if n.lower().endswith(("hrabia", "grabia")):
+                return {
+                    "M": n,
+                    "D": stem[:-1] + "iego",
+                    "C": stem[:-1] + "iemu",
+                    "B": stem[:-1] + "iego",
+                    "N": stem + "ą",
+                    "Ms": stem[:-1] + "im",
+                    "W": stem + "o",
+                }
             d_c_ms = stem if (len(stem) >= 2 and stem[-2].lower() in "aeouy") else (stem + "i")
             return {
                 "M": n,
