@@ -4712,6 +4712,7 @@ def _should_capitalize_after_sentence_end(
     orig_en: Optional[str] = None,
     last_end_ms_by_track: Optional[Dict[str, int]] = None,
     last_ended_ellipsis_by_track: Optional[Dict[str, bool]] = None,
+    prev_speaker_on_track: Optional[str] = None,
 ) -> bool:
     """Determines whether a lowercase dialogue line follows a full sentence end, a >=3.5 s pause, or a post-ellipsis uppercase EN start."""
     if not curr_text or not isinstance(curr_text, str):
@@ -4724,13 +4725,15 @@ def _should_capitalize_after_sentence_end(
     en_vis = re.sub(r"^(?:[-–—\"'„”»(\[]\s*)+", "", en_vis).strip()
     en_starts_upper_new = bool(en_vis and en_vis[0].isupper() and not en_vis.startswith(("...", "…")))
     spk_low = (curr_speaker or "").strip().lower()
-    if (
-        spk_low
-        and spk_low not in _GENERIC_CONTINUITY_SPEAKERS
-        and curr_start_ms is not None
+    prev_spk_low = (prev_speaker_on_track or "").strip().lower()
+    is_named_spk = bool(spk_low and spk_low not in _GENERIC_CONTINUITY_SPEAKERS)
+    spk_has_history = bool(
+        is_named_spk
         and last_end_ms_by_speaker is not None
         and spk_low in last_end_ms_by_speaker
-    ):
+    )
+    is_speaker_change = bool(is_named_spk and prev_spk_low and prev_spk_low != spk_low)
+    if spk_has_history and curr_start_ms is not None:
         gap_ms = int(curr_start_ms) - int(last_end_ms_by_speaker[spk_low])
         if gap_ms >= 3500 and (en_starts_upper_new or not en_vis):
             return True
@@ -4741,8 +4744,10 @@ def _should_capitalize_after_sentence_end(
             and en_starts_upper_new
         ):
             return True
-    elif (
-        (not spk_low or spk_low in _GENERIC_CONTINUITY_SPEAKERS)
+    # B3-2 (S12): Also check track-level pause/ellipsis for generic/empty speakers,
+    # brand-new named speakers (first utterance in episode), and speaker changes on the same track.
+    if (
+        (not is_named_spk or not spk_has_history or is_speaker_change)
         and curr_start_ms is not None
         and last_end_ms_by_track is not None
         and curr_track in last_end_ms_by_track
@@ -4757,7 +4762,7 @@ def _should_capitalize_after_sentence_end(
             and en_starts_upper_new
         ):
             return True
-    if spk_low and spk_low not in _GENERIC_CONTINUITY_SPEAKERS:
+    if is_named_spk:
         if last_ended_by_speaker.get(spk_low) is False:
             return False
     return bool(last_ended_by_track.get(curr_track, False))
@@ -15613,6 +15618,7 @@ class MultimodalTranslator:
                     orig_en=orig_en_line,
                     last_end_ms_by_track=last_end_ms_by_track,
                     last_ended_ellipsis_by_track=last_ended_ellipsis_by_track,
+                    prev_speaker_on_track=prev_track_spk,
                 ):
                     clean_translated_text = _capitalize_leading_dialogue_char(clean_translated_text)
                 ended_flag = _is_full_sentence_end(clean_translated_text)

@@ -3071,6 +3071,90 @@ def test_b3_1_is_polish_adjective_foreign_and_romaji_names(tmp_path):
     assert bible_path.read_bytes() == raw_before
 
 
+def test_b3_2_capitalize_after_new_speaker_pause_and_ellipsis():
+    """B3-2 (S12): Capitalize lowercase dialogue for first-entry speakers and speaker switches after >=3.5 s pause or ellipsis."""
+    from translator import _should_capitalize_after_sentence_end
+
+    # 1. Brand-new named speaker entering after >= 3500 ms pause on the same track
+    assert _should_capitalize_after_sentence_end(
+        curr_text="o, wróciłeś.",
+        curr_speaker="HeroineBeta",
+        curr_track="bottom",
+        last_ended_by_track={"bottom": False},
+        last_ended_by_speaker={"heroalpha": False},
+        curr_start_ms=19040,
+        last_end_ms_by_speaker={"heroalpha": 3000},
+        last_ended_ellipsis_by_speaker={"heroalpha": False},
+        orig_en="Oh, you're home.",
+        last_end_ms_by_track={"bottom": 3000},
+        last_ended_ellipsis_by_track={"bottom": False},
+    ) is True
+
+    # 2. Brand-new named speaker entering after another speaker's ellipsis (0 ms gap, uppercase EN)
+    assert _should_capitalize_after_sentence_end(
+        curr_text="ruszamy do akcji!",
+        curr_speaker="HeroineBeta",
+        curr_track="bottom",
+        last_ended_by_track={"bottom": False},
+        last_ended_by_speaker={"heroalpha": False},
+        curr_start_ms=5000,
+        last_end_ms_by_speaker={"heroalpha": 5000},
+        last_ended_ellipsis_by_speaker={"heroalpha": True},
+        orig_en="Let's head out!",
+        last_end_ms_by_track={"bottom": 5000},
+        last_ended_ellipsis_by_track={"bottom": True},
+    ) is True
+
+    # 3. Speaker switch back to an earlier speaker after another speaker's ellipsis
+    assert _should_capitalize_after_sentence_end(
+        curr_text="szefie!",
+        curr_speaker="HeroAlpha",
+        curr_track="bottom",
+        last_ended_by_track={"bottom": False},
+        last_ended_by_speaker={"heroalpha": False, "heroinebeta": False},
+        curr_start_ms=5200,
+        last_end_ms_by_speaker={"heroalpha": 3000, "heroinebeta": 5200},
+        last_ended_ellipsis_by_speaker={"heroalpha": False, "heroinebeta": True},
+        orig_en="Mr. Manager!",
+        last_end_ms_by_track={"bottom": 5200},
+        last_ended_ellipsis_by_track={"bottom": True},
+        prev_speaker_on_track="HeroineBeta",
+    ) is True
+
+    # 4. Negative control: same speaker continuation after comma (< 1000 ms, lowercase EN) MUST stay False (0 FP)
+    assert _should_capitalize_after_sentence_end(
+        curr_text="że możemy dokończyć plan.",
+        curr_speaker="HeroAlpha",
+        curr_track="bottom",
+        last_ended_by_track={"bottom": False},
+        last_ended_by_speaker={"heroalpha": False},
+        curr_start_ms=2300,
+        last_end_ms_by_speaker={"heroalpha": 2000},
+        last_ended_ellipsis_by_speaker={"heroalpha": False},
+        orig_en="that we can finish the plan.",
+        last_end_ms_by_track={"bottom": 2000},
+        last_ended_ellipsis_by_track={"bottom": False},
+        prev_speaker_on_track="HeroAlpha",
+    ) is False
+
+    # 5. Negative control: speaker switch with lowercase EN continuation after short ellipsis stays False
+    assert _should_capitalize_after_sentence_end(
+        curr_text="i tak to się skończyło.",
+        curr_speaker="HeroAlpha",
+        curr_track="bottom",
+        last_ended_by_track={"bottom": False},
+        last_ended_by_speaker={"heroalpha": False, "heroinebeta": False},
+        curr_start_ms=5400,
+        last_end_ms_by_speaker={"heroalpha": 3000, "heroinebeta": 5200},
+        last_ended_ellipsis_by_speaker={"heroalpha": False, "heroinebeta": True},
+        orig_en="and that's how it ended.",
+        last_end_ms_by_track={"bottom": 5200},
+        last_ended_ellipsis_by_track={"bottom": True},
+        prev_speaker_on_track="HeroineBeta",
+    ) is False
+
+
+
 
 
 
