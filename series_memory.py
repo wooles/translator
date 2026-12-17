@@ -1633,7 +1633,8 @@ INHERENT_FEMALE_NOUNS = {
     "praktykantka", "asystentka", "nauczycielka", "bakałarzowa", "pedagożka", "lektorka", "korepetytorka", "instruktorka",
     "mentorka", "mistrzyni", "przewodniczka", "lekarka", "medyczka", "felczerka", "chirurżka", "internistka", "okulistka",
     "pediatrka", "psychiatra", "psycholożka", "terapeutka", "aptekarka", "farmaceutka", "uzdrowicielka", "znachorka",
-    "sanitariuszka", "pielęgniarka", "siostra miłosierdzia", "salowa", "ratowniczka", "pacjentka", "chora", "ranna", "ozdrowieńcza"
+    "sanitariuszka", "pielęgniarka", "siostra miłosierdzia", "salowa", "ratowniczka", "pacjentka", "chora", "ranna", "ozdrowieńcza",
+    "apostołka", "dwórka", "służka", "dama dworu", "podwładna", "sojuszniczka", "przyjaciółka", "koleżanka", "rywalka", "towarzyszka",
 }
 
 FANSUB_MALE_ROLES: Set[str] = _ONOMASTIC_LEXICON.get("fansub_male_roles", set())
@@ -3606,6 +3607,181 @@ def is_prepositional_non_verb_lem(text: str, match_start: int) -> bool:
         return False
     prefix = text[:match_start].replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
     return bool(_PREP_BEFORE_LEM_NOUN_RE.search(prefix))
+
+
+_CORRUPT_DECLENSION_PATTERNS: Tuple[Tuple[str, re.Pattern], ...] = (
+    ("P1_DECL_PALATAL_APOSTROPHE", re.compile(r"'(?:cie|dzie|tzie)\b", re.IGNORECASE)),
+    ("P1_DECL_PAREN_SUFFIX", re.compile(r"\)[a-ząćęłńóśźż]+", re.IGNORECASE)),
+    (
+        "P1_DECL_CORRUPT_MORPH",
+        re.compile(
+            r"(?:eej\b|ń[aeo]|ńie|ńowi|ńem|e'a\b|e'owi\b|e'em\b|'em'em|Promienii|\b(?:wice|mar|land|bur)?(?:hrabii|grabii)\b)",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_NEUTRAL_EPICENE_ROLE_EXCLUSIONS: Set[str] = {
+    "sędzia", "psychiatra", "widmo", "zjawa", "zbieg", "sierota",
+    "maga", "arcymaga", "sukub", "marynarka", "sapera", "starowina",
+    "chora", "ranna",
+}
+
+_REL_ZWROT_FEMALE_RE = re.compile(
+    r"\b(?:moja\s+pani|pani|panienko|panienka|panno|panna|królowo|księżniczko|cesarzowo|"
+    r"księżno|hrabino|wicehrabino|baronowo|margrabino|markizo|mistrzyni|władczyni|bogini|"
+    r"kapłanko|siostro|siostrzyczko|mamo|matko|mamusi|babciu|babko|ciociu|ciotko|córko|"
+    r"córeczko|kuzynko|dziewczynko|dziewczyno|dziewko|wiedźmo|czarownico|damo|milady|madame|"
+    r"lady|miss|mrs|małżonko|żono|narzeczono|przyjaciółko|koleżanko|szefowo|dyrektorko|"
+    r"nauczycielko|doktorko|profesorko|służko|pokojówko|apostołko)\b",
+    re.IGNORECASE,
+)
+
+_REL_ZWROT_MALE_RE = re.compile(
+    r"\b(?:mój\s+panie|panie|pan|królu|książę|królewiczu|cesarzu|hrabio|wicehrabio|baronie|"
+    r"margrabio|markizie|lordzie|mistrzu|władco|dowódco|kapitanie|generale|komendancie|"
+    r"bracie|braciszku|ojcze|tato|tatusiu|dziadku|wujku|wuju|stryju|synu|synku|kuzynie|"
+    r"chłopcze|chłopaku|mężczyzno|rycerzu|kapłanie|czarodzieju|trenerze|doktorze|profesorze|"
+    r"szefie|dyrektorze|kierowniku|nauczycielu|przyjacielu|kolego|mężu|narzeczony|sir|mister)\b",
+    re.IGNORECASE,
+)
+
+_REL_ROLE_FEMALE_OBLIQUE_RE = re.compile(
+    r"\b(?:matk[aięą]|matce|mam[ayęąie]|siostr[ayęą]|siostrze|córk[aięą]|córce|cioci[aięą]?|"
+    r"kuzynk[aięą]|kuzynce|babci[aięą]?|królow(?:a|ej|ą)|księżniczk[aięą]|księżniczce|"
+    r"cesarzow(?:a|ej|ą)|hrabin[ayęąie]|szlachciank[aięą]|szlachciance|apostołk[aięą]|apostołce|"
+    r"dam[ayęą]\s+dworu|damie\s+dworu|dwórk[aięą]|dwórce|służk[aięą]|służce|służąc(?:a|ej|ą)|"
+    r"pokojówk[aięą]|pokojówce|kapłank[aięą]|kapłance|wojowniczk[aięą]|bohaterk[aięą]|"
+    r"podwładn(?:a|ej|ą)|nauczycielk[aięą]|uczennic[ayęą]|sojuszniczk[aięą]|przyjaciółk[aięą]|"
+    r"koleżank[aięą]|żon[ayęąie]|narzeczon(?:a|ej|ą)|dziewczyn[ayęąie]|kobiet[ayęą]|kobiece|pani(?:ą)?)\b",
+    re.IGNORECASE,
+)
+
+_REL_ROLE_MALE_OBLIQUE_RE = re.compile(
+    r"\b(?:ojc[au]|ojcem|tat[ayęą]|brat[au]|bratem|syn[au]|synem|kuzyn[au]|kuzynem|"
+    r"wujk[au]|wujkiem|dziadk[au]|dziadkiem|król[au]|królem|księci[au]|księciem|"
+    r"cesarz[au]|cesarzem|hrabi(?:a|ego|emu|ą)|wicehrabi(?:a|ego|emu|ą)|margrabi(?:a|ego|emu|ą)|"
+    r"szlachcic[au]|szlachcicem|mężczyzn[ayęą]|chłopak[au]|chłopiec|chłopc[au]|"
+    r"mistrz[au]|dowódc[yęą]|kapitan[au]|rycerz[au]|wojownik[au]|bohater[au]|"
+    r"podwładn(?:y|ego|emu|ym)|uczni[au]|trener[au]|koleg[iiaęą]|przyjaciel[au]|"
+    r"męż[au]|mężem|narzeczon(?:y|ego|emu|ym)|apostoł[au]|pana|panu|panem|pan)\b",
+    re.IGNORECASE,
+)
+
+
+_PAREN_TECH_QUALIFIERS: Set[str] = {
+    "off", "offscreen", "fb", "flashback", "voice", "radio", "phone", "narrator",
+    "sign", "sfx", "m", "f", "male", "female", "thought", "thoughts", "internal",
+    "young", "child", "past", "future", "i", "o", "os", "bg", "tv", "pa",
+}
+
+
+def _is_balanced_paren_alias_key(key: str) -> bool:
+    """Returns True for legitimate character keys with a short trailing parenthetical alias '(...)'."""
+    if not key or not isinstance(key, str):
+        return False
+    m_pk = re.match(r"^(.+?)\s*\(([^()]+)\)$", key.strip())
+    if not m_pk:
+        return False
+    head = m_pk.group(1).strip()
+    inner = m_pk.group(2).strip()
+    if not head or not inner:
+        return False
+    if len(inner.split()) > 5 or any(ch in inner for ch in ";:!?\"”„«»\n\r"):
+        return False
+    if inner.lower() in _PAREN_TECH_QUALIFIERS:
+        return False
+    return (
+        not is_sign_entity(head)
+        and not is_complex_description(head)
+        and is_valid_anthroponymic_phonotactics(head)
+    )
+
+
+def _has_corrupt_declension(
+    decl_k: str,
+    decl_cases: Dict[str, Any],
+    resolved_gender: str = "UNKNOWN",
+) -> bool:
+    """14.x-0m F2: Full-domain detector for corrupt Polish declension paradigms."""
+    if not isinstance(decl_cases, dict):
+        return False
+    for case_k in ("D", "C", "B", "N", "Ms", "W"):
+        case_str = str(decl_cases.get(case_k, "") or "")
+        if not case_str:
+            continue
+        for _, pat in _CORRUPT_DECLENSION_PATTERNS:
+            if pat.search(case_str):
+                return True
+
+    g_up = str(resolved_gender or decl_cases.get("gender") or "").upper()
+    if (
+        g_up == "FEMALE"
+        and len(decl_k.split()) == 1
+        and not decl_k.endswith(("a", "A"))
+        and decl_k.lower() not in KNOWN_HEAD_NOUN_DECLENSIONS
+    ):
+        for case_k in ("D", "C", "B", "N", "Ms"):
+            if case_k in decl_cases and str(decl_cases.get(case_k, "")) != decl_k:
+                return True
+    return False
+
+
+def infer_relation_addressee_gender_from_description(desc_val: str) -> Optional[str]:
+    """
+    14.x-0m F3/F4 SSOT: Infers unambiguous addressee gender ('FEMALE' or 'MALE') from
+    the direct 'Zwrot: ...' form and/or the addressee side of '(... -> <role>)' or '(<role> do <role>)'.
+    Returns None when evidence is absent or mixed (Pure Positive Domain).
+    """
+    if not desc_val or not isinstance(desc_val, str):
+        return None
+    fem_cues = 0
+    male_cues = 0
+
+    # 1. Inspect direct address form in Zwrot: '...' (or before '(' / '[')
+    m_zw = re.search(r"Zwrot:\s*(?:'([^']+)'|\"([^\"]+)\"|([^\(\[\n]+))", desc_val, re.IGNORECASE)
+    if m_zw:
+        zw_raw = (m_zw.group(1) or m_zw.group(2) or m_zw.group(3) or "").strip()
+        # Strip neutral 'pan/pani' or 'pani/pan' register templates so they never false-trigger gender
+        zw_clean = re.sub(r"\b(?:pan\s*/\s*pani|pani\s*/\s*pan)\b", "", zw_raw, flags=re.IGNORECASE)
+        if _REL_ZWROT_FEMALE_RE.search(zw_clean):
+            fem_cues += 1
+        if _REL_ZWROT_MALE_RE.search(zw_clean):
+            male_cues += 1
+
+    # 2. Inspect addressee role after '->' / '→' or ' do ' inside parenthetical role description
+    # Strip bracketed metadata '[...]' first so '[MĘŻCZYZNA (Adresat)...]' is excluded
+    desc_no_brackets = re.sub(r"\[[^\]]*\]", "", desc_val)
+    for paren_inner in re.findall(r"\(([^()]+)\)", desc_no_brackets):
+        role_side = ""
+        if "->" in paren_inner:
+            role_side = paren_inner.split("->")[-1].strip()
+        elif "→" in paren_inner:
+            role_side = paren_inner.split("→")[-1].strip()
+        elif re.search(r"\bdo\s+", paren_inner, re.IGNORECASE):
+            role_side = re.split(r"\bdo\s+", paren_inner, maxsplit=1, flags=re.IGNORECASE)[-1].strip()
+        if not role_side:
+            continue
+        role_low = role_side.lower()
+        role_tokens = set(re.findall(r"[a-ząćęłńóśźż]+", role_low))
+        fem_hit = bool(_REL_ROLE_FEMALE_OBLIQUE_RE.search(role_low)) or any(
+            (tok in INHERENT_FEMALE_NOUNS and tok not in _NEUTRAL_EPICENE_ROLE_EXCLUSIONS)
+            for tok in role_tokens
+        )
+        male_hit = bool(_REL_ROLE_MALE_OBLIQUE_RE.search(role_low)) or any(
+            (tok in INHERENT_MALE_NOUNS and tok not in _NEUTRAL_EPICENE_ROLE_EXCLUSIONS)
+            for tok in role_tokens
+        )
+        if fem_hit and not male_hit:
+            fem_cues += 1
+        elif male_hit and not fem_hit:
+            male_cues += 1
+
+    if fem_cues > 0 and male_cues == 0:
+        return "FEMALE"
+    if male_cues > 0 and fem_cues == 0:
+        return "MALE"
+    return None
 
 
 def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[str, str]:
@@ -8423,14 +8599,17 @@ class SeriesBible:
             # Budowa globalnego indeksu aliasów O(1) w SeriesBible (z priorytetyzacją P0/verified)
             self._rebuild_actor_aliases_index()
 
-            # Czyszczenie wpisów będących złożonymi deskrypcjami z declensions
+            # Czyszczenie wpisów będących złożonymi deskrypcjami z declensions (z ochroną kluczy aliasowych '(...)')
             if "declensions" in self.data and isinstance(self.data["declensions"], dict):
                 for d_k in list(self.data["declensions"].keys()):
+                    if _is_balanced_paren_alias_key(d_k):
+                        continue
                     if is_sign_entity(d_k) or is_generic_actor_or_category(d_k) or is_complex_description(d_k) or not is_valid_anthroponymic_phonotactics(d_k):
                         del self.data["declensions"][d_k]
 
             # -------------------------------------------------------------
             # e) Synchronizacja płci postaci i adresatów w relations z rekordami P0 (Standard 9.2, Zmiana 5)
+            # oraz 14.x-0m F3 RAM-only auto-leczenie jawnych sprzeczności znacznika adresata z opisem/zwrotem
             # -------------------------------------------------------------
             for rel_dict_name in ("relations", "relationships"):
                 if rel_dict_name in self.data and isinstance(self.data[rel_dict_name], dict):
@@ -8447,59 +8626,115 @@ class SeriesBible:
                                     target_char = ch_name
                                     break
 
+                        ch_entry = None
                         if target_char:
                             ch_entry = self.data.get("characters", {}).get(target_char)
                             if not ch_entry:
                                 ch_entry = self.get_character(target_char)
-                            if ch_entry and isinstance(ch_entry, dict):
-                                is_ver = bool(ch_entry.get("has_verified_gender", False) or ch_entry.get("priority") == "P0")
-                                p0_g = str(ch_entry.get("gender", "")).upper()
-                                if is_ver and p0_g in ("FEMALE", "MALE"):
-                                    if p0_g == "FEMALE":
-                                        new_desc = re.sub(
-                                            r"\[MĘŻCZYZNA\s+\(Adresat[^\]]*\]",
-                                            "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
-                                            desc_val,
-                                            flags=re.IGNORECASE
-                                        )
-                                        if new_desc != desc_val:
-                                            if isinstance(rel_desc, dict):
-                                                rel_desc["description"] = new_desc
-                                            else:
-                                                self.data[rel_dict_name][rel_k] = new_desc
-                                    elif p0_g == "MALE":
-                                        new_desc = re.sub(
-                                            r"\[KOBIETA\s+\(Adresat[^\]]*\]",
-                                            "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-                                            desc_val,
-                                            flags=re.IGNORECASE
-                                        )
-                                        if new_desc != desc_val:
-                                            if isinstance(rel_desc, dict):
-                                                rel_desc["description"] = new_desc
-                                            else:
-                                                self.data[rel_dict_name][rel_k] = new_desc
+
+                        is_auto_from_rel = bool(
+                            isinstance(ch_entry, dict)
+                            and "wyodrębniono z relacji serii" in str(ch_entry.get("description", "")).lower()
+                        )
+                        if ch_entry and isinstance(ch_entry, dict) and not is_auto_from_rel:
+                            is_ver = bool(ch_entry.get("has_verified_gender", False) or ch_entry.get("priority") == "P0")
+                            p0_g = str(ch_entry.get("gender", "")).upper()
+                            if is_ver and p0_g in ("FEMALE", "MALE"):
+                                if p0_g == "FEMALE":
+                                    new_desc = re.sub(
+                                        r"\[MĘŻCZYZNA\s+\(Adresat[^\]]*\]",
+                                        "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+                                        desc_val,
+                                        flags=re.IGNORECASE
+                                    )
+                                    if new_desc != desc_val:
+                                        desc_val = new_desc
+                                        if isinstance(rel_desc, dict):
+                                            rel_desc["description"] = new_desc
+                                        else:
+                                            self.data[rel_dict_name][rel_k] = new_desc
+                                elif p0_g == "MALE":
+                                    new_desc = re.sub(
+                                        r"\[KOBIETA\s+\(Adresat[^\]]*\]",
+                                        "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+                                        desc_val,
+                                        flags=re.IGNORECASE
+                                    )
+                                    if new_desc != desc_val:
+                                        desc_val = new_desc
+                                        if isinstance(rel_desc, dict):
+                                            rel_desc["description"] = new_desc
+                                        else:
+                                            self.data[rel_dict_name][rel_k] = new_desc
+
+                        # 14.x-0m F3: RAM-only auto-healing of explicit addressee tag vs Zwrot / (-> role) contradictions
+                        tag_g = None
+                        if re.search(r"\[MĘŻCZYZNA\s+\(Adresat[^\]]*\]", desc_val, re.IGNORECASE):
+                            tag_g = "MALE"
+                        elif re.search(r"\[KOBIETA\s+\(Adresat[^\]]*\]", desc_val, re.IGNORECASE):
+                            tag_g = "FEMALE"
+                        inferred_rel_g = infer_relation_addressee_gender_from_description(desc_val)
+                        if tag_g and inferred_rel_g and tag_g != inferred_rel_g:
+                            ch_conf = float(ch_entry.get("confidence", 0.0) or 0.0) if isinstance(ch_entry, dict) else 0.0
+                            ch_ver = bool(ch_entry.get("has_verified_gender", False)) if isinstance(ch_entry, dict) else False
+                            ch_g_cur = str(ch_entry.get("gender", "")).upper() if isinstance(ch_entry, dict) else ""
+                            can_heal_rel = (
+                                ch_entry is None
+                                or is_auto_from_rel
+                                or not ch_ver
+                                or ch_conf < 0.90
+                                or ch_g_cur == inferred_rel_g
+                            )
+                            if can_heal_rel:
+                                if inferred_rel_g == "FEMALE":
+                                    healed_desc = re.sub(
+                                        r"\[MĘŻCZYZNA\s+\(Adresat[^\]]*\]",
+                                        "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+                                        desc_val,
+                                        flags=re.IGNORECASE,
+                                    )
+                                else:
+                                    healed_desc = re.sub(
+                                        r"\[KOBIETA\s+\(Adresat[^\]]*\]",
+                                        "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+                                        desc_val,
+                                        flags=re.IGNORECASE,
+                                    )
+                                if healed_desc != desc_val:
+                                    if isinstance(rel_desc, dict):
+                                        rel_desc["description"] = healed_desc
+                                    else:
+                                        self.data[rel_dict_name][rel_k] = healed_desc
+                                    if is_auto_from_rel and isinstance(ch_entry, dict) and ch_g_cur != inferred_rel_g:
+                                        ch_entry["gender"] = inferred_rel_g
+                                        ch_entry["grammatical_gender"] = "FEMININE" if inferred_rel_g == "FEMALE" else "MASCULINE"
+                                    logger.warning(
+                                        "[SeriesBible RAM Auto-Heal F3] Relacja '%s': naprawiono znacznik adresata %s -> %s na podstawie opisu/zwrotu.",
+                                        rel_k,
+                                        tag_g,
+                                        inferred_rel_g,
+                                    )
 
             # 4. Spójność relacji T/V i reżimu formalnego (Operacja 2C.5, R3.1)
             self._validate_relation_entry_consistency()
 
-            # 5. Sanitacja i regeneracja paradygmatów odmiany w RAM (Standard 9.5, 2C.4, R3.1)
+            # 5. Sanitacja i pełnodziedzinowa regeneracja paradygmatów odmiany w RAM (Standard 9.5 + 14.x-0m F2/F3)
             decl_dict = self.data.get("declensions", {})
             if isinstance(decl_dict, dict):
-                corrupt_indicators = ("ńa", "ńowi", "ńem", "ńie", "e'a", "e'owi", "e'em", "Promienii")
+                chars_lookup = self.data.get("characters", {}) if isinstance(self.data.get("characters"), dict) else {}
                 for decl_k, decl_cases in list(decl_dict.items()):
                     if isinstance(decl_cases, dict):
-                        has_corrupt = False
-                        for case_k in ("D", "C", "B", "N", "Ms", "W"):
-                            case_str = str(decl_cases.get(case_k, ""))
-                            if any(ind in case_str for ind in corrupt_indicators):
-                                has_corrupt = True
-                                break
-                        if has_corrupt:
-                            ch_entry = self.get_character(decl_k)
-                            g = ch_entry.get("gender", "UNKNOWN") if isinstance(ch_entry, dict) else "UNKNOWN"
+                        ch_entry = chars_lookup.get(decl_k) or self.get_character(decl_k)
+                        ch_g = str(ch_entry.get("gender", "")).upper() if isinstance(ch_entry, dict) else ""
+                        decl_g = str(decl_cases.get("gender", "")).upper()
+                        g = ch_g if ch_g in ("MALE", "FEMALE") else (decl_g if decl_g in ("MALE", "FEMALE") else "UNKNOWN")
+                        if _has_corrupt_declension(decl_k, decl_cases, resolved_gender=g):
                             regenerated = generate_polish_name_declension(decl_k, gender=g)
                             if regenerated and regenerated.get("M"):
+                                if g in ("MALE", "FEMALE"):
+                                    regenerated["gender"] = g
+                                elif decl_g:
+                                    regenerated["gender"] = decl_g
                                 decl_dict[decl_k] = regenerated
 
             # 6. Automatyczne odmrażanie zamrożonych mianowników męskich P0 (Standard 9.6, 2C.4)

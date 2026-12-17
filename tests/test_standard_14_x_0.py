@@ -2467,6 +2467,160 @@ def test_14x0m_f1_parenthetical_keys_and_hrabia_titles_declension():
     assert d_pal["D"] == "Palatyn-hrabiego" and d_pal["W"] == "Palatyn-hrabio"
 
 
+def test_14x0m_f2_f3_corrupt_declensions_and_relation_ram_auto_heal(tmp_path):
+    """14.x-0m F2+F3: Full-domain corrupt declension detection and RAM-only auto-healing on SeriesBible.load()."""
+    import json
+    from series_memory import SeriesBible
+
+    bible_payload = {
+        "anime_title": "TestSeriesF2F3",
+        "characters": {
+            "Jan White": {
+                "gender": "MALE",
+                "grammatical_gender": "MASCULINE",
+                "has_verified_gender": True,
+                "confidence": 0.99,
+                "priority": "P0",
+                "description": "Główny bohater",
+                "aliases": ["Jan White"],
+            },
+            "Alder (Cień)": {
+                "gender": "MALE",
+                "grammatical_gender": "MASCULINE",
+                "has_verified_gender": True,
+                "confidence": 0.99,
+                "priority": "P0",
+                "description": "Ukryta tożsamość",
+                "aliases": ["Alder (Cień)"],
+            },
+            "Wicehrabia X": {
+                "gender": "MALE",
+                "grammatical_gender": "MASCULINE",
+                "has_verified_gender": True,
+                "confidence": 0.99,
+                "priority": "P0",
+                "description": "Arystokrata",
+                "aliases": ["Wicehrabia X"],
+            },
+            "Nori": {
+                "gender": "FEMALE",
+                "grammatical_gender": "FEMININE",
+                "has_verified_gender": True,
+                "confidence": 0.99,
+                "priority": "P0",
+                "description": "Młoda uczennica",
+                "aliases": ["Nori"],
+            },
+            "DamaAlfa": {
+                "gender": "MALE",
+                "grammatical_gender": "MASCULINE",
+                "has_verified_gender": False,
+                "confidence": 0.55,
+                "priority": "P2",
+                "description": "Postać (wyodrębniono z relacji serii)",
+                "aliases": ["DamaAlfa"],
+            },
+        },
+        "relations": {
+            "Sługa -> DamaAlfa": (
+                "Zwrot: 'Moja Pani' (sługa -> szlachcianka) "
+                "[MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+            ),
+        },
+        "declensions": {
+            "Jan White": {
+                "M": "Jan White",
+                "D": "Jana White'a",
+                "C": "Janowi White'owi",
+                "B": "Jana White'a",
+                "N": "Janem White'em",
+                "Ms": "Jan White'cie",
+                "W": "Jan White",
+                "gender": "MALE",
+            },
+            "Alder (Cień)": {
+                "M": "Alder (Cień)",
+                "D": "Aldera (Cień)a",
+                "C": "Alderowi (Cień)owi",
+                "B": "Aldera (Cień)a",
+                "N": "Alderem (Cień)em",
+                "Ms": "Alderze (Cień)ie",
+                "W": "Alderze (Cień)ie",
+                "gender": "MALE",
+            },
+            "Mira (Alias)": {
+                "M": "Mira (Alias)",
+                "D": "Mira (Alias)a",
+                "C": "Mira (Alias)owi",
+                "B": "Mira (Alias)a",
+                "N": "Mira (Alias)em",
+                "Ms": "Mira (Alias)ie",
+                "W": "Mira (Alias)",
+                "gender": "FEMALE",
+            },
+            "Wicehrabia X": {
+                "M": "Wicehrabia X",
+                "D": "Wicehrabii X",
+                "C": "Wicehrabii X",
+                "B": "Wicehrabię X",
+                "N": "Wicehrabią X",
+                "Ms": "Wicehrabii X",
+                "W": "Wicehrabio X",
+                "gender": "MALE",
+            },
+            "Nori": {
+                "M": "Nori",
+                "D": "Norię",
+                "C": "Nori",
+                "B": "Norię",
+                "N": "Norią",
+                "Ms": "Nori",
+                "W": "Nori",
+                "gender": "FEMALE",
+            },
+        },
+    }
+
+    bible_file = tmp_path / "TestSeriesF2F3_bible.json"
+    bible_file.write_text(json.dumps(bible_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    raw_before = bible_file.read_bytes()
+
+    bible = SeriesBible("TestSeriesF2F3", storage_dir=tmp_path)
+    decls = bible.data["declensions"]
+
+    # All 4 corrupt declensions auto-healed in RAM with gender preserved
+    assert "Whicie" in decls["Jan White"]["Ms"] and "'cie" not in decls["Jan White"]["Ms"]
+    assert decls["Jan White"].get("gender") == "MALE"
+
+    # Both parenthetical keys healed without any ')a'/')owi'/')em' suffix remaining in RAM
+    assert "Mira" in decls
+    assert all(")" not in str(v) for k_c, v in decls["Mira"].items() if k_c != "gender")
+    assert decls["Mira"]["D"] == "Miry"
+    assert decls["Mira"].get("gender") == "FEMALE"
+
+    assert "Alder" in decls
+    assert all(")" not in str(v) for k_c, v in decls["Alder"].items() if k_c != "gender")
+    assert decls["Alder"]["D"] == "Aldera"
+    assert decls["Alder"].get("gender") == "MALE"
+
+    assert decls["Wicehrabia X"]["D"] == "Wicehrabiego X"
+    assert "Wicehrabii" not in decls["Wicehrabia X"]["D"]
+    assert decls["Wicehrabia X"].get("gender") == "MALE"
+
+    assert decls["Nori"]["D"] == "Nori"
+    assert decls["Nori"].get("gender") == "FEMALE"
+
+    # Relation contradiction healed in RAM
+    rel_healed = bible.data["relations"]["Sługa -> DamaAlfa"]
+    assert "[KOBIETA (Adresat)" in rel_healed
+    assert "[MĘŻCZYZNA (Adresat)" not in rel_healed
+    assert bible.data["characters"]["DamaAlfa"]["gender"] == "FEMALE"
+
+    # Strict Zero-Cosmetic invariant: 0 bytes modified on disk
+    assert bible_file.read_bytes() == raw_before
+
+
+
 
 
 
