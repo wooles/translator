@@ -1893,11 +1893,11 @@ def test_b2_6_punctuation_lexical_and_preposition_fixes():
     ):
         assert sanitize_lexical_text(s) == s
 
-    # 3. TYPO_NORMALIZATIONS & sanitize_closed_idioms_and_prepositions
-    assert sanitize_lexical_text("Witaj z powrotem, braciszku!") == "Witaj, braciszku!"
-    assert sanitize_lexical_text("Szefie, witaj z powrotem.") == "Szefie, witaj!"
-    assert sanitize_lexical_text("Witaj z powrotem w domu") == "Witaj! w domu"
-    assert sanitize_lexical_text("Witajcie z powrotem, drużyno!") == "Witajcie, drużyno!"
+    # 3. TYPO_NORMALIZATIONS & sanitize_closed_idioms_and_prepositions (Z16-amendment #16: 'Witaj z powrotem' preserved)
+    assert sanitize_lexical_text("Witaj z powrotem, braciszku!") == "Witaj z powrotem, braciszku!"
+    assert sanitize_lexical_text("Szefie, witaj z powrotem.") == "Szefie, witaj z powrotem."
+    assert sanitize_lexical_text("Witaj z powrotem w domu") == "Witaj z powrotem w domu"
+    assert sanitize_lexical_text("Witajcie z powrotem, drużyno!") == "Witajcie z powrotem, drużyno!"
     assert sanitize_lexical_text("Ale żenada!") == "Ale żenada!"
     assert sanitize_lexical_text("Żenada.") == "Żenada."
     assert sanitize_lexical_text("On wyleciał ze szkoły rok temu.") == "On wyleciał ze szkoły rok temu."
@@ -2253,6 +2253,162 @@ def test_b2_10_audit_e1_gate_calibration_all_six_rules(tmp_path: Path):
 
     res_1n = gate.evaluate_episode_e1(ev_jsonl, pl_ass, en_ass)
     assert not any(f["code"] == "SIGN_OVER_TRUNCATION" for f in res_1n["amber_flags"])
+
+
+def test_z16_amendment_16_avt_linter_and_somatic_safety():
+    """Z16-amendment #16: AVTLinter FIXED_REPLACEMENTS, ablative guard, Phase 7/sign idempotence, somatic & typo safety."""
+    import re
+    import pysubs2
+    from avt_linter import AVTLinter, EpisodeQualityGate, strip_false_ablative_instrumental
+    from series_memory import (
+        sanitize_lexical_text,
+        sanitize_pronominal_somatic_possession,
+        sanitize_closed_idioms_and_prepositions,
+    )
+    from translator import sanitize_sub_text
+    from tools.corpus_litmus_audit import SignPipelineProbe
+
+    def _run_fixed_replacements(text: str) -> str:
+        cur = text
+        for item in AVTLinter.FIXED_REPLACEMENTS:
+            if re.search(item[0], cur):
+                cur = re.sub(item[0], item[1], cur)
+        return cur
+
+    # 1. Commit 1: FIXED_REPLACEMENTS safety, punctuation, casing, and 100% idempotence
+    fr_cases = [
+        ("Pan Nowak przyszedł na spotkanie.", "Pan Nowak przyszedł na spotkanie."),
+        ("Pani Kowalska czeka na raport.", "Pani Kowalska czeka na raport."),
+        ("Zapytał pana Zielińskiego o drogę.", "Zapytał pana Zielińskiego o drogę."),
+        ('Powiedział "dziękuję" i wyszedł.', 'Powiedział "dziękuję" i wyszedł.'),
+        ('Słowo "Pokój" oznacza ciszę.', 'Słowo "Pokój" oznacza ciszę.'),
+        ("To nie wydaje się być prawdą.", "To nie wydaje się prawdą."),
+        ("Wydaje się być bardzo zmęczony.", "Wydaje się bardzo zmęczony."),
+        ("Nie ma wątpliwości, że wygramy.", "Bez wątpienia wygramy."),
+        ("To nie ma wątpliwości, że zadziała.", "To bez wątpienia zadziała."),
+        ("To boli! Boli!", "Ała! Boli!"),
+        ("T-To boli!", "T-To boli!"),
+        ("C-Co masz na myśli?", "C-Co masz na myśli?"),
+        ("Co masz na myśli?", "O co ci chodzi?"),
+        ("Powinna pani sama obejrzeć ten pokój.", "Powinna pani sama obejrzeć ten pokój."),
+        ("Jest tu pani sama?", "Jest tu pani sama?"),
+        ("Życzę wam dobrej nocy.", "Życzę wam dobrej nocy."),
+        ("Życzę ci dobrej nocy.", "Życzę ci dobrej nocy."),
+        ("Dobrej nocy.", "Dobranoc."),
+        ("Oto jest Babilon.", "Oto jest Babilon."),
+        ("Oto jest pytanie.", "Oto jest pytanie."),
+        ("Oto jest.", "Proszę."),
+        ("Dobre pytanie.", "Trudno powiedzieć."),
+        ("Dobre pytanie...", "Trudno powiedzieć..."),
+        ("C-C-Czekaj!", "Czekaj!"),
+        ("Co?????", "Co?"),
+        (r"{\fnArial???}Co???", r"{\fnArial???}Co?"),
+        ("Alfa Alfa", "Alfa Alfa"),
+        ("w prowincji prowincji Alfa", "w prowincji Alfa"),
+        ("zamek zamek zamek Alfa", "zamek Alfa"),
+        ("Witaj z powrotem!", "Witaj z powrotem!"),
+        ("Nie ma mowy, żebyś poszedł.", "Nie ma mowy, żebyś poszedł."),
+        ("Mówię poważnie.", "Mówię poważnie."),
+        ("Stul pysk!", "Stul pysk!"),
+        ("Zrobiłem to dla zabicia czasu.", "Zrobiłem to dla zabicia czasu."),
+        ("Bez jaj!", "Bez jaj!"),
+        ("Czyż nie?", "Czyż nie?"),
+        ("Oj tam, nic się nie stało.", "Oj tam, nic się nie stało."),
+    ]
+    for raw, exp in fr_cases:
+        out1 = _run_fixed_replacements(raw)
+        out2 = _run_fixed_replacements(out1)
+        assert out1 == exp, f"FIXED_REPLACEMENTS mismatch: {raw!r} -> {out1!r} != {exp!r}"
+        assert out2 == out1, f"FIXED_REPLACEMENTS non-idempotent: {raw!r} -> {out1!r} -> {out2!r}"
+
+    # 2. Commit 1: strip_false_ablative_instrumental case-sensitive proper-noun guard
+    for neg in (
+        "Uciekła z chłopakiem.",
+        "Wrócił z powrotem.",
+        "Chcieli uciec ze złotem.",
+        "Wrócić z księciem na dwór.",
+        "Przybył z wojskiem o świcie.",
+    ):
+        res_neg, _ = strip_false_ablative_instrumental(neg)
+        assert res_neg == neg, f"Ablative mutated common noun: {neg!r} -> {res_neg!r}"
+    res_pos, _ = strip_false_ablative_instrumental("Pochodzi z Belgradem.")
+    assert res_pos == "Pochodzi z Belgrad."
+
+    # 3. Commit 2: Phase 7 hygiene idempotence, \N<vowel> guard, empty source_en guard, and sign chain idempotence
+    assert sanitize_sub_text(r"{\i1}Tekst{\i0}\Nale potem", is_ass=True) == r"{\i1}Tekst{\i0}\Nale potem"
+    assert sanitize_sub_text(r"{\i1}\Nie mam pojęcia.{\i0}", is_ass=True) == r"{\i1}Nie mam pojęcia.{\i0}"
+    assert sanitize_sub_text(r"{\an8}{\i1}\Nikt nie wie.", is_ass=True, preserve_ass_tags=True) == r"{\an8}{\i1}Nikt nie wie."
+
+    hygiene_samples = [
+        r"To jest trudne \N ale wykonalne.",
+        r"{\i1}Tekst{\i0}\Nale potem wrócimy.",
+        r"od\Ndomu naszego",
+        r"ruch reformacyjny pomoże nam\Nją rozpowszechnić.",
+        r"{\an8}{\i1}Wiele szkół zaczyna dziś wakacje.{\i0}",
+        r"{\c&Hffffff&}{\i1}- Pierwsza linia.{\i0}\N{\c&Hffffff&}- Druga linia.",
+        "Dobrze?",
+    ]
+    for sample in hygiene_samples:
+        e1 = pysubs2.SSAEvent(start=1000, end=4000, text=sample, style="Default")
+        EpisodeQualityGate._run_phase_7_hygiene(e1, 0, [], False, False, False, e1.text, strict_positive_domain=True)
+        e2 = pysubs2.SSAEvent(start=1000, end=4000, text=e1.text, style="Default")
+        EpisodeQualityGate._run_phase_7_hygiene(e2, 0, [], False, False, False, e2.text, strict_positive_domain=True)
+        assert e1.text == e2.text, f"Phase 7 hygiene non-idempotent: {sample!r} -> {e1.text!r} -> {e2.text!r}"
+        assert not re.search(r"(?<!\\)N(?:ale|od)\b", e1.text)
+
+    # Empty source_en must NEVER strip '?' from 'Dobrze?'
+    ev_q = pysubs2.SSAEvent(start=1000, end=3000, text="Dobrze?", style="Default")
+    EpisodeQualityGate._run_phase_7_hygiene(ev_q, 0, [], False, False, False, ev_q.text, strict_positive_domain=True)
+    assert ev_q.text == "Dobrze?"
+
+    # Sign pipeline idempotence on per-char gradients and duplicate leading color blocks
+    gradient_sign = (
+        r"{\blur3\fnArial\c&H000000&\1a&HB4&\move(855,148,855,239)}"
+        r"Bo{\1a&HB2&}ga{\1a&HB0&}t{\1a&HAE&}e{\1a&HAC&} "
+        r"d{\1a&HAB&}o{\1a&HA9&}ś{\1a&HA7&}w{\1a&HA5&}i{\1a&HA2&}a{\1a&HA0&}d{\1a&H9E&}c{\1a&H9C&}z{\1a&H9A&}e{\1a&H98&}n{\1a&H96&}i{\1a&H94&}e{\1a&H92&} "
+        r"a{\1a&H90&}k{\1a&H8E&}a{\1a&H8C&}d{\1a&H8A&}e{\1a&H88&}m{\1a&H86&}i{\1a&H84&}c{\1a&H82&}k{\1a&H80&}i{\1a&H7E&}e!"
+    )
+    for sign_in in (
+        gradient_sign,
+        r"{\c&HFFFFFF&}{\c&H000000&}Napis ekranowy",
+        r"{\c&HFFFFFF&}{\1c&H000000&}Napis ekranowy",
+        r"{\c&H000000&}{\c&HFFFFFF&}Napis ekranowy",
+    ):
+        sp1 = SignPipelineProbe.run_production_sign_chain(sign_in, None, EpisodeQualityGate)
+        sp2 = SignPipelineProbe.run_production_sign_chain(sp1, None, EpisodeQualityGate)
+        assert sp1 == sp2, f"Sign chain non-idempotent: {sign_in!r}\n  P1={sp1!r}\n  P2={sp2!r}"
+        assert "Nakademickie" not in sp1
+
+    # 4. Commit 3: series_memory somatic, relational, slang, 'życzyć dobrej nocy', and 'z żelaza' safety
+    for keep_somatic in (
+        "Rozwodzę się z twoim ojcem.",
+        "W jego oczach kryje się obsesja.",
+        "W jej sercu była rana.",
+        "Rozmawiałem z moją matką.",
+    ):
+        assert sanitize_pronominal_somatic_possession(keep_somatic) == keep_somatic
+
+    assert sanitize_pronominal_somatic_possession("Zamknij twoje oczy!") == "Zamknij oczy!"
+    assert sanitize_pronominal_somatic_possession("Podnieś twoje ręce!") == "Podnieś ręce!"
+    assert sanitize_pronominal_somatic_possession("Zdejmij twoje buty.") == "Zdejmij buty."
+    assert sanitize_pronominal_somatic_possession("Uratowałeś moje życie!") == "Uratowałeś mi życie!"
+    assert sanitize_pronominal_somatic_possession("Ocaliła twoje życie.") == "Ocaliła ci życie."
+    assert sanitize_pronominal_somatic_possession("To wszystko z mojego powodu.") == "To wszystko przeze mnie."
+    assert sanitize_pronominal_somatic_possession("To z twojego powodu.") == "To przez ciebie."
+
+    assert sanitize_lexical_text("Życzę wam dobrej nocy.") == "Życzę wam dobrej nocy."
+    assert sanitize_lexical_text("Dobrej nocy.") == "Dobranoc."
+    assert sanitize_closed_idioms_and_prepositions("Miecz z żelaza i z stali.") == "Miecz z żelaza i ze stali."
+    for keep_reg in (
+        "Witaj z powrotem!",
+        "Nie ma mowy, żebyśmy przegrali.",
+        "Stul pysk!",
+        "Zrobiłem to dla zabicia czasu.",
+        "Bez jaj!",
+    ):
+        assert sanitize_lexical_text(keep_reg) == keep_reg
+        assert sanitize_closed_idioms_and_prepositions(keep_reg) == keep_reg
+
 
 
 

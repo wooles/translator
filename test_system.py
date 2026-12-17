@@ -686,10 +686,10 @@ def test_avt_linter():
     t1, f1 = AVTLinter.lint_and_fix_line("Czy jesteś pewna?")
     assert t1 == "Jesteś pewna?"
     
-    # Test eliminacji kalek
+    # Test eliminacji kalek (Z16-amendment #16: zachowanie naturalnego 'witaj z powrotem')
     t2, f2 = AVTLinter.lint_and_fix_line("To robi sens, witaj z powrotem!")
     assert "To ma sens" in t2
-    assert "Witaj!" in t2
+    assert "witaj z powrotem!" in t2
     
     # Test Filaru CXXXVII: Matryca idiomów mostowych i przeczeń eliptycznych
     tb_him, _ = AVTLinter.lint_and_fix_line("Nie o niego!")
@@ -761,17 +761,17 @@ def test_avt_linter():
     t9, f9 = AVTLinter.lint_and_fix_line("[ ODCINEK 9: DZIEWCZYNO-KAIJU! ]", is_sign=True)
     assert t9 == "ODCINEK 9: DZIEWCZYNO-KAIJU!"
 
-    # Test eliminacji spacji przed interpunkcją po cudzysłowie oraz sztucznego 'pan Shizuku' (-kun)
+    # Test eliminacji spacji przed interpunkcją po cudzysłowie oraz ochrony formalnego 'pan/pani <Nazwisko>' (Z16-amendment #16)
     t10, f10 = AVTLinter.lint_and_fix_line("Słowo „odkrycie” , którego użył pan Shizuku, jest tu niezwykle trafne.", is_sign=False)
-    assert t10 == "Słowo „odkrycie”, którego użył Shizuku, jest tu niezwykle trafne."
+    assert t10 == "Słowo „odkrycie”, którego użył pan Shizuku, jest tu niezwykle trafne."
 
     # Test ochrony liczby mnogiej w dialogach grup kontekstowych (brak sztucznej wymuszonej singularizacji)
     t11, f11 = AVTLinter.lint_and_fix_line("Słyszeliście przed chwilą głos dyrektorki?", is_sign=False)
     assert t11 == "Słyszeliście przed chwilą głos dyrektorki?"
 
-    # Test eliminacji kalek Aizuchi (Czyż nie? -> Prawda?, Co to za rzecz? -> Co to ma być?)
+    # Test ochrony naturalnego 'czyż nie?' (Z16-amendment #16) oraz eliminacji kalki 'Co to za rzecz?'
     t12, f12 = AVTLinter.lint_and_fix_line("To wspaniałe, czyż nie?", is_sign=False)
-    assert t12 == "To wspaniałe, prawda?"
+    assert t12 == "To wspaniałe, czyż nie?"
     t13, f13 = AVTLinter.lint_and_fix_line("Co to za rzecz?", is_sign=False)
     assert t13 == "Co to ma być?"
 
@@ -1655,9 +1655,9 @@ def test_master_avt_pillars():
     assert "prawie dwa metry" in t2
     assert "3 metry" in t2
 
-    # 3. Test modalności epistemicznej (Filar XLVI)
+    # 3. Test modalności epistemicznej (Filar XLVI, Z16-amendment #16: zachowanie wielkiej litery w nagłosie)
     t3, _ = AVTLinter.lint_and_fix_line("Nie ma wątpliwości, że wrócą.")
-    assert "bez wątpienia" in t3
+    assert "Bez wątpienia" in t3
 
     # 4. Test dyspozytora dla jednostek (Filar LIX) i modalności (Filar XLVI)
     batch_units = [{"en": "He is 10 feet away from the wall."}]
@@ -2625,8 +2625,9 @@ def test_episode_quality_gate():
     ev9 = pysubs2.SSAEvent(start=14000, end=15000, text="Felixie, zaczekaj!", style="Default")
     # Linia 10: Schizofrenia adresatywna (pan po zwrocie po imieniu)
     ev10 = pysubs2.SSAEvent(start=15200, end=16500, text="Przecież wygrał pan starcie.", style="Default")
-    # Linia 11: Przypadkowy pytajnik w potwierdzeniu twierdzącym
+    # Linia 11: Przypadkowy pytajnik w potwierdzeniu twierdzącym (z jawnym source_en oznajmującym)
     ev11 = pysubs2.SSAEvent(start=17000, end=18000, text="Rozumiem?", style="Default")
+    setattr(ev11, "source_en", "I see.")
     # Linia 12: Pytanie z przeczeniem (Echo Agreement Filar CLIV)
     ev12 = pysubs2.SSAEvent(start=18500, end=19500, text="Nie jest ci zimno?", style="Default")
     # Linia 13: Odpowiedź w postaci samotnego T-Tak. w reakcji na przeczenie (winno być N-Nie.)
@@ -2672,8 +2673,8 @@ def test_episode_quality_gate():
     assert "..." in audited_subs.events[4].text
     assert "ty?" in audited_subs.events[4].text
 
-    # 4. Usunięcie kalki amerykańskiej
-    assert audited_subs.events[5].text.startswith("Witaj!")
+    # 4. Ochrona naturalnego 'Witaj z powrotem' (Z16-amendment #16)
+    assert audited_subs.events[5].text == "Witaj z powrotem w akademii."
 
     # 5. Ochrona naturalnej odpowiedzi (brak sztucznej podmiany Tak. na Eee...)
     assert audited_subs.events[7].text == "Tak."
@@ -4161,9 +4162,9 @@ def test_anti_pivot_and_spatiotemporal_engine():
     assert "FILAR CLXVI" in profiler_src, "Brak dyrektyw Filaru CLXVI w profiler.py"
     assert "danger_lines_prescan" in profiler_src, "Brak danger_lines_prescan w profiler.py"
 
-    # 2. Warstwa 2: Series Bible & Pamięć Serialu - Zero kontaminacji kliszami fansubów
-    assert sanitize_lexical_text("Nie ma mowy, żeby to zrobili") == "Wykluczone, by to zrobili"
-    assert sanitize_lexical_text("Witaj z powrotem w domu") == "Witaj! w domu"
+    # 2. Warstwa 2: Series Bible & Pamięć Serialu (Z16-amendment #16: ochrona naturalnych zwrotów + eliminacja 'mieć taką nadzieję')
+    assert sanitize_lexical_text("Nie ma mowy, żeby to zrobili") == "Nie ma mowy, żeby to zrobili"
+    assert sanitize_lexical_text("Witaj z powrotem w domu") == "Witaj z powrotem w domu"
     assert sanitize_lexical_text("Mam taką nadzieję na jutro") == "Mam nadzieję na jutro"
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -4171,16 +4172,16 @@ def test_anti_pivot_and_spatiotemporal_engine():
         bible.update_from_episode_profile(
             episode_name="Odcinek 1",
             glossary={
-                "cliche_test": "Nie ma mowy, żeby to przeszło",
+                "cliche_test": "Mam taką nadzieję na jutro",
                 "welcome_test": "Witaj z powrotem"
             },
             relationships={
-                "Arata->Shizuku": "Witaj z powrotem po podróży"
+                "Arata->Shizuku": "Mam taką nadzieję"
             }
         )
-        assert "Wykluczone, by" in bible.data["glossary"]["cliche_test"]
-        assert "Witaj z powrotem" not in bible.data["glossary"]["welcome_test"]
-        assert "Witaj z powrotem" not in bible.data["relationships"]["Arata->Shizuku"]
+        assert "Mam nadzieję" in bible.data["glossary"]["cliche_test"]
+        assert bible.data["glossary"]["welcome_test"] == "Witaj z powrotem"
+        assert "Mam nadzieję" in bible.data["relationships"]["Arata->Shizuku"]
 
     # 3. Warstwa 3: rules.py & verifier.py - Kanon Filaru CLXVI, Dynamiczny Dyspozytor i 2-Etapowy CoT
     assert "FILAR CLXVI: PROTOKÓŁ ELIMINACJI GRAWITACJI JĘZYKA ANGIELSKIEGO" in BELCZYK_AVT_MASTER_CANON, "Brak Filaru CLXVI w BELCZYK_AVT_MASTER_CANON"
@@ -4212,8 +4213,8 @@ def test_anti_pivot_and_spatiotemporal_engine():
 
     audited_subs, fixes = EpisodeQualityGate.audit_and_fix_entire_episode(subs)
     
-    assert audited_subs.events[0].text == "Witaj! w naszym zamku!", f"Błąd korekty 'Witaj z powrotem': {audited_subs.events[0].text}"
-    assert audited_subs.events[1].text == "Wykluczone, byśmy się poddali.", f"Błąd korekty 'Nie ma mowy, żeby': {audited_subs.events[1].text}"
+    assert audited_subs.events[0].text == "Witaj z powrotem w naszym zamku!", f"Błąd ochrony 'Witaj z powrotem': {audited_subs.events[0].text}"
+    assert audited_subs.events[1].text == "Nie ma mowy, żebyśmy się poddali.", f"Błąd ochrony 'Nie ma mowy, żeby': {audited_subs.events[1].text}"
     assert audited_subs.events[2].text == "Mam nadzieję.", f"Błąd korekty 'Mam taką nadzieję': {audited_subs.events[2].text}"
     assert audited_subs.events[4].text == "Więc o co chodzi?", f"Błąd korekty opóźnionego potwierdzenia: {audited_subs.events[4].text}"
 
@@ -5419,7 +5420,7 @@ def test_clevatess_ep03_proactive_governance_guard():
     t_gitara, _ = AVTLinter.lint_and_fix_line("I gitara.")
     assert "Doskonale" in t_gitara, f"Nie usunięto slangu 'I gitara': {t_gitara}"
     t_pysk, _ = AVTLinter.lint_and_fix_line("Stul pysk, Eddy.")
-    assert "Zamilcz" in t_pysk, f"Nie usunięto wulgaryzmu 'Stul pysk': {t_pysk}"
+    assert "Stul pysk" in t_pysk, f"Nie zachowano rejestru mówcy 'Stul pysk' (Z16-amendment #16): {t_pysk}"
     t_byk, _ = AVTLinter.lint_and_fix_line("Przecież to kłamstwo jak byk!")
     assert "bezczelne kłamstwo" in t_byk, f"Nie usunięto kolokwializmu 'kłamstwo jak byk': {t_byk}"
     t_stery, _ = AVTLinter.lint_and_fix_line("Powiedziałem, że przejmuję stery!")
@@ -5473,9 +5474,9 @@ def test_universal_series_memory_and_ep04_guard():
     assert "twoim umysłem" in res_subs.events[0].text, f"BŁĄD: Linter zniekształcił narzędnik na 'umysłam': {res_subs.events[0].text}"
     assert "umysłam" not in res_subs.events[0].text
 
-    # Asercja 4: Proaktywne usuwanie slangu Dark Fantasy Ep 04 (Bez jaj!, Guzik mnie to obchodzi, pora stąd zwiewać, durna jestem)
+    # Asercja 4: Proaktywne usuwanie slangu Dark Fantasy Ep 04 (Z16-amendment #16: ochrona 'Bez jaj!' w dialogach współczesnych)
     t_bezjaj, _ = AVTLinter.lint_and_fix_line("Bez jaj! To niemożliwe!")
-    assert "Niemożliwe!" in t_bezjaj and "Bez jaj" not in t_bezjaj, f"Nie usunięto slangu 'Bez jaj': {t_bezjaj}"
+    assert "Bez jaj!" in t_bezjaj, f"Nie zachowano 'Bez jaj!' (Z16-amendment #16): {t_bezjaj}"
     t_guzik, _ = AVTLinter.lint_and_fix_line("Guzik mnie to obchodzi.")
     assert "Nic mnie to nie obchodzi" in t_guzik, f"Nie usunięto potocyzmu 'Guzik mnie to obchodzi': {t_guzik}"
     t_zwiewac, _ = AVTLinter.lint_and_fix_line("Dobra, pora stąd zwiewać!")
@@ -5539,13 +5540,13 @@ def test_tenmaku_ep11_holistic_domain_guard():
     assert "Gujukiem" in res_decl.events[0].text
     assert "Gujuka" in res_decl.events[0].text
 
-    # Asercja 5: Puryzm rejestru dramatu historycznego (Dobre pytanie -> Trudno powiedzieć, W sumie -> W istocie, Oj tam! -> Daj spokój!)
+    # Asercja 5: Puryzm rejestru dramatu historycznego (Dobre pytanie. -> Trudno powiedzieć., W sumie -> W istocie; Z16-amendment #16: ochrona 'Oj tam!')
     t_dobre, _ = AVTLinter.lint_and_fix_line("Dobre pytanie.")
-    assert "Trudno powiedzieć" in t_dobre, f"Nie usunięto korporacyjnej kalki 'Dobre pytanie': {t_dobre}"
+    assert t_dobre == "Trudno powiedzieć.", f"Nie zachowano kropki przy 'Dobre pytanie.': {t_dobre}"
     t_wsumie, _ = AVTLinter.lint_and_fix_line("W sumie to nam na rękę.")
     assert "W istocie to nam na rękę" in t_wsumie, f"Nie poprawiono rejestru 'W sumie': {t_wsumie}"
     t_ojtam, _ = AVTLinter.lint_and_fix_line("Oj tam! Nic się nie stało.")
-    assert "Daj spokój" in t_ojtam, f"Nie zastąpiono potocyzmu 'Oj tam': {t_ojtam}"
+    assert "Oj tam!" in t_ojtam, f"Nie zachowano naturalnego 'Oj tam!' (Z16-amendment #16): {t_ojtam}"
 
     # Asercja 6: Resilient Subtitle Loader - naprawa fansubowych znaczników czasu z pominiętą godziną (10:10.79 -> 0:10:10.79)
     import tempfile
@@ -6573,7 +6574,7 @@ def test_offline_linguistic_and_anti_calque_engine_guard():
     t14, _ = AVTLinter.lint_and_fix_line("Nie masz pojęcia, jak to boli.")
     assert "Pojęcia nie masz, jak" in t14, f"Błąd kalki 'You have no idea how': {t14}"
     t15, _ = AVTLinter.lint_and_fix_line("Mówię poważnie.")
-    assert t15 == "Mówię serio.", f"Błąd kalki 'I mean it': {t15}"
+    assert t15 == "Mówię poważnie.", f"Z16-amendment #16: 'Mówię poważnie.' musi być zachowane: {t15}"
     t16, _ = AVTLinter.lint_and_fix_line("Zaufaj mi na tym.")
     assert t16 == "Wierz mi.", f"Błąd kalki 'Trust me on this': {t16}"
     t17, _ = AVTLinter.lint_and_fix_line("Opiekuj się sobą.")
@@ -8398,31 +8399,33 @@ def test_pronominal_decoupling_guard():
     from avt_linter import AVTLinter, EpisodeQualityGate
     from rules import get_focused_rules_for_batch, calculate_rule_tier, TIER_LEXICAL_REALIA
 
-    # Asercja 1: sanitize_pronominal_somatic_possession - somatyka przyimkowa
-    assert sanitize_pronominal_somatic_possession("Czuję to w moim sercu.") == "Czuję to w sercu."
-    assert sanitize_pronominal_somatic_possession("Co masz w twojej głowie?") == "Co masz w głowie?"
-    assert sanitize_pronominal_somatic_possession("Pogrążył się w swoich myślach.") == "Pogrążył się w myślach."
-    assert sanitize_pronominal_somatic_possession("Łzy w jej oczach") == "Łzy w oczach"
-    assert sanitize_pronominal_somatic_possession("Czuł to w swoich żyłach") == "Czuł to w żyłach"
-    assert sanitize_pronominal_somatic_possession("Ciężar na moich plecach") == "Ciężar na plecach"
-    assert sanitize_pronominal_somatic_possession("Słowa z twoich ust") == "Słowa z ust"
+    # Asercja 1: sanitize_pronominal_somatic_possession - Z16-amendment #16: ochrona sensu w somatyce przyimkowej
+    assert sanitize_pronominal_somatic_possession("Czuję to w moim sercu.") == "Czuję to w moim sercu."
+    assert sanitize_pronominal_somatic_possession("Co masz w twojej głowie?") == "Co masz w twojej głowie?"
+    assert sanitize_pronominal_somatic_possession("Pogrążył się w swoich myślach.") == "Pogrążył się w swoich myślach."
+    assert sanitize_pronominal_somatic_possession("W jego oczach kryje się obsesja.") == "W jego oczach kryje się obsesja."
+    assert sanitize_pronominal_somatic_possession("Łzy w jej oczach") == "Łzy w jej oczach"
+    assert sanitize_pronominal_somatic_possession("Czuł to w swoich żyłach") == "Czuł to w swoich żyłach"
+    assert sanitize_pronominal_somatic_possession("Ciężar na moich plecach") == "Ciężar na moich plecach"
+    assert sanitize_pronominal_somatic_possession("Słowa z twoich ust") == "Słowa z twoich ust"
 
-    # Asercja 2: Somatyka czasownikowa / tryb rozkazujący
+    # Asercja 2: Somatyka czasownikowa / tryb rozkazujący (zachowane w 100%)
     assert sanitize_pronominal_somatic_possession("Zamknij twoje oczy!") == "Zamknij oczy!"
     assert sanitize_pronominal_somatic_possession("Otwórz swoje oczy.") == "Otwórz oczy."
     assert sanitize_pronominal_somatic_possession("Podnieś twoje ręce!") == "Podnieś ręce!"
     assert sanitize_pronominal_somatic_possession("Zdejmij twoje buty.") == "Zdejmij buty."
 
-    # Asercja 3: Konstrukcje ocalenia życia i relacje rodzinne / przyczynowe
+    # Asercja 3: Konstrukcje ocalenia życia i przyczynowe (zachowane) oraz ochrona relacji rodzinnych (Z16-amendment #16)
     assert sanitize_pronominal_somatic_possession("Uratowałeś moje życie!") == "Uratowałeś mi życie!"
     assert sanitize_pronominal_somatic_possession("Ocaliła twoje życie.") == "Ocaliła ci życie."
-    assert sanitize_pronominal_somatic_possession("Rozmawiałem z moją matką.") == "Rozmawiałem z matką."
-    assert sanitize_pronominal_somatic_possession("Poszedłem z twoim ojcem.") == "Poszedłem z ojcem."
+    assert sanitize_pronominal_somatic_possession("Rozmawiałem z moją matką.") == "Rozmawiałem z moją matką."
+    assert sanitize_pronominal_somatic_possession("Poszedłem z twoim ojcem.") == "Poszedłem z twoim ojcem."
     assert sanitize_pronominal_somatic_possession("To wszystko z mojego powodu.") == "To wszystko przeze mnie."
     assert sanitize_pronominal_somatic_possession("Płaczesz z twojego powodu?") == "Płaczesz przez ciebie?"
 
     # Asercja 4: SeriesBible staticmethod
-    assert SeriesBible.sanitize_pronominal_somatic_possession("W moim sercu jest pokój.") == "W sercu jest pokój."
+    assert SeriesBible.sanitize_pronominal_somatic_possession("W moim sercu jest pokój.") == "W moim sercu jest pokój."
+    assert SeriesBible.sanitize_pronominal_somatic_possession("Zamknij twoje oczy!") == "Zamknij oczy!"
 
     # Asercja 5: AVTLinter & EpisodeQualityGate integracja
     lin_fixed, _ = AVTLinter.lint_and_fix_line("Zamknij twoje oczy i spójrz w moje serce.")
@@ -8777,9 +8780,9 @@ def test_safe_offline_pruning_and_lean_phase1_guard():
     assert sanitize_lexical_text("Pomiędzy tobą i mną nie ma sekretów.") == "Między nami nie ma sekretów."
     assert sanitize_lexical_text("Pomiędzy nami wszystko gra.") == "Między nami wszystko gra."
     assert sanitize_lexical_text("Zrobił to w mrugnięciu oka.") == "W mgnieniu oka zniknął." or "w mgnieniu oka" in sanitize_lexical_text("Zrobił to w mrugnięciu oka.")
-    assert "To jakieś kpiny" in sanitize_lexical_text("Bez jaj! To niemożliwe.")
+    assert sanitize_lexical_text("Bez jaj! To niemożliwe.") == "Bez jaj! To niemożliwe."
     assert sanitize_lexical_text("Guzik mnie to obchodzi!") == "Nic mnie to nie obchodzi!"
-    assert sanitize_lexical_text("Zrobiłem to dla zabicia czasu.") == "Zrobiłem to dla rozrywki."
+    assert sanitize_lexical_text("Zrobiłem to dla zabicia czasu.") == "Zrobiłem to dla zabicia czasu."
 
     # Asercja 4: SeriesBible staticmethod
     assert SeriesBible.sanitize_closed_idioms_and_prepositions("Chodź z mną dla mię.") == "Chodź ze mną dla mnie."
@@ -9055,7 +9058,7 @@ def test_comprehensive_linter_and_quality_gate_safety_audit():
     assert "Dobre pytanie zadał profesor." in t3_sent, f"Błąd: Zmieniono zdanie z 'Dobre pytanie': '{t3_sent}'"
 
     t3_standalone, _ = AVTLinter.lint_and_fix_line("Dobre pytanie.")
-    assert "Trudno powiedzieć" in t3_standalone, f"Błąd: Nie zaadaptowano 'Dobre pytanie.': '{t3_standalone}'"
+    assert t3_standalone == "Trudno powiedzieć.", f"Błąd: Nie zaadaptowano 'Dobre pytanie.' z zachowaniem kropki: '{t3_standalone}'"
 
     # Asercja 4: Fleksyjna odmiana 'konbini' (zakaz mianownizacji)
     t4_do, _ = AVTLinter.lint_and_fix_line("Wstąpiłem do konbini po herbatę.")
@@ -9082,7 +9085,7 @@ def test_comprehensive_linter_and_quality_gate_safety_audit():
     assert "bez jaj" in t6_jaj and "kpiny" not in t6_jaj, f"Błąd: Podmieniono kulinarny składnik 'bez jaj': '{t6_jaj}'"
 
     t6_slang = sanitize_lexical_text("Bez jaj! To niemożliwe.")
-    assert "To jakieś kpiny" in t6_slang, f"Błąd: Nie usunięto wulgarnego slangu 'Bez jaj!': '{t6_slang}'"
+    assert t6_slang == "Bez jaj! To niemożliwe.", f"Błąd: Zmieniono rejestr 'Bez jaj!' (Z16-amendment #16): '{t6_slang}'"
 
     # Asercja 7: Ochrona kontrastu relacyjnego w zaimkach
     t7_contrast = sanitize_pronominal_somatic_possession("Rozmawiam z ojcem, a nie z twoim ojcem.")

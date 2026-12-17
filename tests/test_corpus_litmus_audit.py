@@ -160,11 +160,18 @@ def test_litmus_declension_pathology_detector_flags_corrupt_cases():
     live_soft = sm.generate_polish_name_declension("MaleHeroś", gender="MALE")
     assert any(c == "SOFT_CONSONANT_ORTHO_CORRUPTION" for c, _ in cla.detect_declension_pathologies("MaleHeroś", live_soft, "MALE"))
 
-    live_apo = sm.generate_polish_name_declension("HeroBramte", gender="MALE")
-    assert any(c == "APOSTROPHE_ARTIFACT" for c, _ in cla.detect_declension_pathologies("HeroBramte", live_apo, "MALE"))
+    # Synthetic declension dicts verify pathology detectors independently of fixed B2-2 generator
+    synth_apo = {
+        "M": "HeroBramte", "D": "HeroBramte", "C": "HeroBramte",
+        "B": "HeroBramte", "N": "HeroBramte", "Ms": "HeroBramte'cie", "W": "HeroBramte",
+    }
+    assert any(c == "APOSTROPHE_ARTIFACT" for c, _ in cla.detect_declension_pathologies("HeroBramte", synth_apo, "MALE"))
 
-    live_inv = sm.generate_polish_name_declension("FemaleHeroKasne", gender="FEMALE")
-    assert any(c == "UNEXPECTED_DECLENSION_OF_INVARIABLE" for c, _ in cla.detect_declension_pathologies("FemaleHeroKasne", live_inv, "FEMALE"))
+    synth_inv = {
+        "M": "FemaleHeroKasne", "D": "FemaleHeroKasny", "C": "FemaleHeroKasnie",
+        "B": "FemaleHeroKasnę", "N": "FemaleHeroKasną", "Ms": "FemaleHeroKasnie", "W": "FemaleHeroKasno",
+    }
+    assert any(c == "UNEXPECTED_DECLENSION_OF_INVARIABLE" for c, _ in cla.detect_declension_pathologies("FemaleHeroKasne", synth_inv, "FEMALE"))
 
 
 def test_litmus_actor_normalization_filters_technical_and_non_name_tags():
@@ -207,7 +214,7 @@ def test_litmus_en_pl_pair_probes_evaluate_number_drop_and_sign_truncation(tmp_p
     pl_path = _write_ass(
         tmp_path / "ep01.pl.ass",
         [
-            (1000, 3000, "Default", "HeroAlfa and HeroBeta", "Kosztuje dokładnie dychę!"),
+            (1000, 3000, "Default", "HeroAlfa and HeroBeta", "Kosztuje naprawdę sporo!"),
             (3500, 5500, "Default", "HeroAlfa & HeroGamma", "Tam jest trzysta rycerzy."),
             (6900, 8900, "Default", "HeroAlfa+HeroDelta", "Poczekaj chwilę przed wejściem."),
             (10000, 14000, "Sign", "Sign", "Wielka Aula."),
@@ -251,7 +258,7 @@ def test_litmus_en_pl_pair_probes_evaluate_number_drop_and_sign_truncation(tmp_p
     nd = p3["LITMUS_DIALOGUE_NUMBER_DROPPED"]
     assert nd["hits_count"] == 1  # only "250"; "300"->"trzysta" ignored, "999"/"850" < 0.70 IoU skipped
     assert [x["number"] for x in nd["top_30_en_numbers"]] == ["250"]
-    assert "dychę" in {x["word"] for x in nd["top_30_pl_words"]}
+    assert "sporo" in {x["word"] for x in nd["top_30_pl_words"]}
 
     st = p3["LITMUS_SIGN_OVER_TRUNCATION"]
     assert st["total_long_sign_pairs_checked"] == 1
@@ -260,9 +267,9 @@ def test_litmus_en_pl_pair_probes_evaluate_number_drop_and_sign_truncation(tmp_p
 
     multi = p3["LITMUS_UNHANDLED_MULTI_ACTOR_PATTERNS"]
     pat_map = {p["pattern"]: p for p in multi["patterns"]}
-    assert "WORD_JOINER_AND_I" in pat_map and pat_map["WORD_JOINER_AND_I"]["handled_by_sm_delim"] is False
+    assert "WORD_JOINER_AND_I" in pat_map and pat_map["WORD_JOINER_AND_I"]["handled_by_sm_delim"] is True
     assert "WORD_JOINER_X_VS" in pat_map and pat_map["WORD_JOINER_X_VS"]["handled_by_sm_delim"] is False
-    assert "SLASH_MULTI_WITH_MODE" in pat_map and pat_map["SLASH_MULTI_WITH_MODE"]["handled_by_sm_delim"] is False
+    assert "SLASH_MULTI_WITH_MODE" in pat_map and pat_map["SLASH_MULTI_WITH_MODE"]["handled_by_sm_delim"] is True
     assert "AMPERSAND_JOINER" in pat_map and pat_map["AMPERSAND_JOINER"]["handled_by_sm_delim"] is True
     assert "PLUS_JOINER" in pat_map and pat_map["PLUS_JOINER"]["handled_by_sm_delim"] is True
 
@@ -270,7 +277,7 @@ def test_litmus_en_pl_pair_probes_evaluate_number_drop_and_sign_truncation(tmp_p
     assert cla.classify_multi_actor_tag("HeroAlfa, HeroBeta, HeroGamma") == ("COMMA_3PLUS", False)
     assert cla.classify_multi_actor_tag("HeroAlfa, HeroBeta") == ("COMMA_2PART", False)
     assert cla.classify_multi_actor_tag("Main (HeroAlfa, HeroBeta)") == ("PAREN_MULTI", False)
-    assert cla.classify_multi_actor_tag("Main (HeroAlfa & HeroBeta)") == ("PAREN_MULTI", True)
+    assert cla.classify_multi_actor_tag("Main (HeroAlfa & HeroBeta)") == ("PAREN_MULTI", False)
     assert cla.classify_multi_actor_tag("HeroAlfa (off/fb)") is None
 
 
