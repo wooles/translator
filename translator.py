@@ -378,6 +378,81 @@ def _build_authoritative_glossary_entries(
     return entries
 
 
+_PL_CARDINAL_NUMERAL_STEM_MAP: Dict[str, str] = {
+    "dwa": "dw", "dwie": "dw", "dwaj": "dw", "dwóch": "dw", "dwu": "dw",
+    "dwom": "dw", "dwoma": "dw", "dwiema": "dw",
+    "oba": "ob", "obie": "ob", "obaj": "ob", "obu": "ob",
+    "obom": "ob", "oboma": "ob", "obiema": "ob",
+    "obydwa": "obydw", "obydwie": "obydw", "obydwaj": "obydw", "obydwu": "obydw",
+    "obydwóch": "obydw", "obydwom": "obydw", "obydwoma": "obydw", "obydwiema": "obydw",
+    "trzy": "trz", "trzej": "trz", "trzech": "trz", "trzem": "trz", "trzema": "trz",
+    "cztery": "czter", "czterej": "czter", "czterech": "czter", "czterem": "czter", "czterema": "czter",
+    "pięć": "pięc", "pięciu": "pięc", "pięcioma": "pięc",
+    "sześć": "sześc", "sześciu": "sześc", "sześcioma": "sześc",
+    "siedem": "siedm", "siedmiu": "siedm", "siedmioma": "siedm",
+    "osiem": "ośm", "ośmiu": "ośm", "ośmioma": "ośm",
+    "dziewięć": "dziewięc", "dziewięciu": "dziewięc", "dziewięcioma": "dziewięc",
+    "dziesięć": "dziesięc", "dziesięciu": "dziesięc", "dziesięcioma": "dziesięc",
+    "sto": "st", "stu": "st", "stoma": "st",
+}
+_PL_TEEN_NUMERAL_RE = re.compile(
+    r"^(jeden|dw[au]|trzy|czter|pięt|szes|siedem|osiem|dziewięt)(?:naście|nastu|nastoma)$"
+)
+_PL_TENS_LOW_NUMERAL_RE = re.compile(
+    r"^(dw[au]|trzy|czter)(?:dzieścia|dzieści|dziestu|dziestoma)$"
+)
+_PL_TENS_HIGH_NUMERAL_RE = re.compile(
+    r"^(pięć|sześć|siedem|osiem|dziewięć)(?:dziesiąt|dziesięciu|dziesięcioma)$"
+)
+_POLISH_GLOSSARY_FLEX_ENDINGS = (
+    "ioma", "iego", "iemu",
+    "oma", "ema", "ech", "ymi", "imi", "ych", "ich", "ami", "ach",
+    "ego", "emu", "owi", "iem", "iom", "iej",
+    "ów", "om", "mi", "iu", "im", "ym", "em", "ej",
+    "ą", "ę", "a", "e", "i", "o", "u", "y",
+)
+_POLISH_GLOSSARY_SHORT_FUNCTION_WORDS = frozenset({
+    "nie", "dla", "bez", "nad", "pod", "czy", "ale", "lub", "ani",
+    "ten", "tej", "tym", "ich", "jej", "ona", "ono", "oni", "one",
+    "nas", "was", "mnie",
+})
+
+
+def _polish_glossary_stem(w: str) -> str:
+    """Canonical morphological stemmer for Polish glossary term preservation (incl. cardinal numerals)."""
+    w = (w or "").lower()
+    if not w:
+        return w
+    num_stem = _PL_CARDINAL_NUMERAL_STEM_MAP.get(w)
+    if num_stem is not None:
+        return num_stem
+    m_teen = _PL_TEEN_NUMERAL_RE.match(w)
+    if m_teen:
+        pref = "dwa" if m_teen.group(1) == "dwu" else m_teen.group(1)
+        return f"{pref}nast"
+    m_tlow = _PL_TENS_LOW_NUMERAL_RE.match(w)
+    if m_tlow:
+        pref = "dwa" if m_tlow.group(1) == "dwu" else m_tlow.group(1)
+        return f"{pref}dziest"
+    m_thigh = _PL_TENS_HIGH_NUMERAL_RE.match(w)
+    if m_thigh:
+        return f"{m_thigh.group(1)}dziesiąt"
+    if len(w) <= 2 or w in _POLISH_GLOSSARY_SHORT_FUNCTION_WORDS:
+        return w
+    if len(w) == 3:
+        if w[-1] in ("a", "e", "i", "o", "u", "y", "ą", "ę"):
+            return w[:-1]
+        return w
+    if len(w) == 4 and w.endswith(("ze", "ie")):
+        return w[:-2]
+    for end in _POLISH_GLOSSARY_FLEX_ENDINGS:
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            return w[:-len(end)]
+    if len(w) == 4 and w.endswith(("om", "ów", "em", "ej")):
+        return w[:-2]
+    return w
+
+
 def enforce_locked_glossary_terms(
     en_text: str,
     candidate_pl: str,
@@ -400,33 +475,9 @@ def enforce_locked_glossary_terms(
         "king", "queen", "saint", "grandmaster", "archmage"
     }
 
-    POLISH_FLEX_ENDINGS = (
-        "ami", "ach", "ego", "emu", "ych", "ich", "ymi", "imi",
-        "owi", "iem", "iom", "ów", "om", "im", "ym", "em", "ej",
-        "ą", "ę", "a", "e", "i", "o", "u", "y"
-    )
-    SHORT_FUNCTION_WORDS = frozenset({
-        "nie", "dla", "bez", "nad", "pod", "czy", "ale", "lub", "ani",
-        "ten", "tej", "tym", "ich", "jej", "ona", "ono", "oni", "one",
-        "nas", "was", "mnie",
-    })
-
-    def _polish_stem(w: str) -> str:
-        w = w.lower()
-        if len(w) <= 2 or w in SHORT_FUNCTION_WORDS:
-            return w
-        if len(w) == 3:
-            if w[-1] in ("a", "e", "i", "o", "u", "y", "ą", "ę"):
-                return w[:-1]
-            return w
-        if len(w) == 4 and w.endswith(("ze", "ie")):
-            return w[:-2]
-        for end in POLISH_FLEX_ENDINGS:
-            if w.endswith(end) and len(w) - len(end) >= 3:
-                return w[:-len(end)]
-        if len(w) == 4 and w.endswith(("om", "ów", "em", "ej")):
-            return w[:-2]
-        return w
+    POLISH_FLEX_ENDINGS = _POLISH_GLOSSARY_FLEX_ENDINGS
+    SHORT_FUNCTION_WORDS = _POLISH_GLOSSARY_SHORT_FUNCTION_WORDS
+    _polish_stem = _polish_glossary_stem
 
     def _term_preserved_in_candidate(cand_text: str, term: str) -> bool:
         if not cand_text or not term:
@@ -525,6 +576,8 @@ def enforce_locked_glossary_terms(
                     alt_stems.add(gen_stem.replace("ie", "ia"))
 
                 noun_stem = _get_noun_stem(canon_noun)
+                canon_noun_stem = _polish_stem(canon_noun)
+                canon_gen_stem = _polish_stem(canon_gen)
 
                 if canon_gen.lower() not in updated_pl.lower() and not _term_preserved_in_candidate(updated_pl, trans_pl_str):
                     adj_regex = rf"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*(?:{'|'.join(re.escape(s) for s in alt_stems)})[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*(?:ego|emu|ym|im|a|ej|ą|e|y|i|ych|ich|ymi|imi))\s+([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*{re.escape(noun_stem)}[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*)\b"
@@ -532,6 +585,11 @@ def enforce_locked_glossary_terms(
                     def repl(m: re.Match) -> str:
                         adj_word = m.group(1)
                         noun_word = m.group(2)
+                        if (
+                            _polish_stem(adj_word) == canon_noun_stem
+                            and _polish_stem(noun_word) == canon_gen_stem
+                        ):
+                            return m.group(0)
                         if adj_word[0].isupper() and not noun_word[0].isupper():
                             noun_word = noun_word.capitalize()
                         return f"{noun_word} {canon_gen}"
@@ -540,11 +598,15 @@ def enforce_locked_glossary_terms(
             elif len(pl_words) == 3:
                 canon_noun, canon_mid, canon_gen = pl_words[0], pl_words[1], pl_words[2]
                 noun_stem = _get_noun_stem(canon_noun)
+                canon_mid_stem = _polish_stem(canon_mid)
+                canon_gen_stem = _polish_stem(canon_gen)
                 target_tail = f"{canon_mid} {canon_gen}".lower()
                 if target_tail not in updated_pl.lower() and not _term_preserved_in_candidate(updated_pl, trans_pl_str):
-                    three_word_pat = rf"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*{re.escape(noun_stem)}[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*)\s+[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+(?:ego|emu|ym|im|iej|ą|e|y|i)\s+[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+\b"
+                    three_word_pat = rf"\b([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*{re.escape(noun_stem)}[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]*)\s+([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+(?:ego|emu|ym|im|iej|ych|ich|ymi|imi|ą|e|y|i))\s+([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)\b"
                     def repl_3w(m: re.Match) -> str:
-                        noun_w = m.group(1)
+                        noun_w, mid_w, gen_w = m.group(1), m.group(2), m.group(3)
+                        if _polish_stem(mid_w) == canon_mid_stem and _polish_stem(gen_w) == canon_gen_stem:
+                            return m.group(0)
                         return f"{noun_w} {canon_mid} {canon_gen}"
                     updated_pl = re.sub(three_word_pat, repl_3w, updated_pl, flags=re.IGNORECASE)
 

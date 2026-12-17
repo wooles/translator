@@ -2620,6 +2620,81 @@ def test_14x0m_f2_f3_corrupt_declensions_and_relation_ram_auto_heal(tmp_path):
     assert bible_file.read_bytes() == raw_before
 
 
+def test_14x0n_rc1_locked_glossary_preserves_inflected_3word_numeral_phrases():
+    """14.x-0n (RC-1): Full Polish numeral stem equivalence & preservation of inflected 2/3-word glossary terms."""
+    from translator import _polish_glossary_stem, enforce_locked_glossary_terms
+
+    # 1. Canonical cardinal numeral stem equivalence across cases (M, D, C, N, Ms)
+    numeral_groups = [
+        ("siedmioma", "siedmiu", "siedem"),
+        ("pięcioma", "pięciu", "pięć"),
+        ("sześcioma", "sześciu", "sześć"),
+        ("ośmioma", "ośmiu", "osiem"),
+        ("dziewięcioma", "dziewięciu", "dziewięć"),
+        ("dziesięcioma", "dziesięciu", "dziesięć"),
+        ("czterema", "czterech", "cztery"),
+        ("trzema", "trzech", "trzy"),
+        ("dwoma", "dwóch", "dwiema", "dwa", "dwu"),
+        ("dwunastoma", "dwunastu", "dwanaście"),
+        ("dwudziestoma", "dwudziestu", "dwadzieścia"),
+    ]
+    for grp in numeral_groups:
+        stems = {_polish_glossary_stem(tok) for tok in grp}
+        assert len(stems) == 1, f"Numeral stems diverged for {grp}: {stems}"
+
+    # 2. 3-word canonical numeral phrases stay intact across instrumental, dative, locative (no case regression)
+    glossary_3w = [
+        {"term_en": "Seven Great Mages", "translation_pl": "Siedmiu Wielkich Magów"},
+        {"term_en": "Four Great Kings", "translation_pl": "Czterech Wielkich Królów"},
+        {"term_en": "Three Great Masters", "translation_pl": "Trzech Wielkich Mistrzów"},
+        {"term_en": "Five Ancient Guardians", "translation_pl": "Pięciu Dawnych Strażników"},
+        {"term_en": "Two Sacred Knights", "translation_pl": "Dwóch Świętych Rycerzy"},
+    ]
+    inflected_3w_cases = [
+        ("He spoke with the Seven Great Mages.", "Rozmawiał z Siedmioma Wielkimi Magami.", "Rozmawiał z Siedmiu Wielkich Magów."),
+        ("We owe respect to the Seven Great Mages.", "Siedmiu Wielkim Magom należy się szacunek.", "Siedmiu Wielkich Magów należy się szacunek."),
+        ("Legends tell about the Seven Great Mages.", "Legendy mówią o Siedmiu Wielkich Magach.", None),
+        ("She stood with the Four Great Kings.", "Stanęła razem z Czterema Wielkimi Królami.", "Stanęła z Czterech Wielkich Królów."),
+        ("They bowed before the Three Great Masters.", "Pokłonili się przed Trzema Wielkimi Mistrzami.", "Pokłonili się przed Trzech Wielkich Mistrzów."),
+        ("We prayed to the Five Ancient Guardians.", "Modliliśmy się do Pięciu Dawnych Strażników, z Pięcioma Dawnymi Strażnikami u boku.", None),
+        ("He rode with the Two Sacred Knights.", "Jechał z Dwoma Świętymi Rycerzami.", None),
+    ]
+    for en_s, cand_pl, p1_pl in inflected_3w_cases:
+        out = enforce_locked_glossary_terms(en_s, cand_pl, glossary_3w, phase1_pl=p1_pl)
+        assert out == cand_pl, f"Corrupted inflected 3-word canonical term: {cand_pl!r} -> {out!r}"
+
+    # 3. 2-word inflected canonical phrases stay intact across cases
+    glossary_2w = [
+        {"term_en": "Seven Mages", "translation_pl": "Siedmiu Magów"},
+        {"term_en": "Grand Master", "translation_pl": "Wielki Mistrz"},
+        {"term_en": "Blade of Fire", "translation_pl": "Miecz Ognia"},
+    ]
+    for en_s, cand_pl in [
+        ("He met the Seven Mages.", "Spotkał się z Siedmioma Magami."),
+        ("They spoke to the Seven Mages.", "Przemówili do Siedmiu Magom i o Siedmiu Magach."),
+        ("She trained under the Grand Master.", "Trenowała pod okiem Wielkiego Mistrza oraz z Wielkim Mistrzem."),
+        ("He fought with the Blade of Fire.", "Walczył Mieczem Ognia."),
+    ]:
+        out = enforce_locked_glossary_terms(en_s, cand_pl, glossary_2w)
+        assert out == cand_pl, f"Corrupted inflected 2-word canonical term: {cand_pl!r} -> {out!r}"
+
+    # 4. Wrong synonyms MUST still be corrected to canonical glossary terms
+    wrong_3w = enforce_locked_glossary_terms(
+        "The Seven Great Mages arrived.",
+        "Siedmiu Potężnych Czarodziejów przybyło.",
+        glossary_3w,
+    )
+    assert wrong_3w == "Siedmiu Wielkich Magów przybyło."
+
+    wrong_2w = enforce_locked_glossary_terms(
+        "He drew the Blade of Fire.",
+        "Dobył Ognisty Miecz.",
+        glossary_2w,
+    )
+    assert wrong_2w == "Dobył Miecz Ognia."
+
+
+
 
 
 
