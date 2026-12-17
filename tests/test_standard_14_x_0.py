@@ -3001,6 +3001,77 @@ def test_14x0n_rc3_style_matrix_protects_spoken_main_allcaps_and_episode_sentenc
         )
 
 
+def test_b3_1_is_polish_adjective_foreign_and_romaji_names(tmp_path):
+    """B3-1 (S16): Full-domain phonotactic hardening of is_polish_adjective + RAM auto-heal of stale adjectival declensions."""
+    import json
+    from series_memory import (
+        SeriesBible,
+        _has_corrupt_declension,
+        generate_polish_name_declension,
+        is_polish_adjective,
+    )
+
+    # 1. ALL-CAPS tags (including homographs of Polish adjectives) must NEVER be classified as Polish adjectives
+    for caps_tok in ("NOWA", "TOWA", "ASTA", "MAGNA", "TOKITA", "MORITA", "MATSUSHITA", "TEAMMATE"):
+        assert is_polish_adjective(caps_tok) is False, f"ALL-CAPS false positive: {caps_tok}"
+
+    # 2. Japanese romaji full-mora actor names (-ata, -ita, -owa, -te) must return False
+    for romaji_tok in ("Katora", "Marata", "Tanata", "Morita", "Tokita", "Shimata", "Towa", "Date", "Guita", "Yorita"):
+        assert is_polish_adjective(romaji_tok) is False, f"Romaji false positive: {romaji_tok}"
+
+    # 3. Foreign phonotactics, 4-letter -ska/-sta/-ate/-ite and capitalized -ate/-ite/-ita/-ity/-tiny/-tony/-hony
+    for foreign_tok in (
+        "Vexna", "Foxidna", "Hazelita", "Yuriarna", "Minna", "Magna",
+        "Iska", "Asta", "Kate", "Nate", "Classmate", "Destiny", "Anthony",
+        "Infinite", "Security", "Eternity",
+    ):
+        assert is_polish_adjective(foreign_tok) is False, f"Foreign name false positive: {foreign_tok}"
+
+    # 4. Genuine Polish adjectives MUST remain True
+    for pl_adj in (
+        "płonący", "śpiąca", "milczące", "malutki", "czyściutka",
+        "obronny", "obronna", "obronne", "wojenna", "dzienna", "senna", "cenna",
+        "winna", "czynna", "płynna", "skłonna", "wonna", "powinna",
+        "czerwony", "czarna", "złoty", "mroczny", "stary", "wielki", "nowa",
+        "Czarny", "Czarna", "Złote", "Wielka", "Święty", "Krucza", "Wiejska", "Młoda",
+        "bogaty", "bogata", "bogate", "syty", "syta", "syte",
+        "bity", "bita", "bite", "kryty", "kryta", "kryte",
+        "domowa", "ognisty", "realny", "Kowalska",
+    ):
+        assert is_polish_adjective(pl_adj) is True, f"Polish adjective broken: {pl_adj}"
+
+    # 5. RAM auto-heal of stale adjectival declensions (-tego / -ej) in SeriesBible.load()
+    assert _has_corrupt_declension("Nate Vance", {"M": "Nate Vance", "D": "Natego Vance'a"}, resolved_gender="MALE") is True
+    assert _has_corrupt_declension("Marata", {"M": "Marata", "D": "Maratej"}, resolved_gender="FEMALE") is True
+    assert _has_corrupt_declension("Krucza Małżonka", {"M": "Krucza Małżonka", "D": "Kruczej Małżonki"}, resolved_gender="FEMALE") is False
+
+    bible_path = tmp_path / "SynthB3One_bible.json"
+    bible_payload = {
+        "series_name": "SynthB3One",
+        "characters": {
+            "Nate Vance": {"gender": "MALE", "confidence": 0.95, "has_verified_gender": True, "description": "Uczeń"},
+            "Marata": {"gender": "FEMALE", "confidence": 0.95, "has_verified_gender": True, "description": "Uczennica"},
+            "Krucza Małżonka": {"gender": "FEMALE", "confidence": 0.95, "has_verified_gender": True, "description": "Tytuł"},
+        },
+        "declensions": {
+            "Nate Vance": {"M": "Nate Vance", "D": "Natego Vance'a", "gender": "MALE"},
+            "Marata": {"M": "Marata", "D": "Maratej", "gender": "FEMALE"},
+            "Krucza Małżonka": {"M": "Krucza Małżonka", "D": "Kruczej Małżonki", "gender": "FEMALE"},
+        },
+        "relations": {},
+        "glossary": {},
+    }
+    bible_path.write_text(json.dumps(bible_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    raw_before = bible_path.read_bytes()
+    loaded = SeriesBible("SynthB3One", storage_dir=tmp_path)
+    assert loaded.data["declensions"]["Nate Vance"]["D"] == generate_polish_name_declension("Nate Vance", "MALE")["D"]
+    assert not loaded.data["declensions"]["Nate Vance"]["D"].startswith("Natego")
+    assert loaded.data["declensions"]["Marata"]["D"] == "Maraty"
+    assert loaded.data["declensions"]["Krucza Małżonka"]["D"] == "Kruczej Małżonki"
+    assert bible_path.read_bytes() == raw_before
+
+
+
 
 
 

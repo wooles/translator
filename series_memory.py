@@ -2853,8 +2853,9 @@ def is_polish_adjective(word: str) -> bool:
     if len(w) < 4:
         return False
 
-    # B2-2: Never classify ALL-CAPS labels/foreign tokens ending in -te/-ne as Polish neuter adjectives
-    if raw.isupper() and w.endswith(("te", "ne")):
+    # B3-1: ALL-CAPS tokens (len >= 3) are anime/fansub speaker tags, acronyms or titles, never Polish adjectives
+    # (must run BEFORE BASE_ADJECTIVES so e.g. 'NOWA', 'TOWA', 'ASTA', 'MAGNA', 'TOKITA', 'MORITA' return False).
+    if raw.isupper() and len(w) >= 3:
         return False
 
     # Explicit exclusion of common Japanese names ending in -ki, -gi, -na
@@ -2867,7 +2868,9 @@ def is_polish_adjective(word: str) -> bool:
         return False
 
     # Exclusion of common nouns ending in -na, -ta, -ka, -ga and foreign names in -ite
-    if w.endswith("white") or w in {"kobieta", "dziewczyna", "pani", "chata", "brama", "tarcza", "lanca", "rana", "scena", "wojna", "korona", "strona", "ochrona", "obrona", "wrona", "rzeka", "książka", "ręka", "nauka", "matka", "córka", "dróżka", "papuga", "waga", "droga", "flaga", "saga", "manga", "planeta", "rakieta", "flota", "armata", "herbata", "gazeta", "white", "elite", "site", "bite", "mite", "kite"}:
+    if w.endswith("white") or w in {"kobieta", "dziewczyna", "pani", "chata", "brama", "tarcza", "lanca", "rana", "scena", "wojna", "korona", "strona", "ochrona", "obrona", "wrona", "rzeka", "książka", "ręka", "nauka", "matka", "córka", "dróżka", "papuga", "waga", "droga", "flaga", "saga", "manga", "planeta", "rakieta", "flota", "armata", "herbata", "gazeta", "white", "elite", "site", "mite", "kite"}:
+        return False
+    if w == "bite" and raw[0].isupper():
         return False
 
     # Exclusion of genitive forms of known head nouns ending in -a (e.g. miecza, demona, sztyleta, zamka)
@@ -2906,21 +2909,109 @@ def is_polish_adjective(word: str) -> bool:
     if w in BASE_ADJECTIVES:
         return True
 
-    # B2-2 / B2-9: Block foreign geminate/consonant clusters from neuter adjective -te/-ne rules
-    # ('tt'/'ll'/'gn' never occur in Polish -te/-ne adjectives; 'nn'/'rn' only block capitalized foreign names,
-    # preserving Polish adjectives such as 'obronne', 'wojenne', 'dzienne', 'wierne', 'czarne').
-    if w.endswith(("te", "ne")):
-        if any(cl in w for cl in ("tt", "ll", "gn")):
+    # B3-1: Explicit Polish adjective stems with -nn- or short -aty/-yty/-ity roots
+    # protected before foreign/romaji phonotactic guards
+    _POLISH_NN_ADJECTIVES = {
+        "obronny", "obronna", "obronne", "wojenny", "wojenna", "wojenne",
+        "dzienny", "dzienna", "dzienne", "codzienny", "codzienna", "codzienne",
+        "wiosenny", "wiosenna", "wiosenne", "jesienny", "jesienna", "jesienne",
+        "bezsenny", "bezsenna", "bezsenne", "senny", "senna", "senne",
+        "cenny", "cenna", "cenne", "winny", "winna", "winne",
+        "niewinny", "niewinna", "niewinne", "czynny", "czynna", "czynne",
+        "płynny", "płynna", "płynne", "skłonny", "skłonna", "skłonne",
+        "słonny", "słonna", "słonne", "wonny", "wonna", "wonne",
+        "powinny", "powinna", "powinne", "ranny", "ranna", "ranne",
+        "konny", "konna", "konne", "lenny", "lenna", "lenne",
+        "inny", "inna", "inne", "dziecinny", "dziecinna", "dziecinne",
+        "rodzinny", "rodzinna", "rodzinne", "roślinny", "roślinna", "roślinne",
+        "kamienny", "kamienna", "kamienne", "płomienny", "płomienna", "płomienne",
+        "promienny", "promienna", "promienne", "sumienny", "sumienna", "sumienne",
+        "zmienny", "zmienna", "zmienne", "niezmienny", "niezmienna", "niezmienne",
+        "imienny", "imienna", "imienne", "plemienny", "plemienna", "plemienne",
+        "brzemienny", "brzemienna", "brzemienne", "bezimienny", "bezimienna", "bezimienne",
+        "odmienny", "odmienna", "odmienne", "wymienny", "wymienna", "wymienne",
+    }
+    if w in _POLISH_NN_ADJECTIVES:
+        return True
+
+    _POLISH_SHORT_TA_ADJECTIVES = {
+        "bogaty", "bogata", "bogate", "rogaty", "rogata", "rogate",
+        "brodaty", "brodata", "brodate", "kosmaty", "kosmata", "kosmate",
+        "garbaty", "garbata", "garbate", "pyzaty", "pyzata", "pyzate",
+        "syty", "syta", "syte", "bity", "bita", "bite",
+        "kryty", "kryta", "kryte", "ryty", "ryta", "ryte",
+        "myty", "myta", "myte", "szyty", "szyta", "szyte",
+        "obfity", "obfita", "obfite", "znakomity", "znakomita", "znakomite",
+        "rozmaity", "rozmaita", "rozmaite", "niesamowity", "niesamowita", "niesamowite",
+        "pracowity", "pracowita", "pracowite", "jadowity", "jadowita", "jadowite",
+        "całkowity", "całkowita", "całkowite", "wyśmienity", "wyśmienita", "wyśmienite",
+        "pospolity", "pospolita", "pospolite", "jednolity", "jednolita", "jednolite",
+    }
+    if w in _POLISH_SHORT_TA_ADJECTIVES:
+        return True
+
+    # Root adjectives ending in -ki, -gi (checked before romaji guard so e.g. 'uboga' stays True)
+    ADJ_ROOTS_ON_KI_GI = {"wielk", "dzik", "krótk", "szyb", "lekk", "ciężk", "miękk", "gładk", "wąsk", "szerok", "wysok", "nisk", "dalek", "blisk", "głębok", "płytk", "gorzk", "słodk", "cienk", "drog", "ubog", "sroga", "tęga", "błoga"}
+    if any(w.startswith(root) for root in ADJ_ROOTS_ON_KI_GI) and w.endswith(("i", "y", "a", "e")):
+        return True
+
+    # B3-1: Foreign letters and Western phonotactic digraphs/clusters absent from Polish adjectives
+    _has_pl_diacritic = any(c in "ąćęłńóśźż" for c in w)
+    if re.search(r"[qvx]", w):
+        return False
+    # No native Polish adjective starts with 'y' or contains 'y' before a vowel (blocks Yuriarna, Yorita, etc.)
+    if w.startswith("y") or re.search(r"y[aeiou]", w):
+        return False
+    if any(cl in w for cl in ("th", "ph", "sh", "gh", "wh", "oo", "ui", "tt", "ll")):
+        return False
+    if "ee" in w and not w.startswith("niee"):
+        return False
+    if "ea" in w and (raw[0].isupper() or not w.endswith(("alny", "alna", "alne", "arny", "arna", "arne", "tywny", "tywna", "tywne", "yczny", "yczna", "yczne"))):
+        return False
+    if "gn" in w and not re.search(r"gn[iłąę]", w):
+        return False
+    if raw[0].isupper() and "nn" in w:
+        return False
+
+    # B3-1: Full-mora Japanese romaji phonotactics guard (blocks Kanata, Ogata, Kita, Sakata,
+    # Hijikata, Kitakata, Arata, Towa, Yorita, Makita, Date, Guita, Matsushita, Tokita, Morita, etc.)
+    if (
+        not _has_pl_diacritic
+        and not w.endswith(("ący", "ąca", "ące", "utki", "utka", "utkie", "eńki", "eńka", "eńkie"))
+        and (raw[0].isupper() or not w.endswith(("owa", "owe", "owy")))
+        and _JAPANESE_ROMAJI_FULL_MORA_RE.match(w)
+    ):
+        return False
+
+    # B3-1: Short 4-letter -ski/-ska/-sty/-sta/-ate/-ite/-ita/-ity/-ata/-aty tokens
+    # cannot be Polish adjectives (Polish -ski/-ska/-sty/-sta have len >= 5; -aty/-ity have len >= 6 outside roots).
+    if len(w) == 4 and w.endswith(("ski", "ska", "sty", "sta", "ate", "ite", "ita", "ity", "ata", "aty")):
+        return False
+
+    # B3-1: Capitalized foreign tokens without Polish diacritics on -ate/-ite/-ita/-ity/-tiny/-tony/-hony/-idna
+    if raw[0].isupper() and not _has_pl_diacritic:
+        if w.endswith(("ate", "ite", "tiny", "tony", "hony")):
+            if not w.endswith(("owate", "owite", "omite", "maite", "enite")):
+                return False
+        if w.endswith(("ita", "ity")):
+            if not w.endswith((
+                "owita", "owity", "omita", "omity", "maita", "maity",
+                "enita", "enity", "obfita", "obfity", "pospolita", "pospolity", "jednolita", "jednolity",
+            )):
+                return False
+        if w.endswith("idna") and not w.endswith("solidna"):
             return False
-        if raw[0].isupper() and any(cl in w for cl in ("nn", "rn")) and w not in {
-            "obronne", "wojenne", "dzienne", "codzienne", "wiosenne", "jesienne", "bezsenne",
-            "senne", "cenne", "winne", "niewinne", "czynne", "płynne", "skłonne", "słonne",
-            "wonne", "powinne", "górne", "wierne", "marne", "durne", "mizerne", "pokorne",
+
+    # B2-2 / B2-9: Block foreign consonant cluster 'rn' on capitalized foreign -te/-ne names
+    # while preserving genuine Polish -rne adjectives.
+    if w.endswith(("te", "ne")):
+        if raw[0].isupper() and "rn" in w and w not in {
+            "górne", "wierne", "marne", "durne", "mizerne", "pokorne",
             "pozorne", "pancerne", "obszerne", "bierne", "karne", "parne", "barwne",
         }:
             return False
 
-    # Polish adjective and adjectival participle endings
+    # Polish adjective and adjectival participle endings (must have a non-empty stem before the suffix)
     ADJ_ENDINGS = (
         "ski", "ska", "skie", "cki", "cka", "ckie", "dzki", "dzka", "dzkie",
         "owy", "owa", "owe", "asty", "asta", "aste", "isty", "ista", "iste",
@@ -2936,7 +3027,7 @@ def is_polish_adjective(word: str) -> bool:
         "utki", "utka", "utkie", "eńki", "eńka", "eńkie",
         "owaty", "owata", "owate", "iasty", "iasta", "iaste"
     )
-    if any(w.endswith(end) for end in ADJ_ENDINGS):
+    if any(w.endswith(end) and len(w) > len(end) for end in ADJ_ENDINGS):
         return True
     if len(w) >= 5:
         if w.endswith("ny"):
@@ -2956,11 +3047,6 @@ def is_polish_adjective(word: str) -> bool:
             consonants = {"r", "l", "d", "t", "z", "ł", "s", "c", "b", "p", "w", "m", "n", "k", "g", "h", "f"}
             if len(w) >= 3 and w[-3] in consonants:
                 return True
-
-    # Root adjectives ending in -ki, -gi
-    ADJ_ROOTS_ON_KI_GI = {"wielk", "dzik", "krótk", "szyb", "lekk", "ciężk", "miękk", "gładk", "wąsk", "szerok", "wysok", "nisk", "dalek", "blisk", "głębok", "płytk", "gorzk", "słodk", "cienk", "drog", "ubog", "sroga", "tęga", "błoga"}
-    if any(w.startswith(root) for root in ADJ_ROOTS_ON_KI_GI) and w.endswith(("i", "y", "a", "e")):
-        return True
 
     return False
 
@@ -3723,6 +3809,30 @@ def _has_corrupt_declension(
     ):
         for case_k in ("D", "C", "B", "N", "Ms"):
             if case_k in decl_cases and str(decl_cases.get(case_k, "")) != decl_k:
+                return True
+
+    # B3-1: Auto-heal stale adjectival declensions (-tego / -ej / ALL-CAPS+-ego) in RAM
+    # when the token is no longer classified as a Polish adjective and freshly generated D differs.
+    d_val = str(decl_cases.get("D", "") or "").strip()
+    if d_val and d_val != decl_k:
+        m_toks = decl_k.split()
+        d_toks = d_val.split()
+        has_stale_adj_tok = False
+        if len(m_toks) == len(d_toks) and m_toks:
+            for m_tok, d_tok in zip(m_toks, d_toks):
+                if m_tok == d_tok:
+                    continue
+                d_low = d_tok.lower()
+                if (
+                    (d_low.endswith(("tego", "ej")) or (m_tok.isupper() and d_low.endswith("ego")))
+                    and not is_polish_adjective(m_tok)
+                    and m_tok.lower() not in KNOWN_HEAD_NOUN_DECLENSIONS
+                ):
+                    has_stale_adj_tok = True
+                    break
+        if has_stale_adj_tok:
+            fresh = generate_polish_name_declension(decl_k, g_up or "UNKNOWN")
+            if fresh and fresh.get("D") and fresh["D"] != d_val:
                 return True
     return False
 
