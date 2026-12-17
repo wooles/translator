@@ -70,6 +70,18 @@ _NON_SPEAKER_TOP_ACTOR_RE = re.compile(
     r"tytul|tytuł|tytuly|tytuły|ekran|napisy?|napisy_ekranowe)(?![a-ząćęłńóśźż])",
     re.IGNORECASE,
 )
+# Standard 14.x-0n (RC-3): Spoken dialogue style/actor predicates protecting Main dialogue from SIGN_OVERLAY
+_SPOKEN_NON_CHAR_ACTOR_RE = re.compile(
+    r"(?<![a-ząćęłńóśźż])(?:sign|signs|txt|text|title|titles|eptitle|board|screen|on-screen|card|caption|captions|"
+    r"note|notes|op|ed|lyrics?|credits|staff|top|bottom|ts|typeset|typesetting|sfx|poster|graphic|"
+    r"znak|znaki|szyld|szyldy|plansza|plansze|tablica|tabliczka|tytul|tytuł|tytuly|tytuły|ekran|napisy?|napisy_ekranowe)(?![a-ząćęłńóśźż])",
+    re.IGNORECASE,
+)
+_PURE_DIALOGUE_STYLES = frozenset({
+    "default", "dialogue", "main", "main - top",
+    "italics", "italics - top", "flashback", "flashback_italics",
+    "alt", "normal", "speech", "overlap",
+})
 
 
 def is_structural_all_caps_sign(
@@ -257,8 +269,10 @@ class StyleMatrixReport:
         profile = self.style_profiles.get(style_name)
         base_role = profile.default_role if profile else EventRole.DIALOGUE_BOTTOM
 
-        style_lower = style_name.lower()
-        actor_lower = (ev.name or "").lower()
+        style_lower = style_name.strip().lower()
+        actor_lower = (ev.name or "").strip().lower()
+        has_spoken_character_actor = bool(actor_lower) and not bool(_SPOKEN_NON_CHAR_ACTOR_RE.search(actor_lower))
+        is_pure_dialogue_style = style_lower in _PURE_DIALOGUE_STYLES
 
         # Check explicit tags in text
         has_pos = r"\pos" in text_raw
@@ -298,8 +312,19 @@ class StyleMatrixReport:
         ):
             return EventRole.SONG_LYRICS, f"Piosenka / Utwór muzyczny (styl='{style_name}', aktor='{ev.name or ''}')"
 
-        # Structural uppercase / ALL-CAPS sign (Standard 9.0)
-        if is_all_caps:
+        # Structural uppercase / ALL-CAPS sign (Standard 9.0 / 14.x-0n RC-3)
+        has_an_pos_tag = bool(re.search(r"\\an[1-9](?![0-9])", text_raw))
+        is_spoken_allcaps_call = (
+            is_pure_dialogue_style
+            and has_spoken_character_actor
+            and not has_hard_sign_geom
+            and not has_an_pos_tag
+            and (
+                len(clean_t) <= 12
+                or bool(re.search(r"[!?][\"'”»)\]]*$", clean_t))
+            )
+        )
+        if is_all_caps and not is_spoken_allcaps_call:
             return EventRole.SIGN_OVERLAY, "Tekst bez małych liter (ALL CAPS)"
 
         # 1. Staff / Credits
@@ -360,10 +385,31 @@ class StyleMatrixReport:
                 if _SIGN_TYPOGRAPHIC_TAG_RE.search(ass_override_blocks):
                     return EventRole.SIGN_LOCATIONAL, f"Znak ekranowy w dolnej strefie (styl='{style_name}', \\pos/\\move + tagi typograficzne)"
 
-        # 5. Episode / Title card pattern
+        # 5. Episode / Title card pattern (Standard 14.x-0n RC-3)
         clean_text = re.sub(r"\{[^\}]*\}", "", text_raw).strip()
-        if re.match(r"^(episode|odcinek|chapter|rozdział|act|akt|part|część)\s+(\d+|[ivxlcdm]+)", clean_text, re.IGNORECASE):
-            return EventRole.SIGN_OVERLAY, "Plansza tytułowa odcinka/rozdziału"
+        m_ep_card = re.match(
+            r"^(episode|odcinek|chapter|rozdział|act|akt|part|część)\s+(\d+|[ivxlcdm]+)(.*)$",
+            clean_text,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m_ep_card:
+            ep_tail = m_ep_card.group(3) or ""
+            is_explicit_card_separator = (
+                not ep_tail.strip()
+                or bool(re.match(r"^\s*(?:\\N|\\n|:|—|–|-)\s*\S", ep_tail))
+            )
+            is_spoken_episode_sentence = (
+                is_pure_dialogue_style
+                and has_spoken_character_actor
+                and not has_hard_sign_geom
+                and not is_explicit_card_separator
+                and (
+                    bool(re.match(r"^(?:\s+[a-ząćęłńóśźż]{2,}\b|['’]s\s+[a-ząćęłńóśźż]{2,}\b|,\s+[a-ząćęłńóśźż]{2,}\b)", ep_tail))
+                    or bool(re.search(r"[!?][\"'”»)\]]*$", clean_text))
+                )
+            )
+            if not is_spoken_episode_sentence:
+                return EventRole.SIGN_OVERLAY, "Plansza tytułowa odcinka/rozdziału"
 
         # 7. Alignment check for top dialogue
         if r"\an8" in text_raw or (profile and profile.alignment in (7, 8, 9)):

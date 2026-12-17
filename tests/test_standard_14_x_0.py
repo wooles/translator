@@ -2956,6 +2956,52 @@ def test_14x0n_rc4_lowercase_capitalization_after_ellipsis_and_long_pause():
     ) is False
 
 
+def test_14x0n_rc3_style_matrix_protects_spoken_main_allcaps_and_episode_sentence():
+    """14.x-0n (RC-3): Pure dialogue style + spoken character actor avoids false SIGN_OVERLAY on shouts & Episode sentences."""
+    from style_matrix import EventRole, StyleMatrixReport
+
+    subs = pysubs2.SSAFile()
+    subs.styles["Main"] = pysubs2.SSAStyle(alignment=2)
+    subs.styles["Default"] = pysubs2.SSAStyle(alignment=2)
+    subs.styles["ep title"] = pysubs2.SSAStyle(alignment=8)
+
+    spoken_dialogue_events = [
+        pysubs2.SSAEvent(start=1000, end=2000, style="Main", name="HeroAlpha", text="AKA!"),
+        pysubs2.SSAEvent(start=2100, end=3000, style="Main", name="HeroAlpha", text="OK!"),
+        pysubs2.SSAEvent(start=3100, end=4000, style="Main", name="HeroAlpha", text="NO!"),
+        pysubs2.SSAEvent(start=4100, end=5000, style="Main", name="HeroineBeta", text="WTF?!"),
+        pysubs2.SSAEvent(start=5100, end=6000, style="Default", name="Edward", text="HEY!"),
+        pysubs2.SSAEvent(start=6100, end=9000, style="Main", name="HeroAlpha", text="Episode 12 will seize the crown of dawn."),
+        pysubs2.SSAEvent(start=9100, end=12000, style="Main", name="HeroineBeta", text="Chapter 3 begins now!"),
+        pysubs2.SSAEvent(start=12100, end=14000, style="Main", name="HeroAlpha", text="Part 2 continues right after lunch."),
+    ]
+    genuine_sign_events = [
+        pysubs2.SSAEvent(start=15000, end=18000, style="ep title", name="HeroAlpha", text=r"Episode 12\NThe Final Bell"),
+        pysubs2.SSAEvent(start=18100, end=21000, style="Main", name="Title", text="Episode 12 will seize the crown."),
+        pysubs2.SSAEvent(start=21100, end=24000, style="Main", name="", text=r"Episode 12\NTytuł Odcinka"),
+        pysubs2.SSAEvent(start=24100, end=27000, style="Main", name="HeroAlpha", text=r"Episode 12\NTytuł Odcinka"),
+        pysubs2.SSAEvent(start=27100, end=30000, style="Main", name="HeroAlpha", text="Episode 12: Tytuł Odcinka"),
+        pysubs2.SSAEvent(start=30100, end=33000, style="Main", name="", text="CHAPTER 5"),
+        pysubs2.SSAEvent(start=33100, end=36000, style="Main", name="HeroAlpha", text=r"{\an8}AKA!"),
+        pysubs2.SSAEvent(start=36100, end=39000, style="Main", name="Sign", text="OK!"),
+    ]
+    subs.events.extend(spoken_dialogue_events + genuine_sign_events)
+    report = StyleMatrixReport(subs)
+
+    for ev in spoken_dialogue_events:
+        role, reason = report.classify_single_event(ev)
+        assert role == EventRole.DIALOGUE_BOTTOM, (
+            f"Spoken dialogue misclassified as {role} ({reason}): style={ev.style!r}, actor={ev.name!r}, text={ev.text!r}"
+        )
+
+    for ev in genuine_sign_events:
+        role, reason = report.classify_single_event(ev)
+        assert role == EventRole.SIGN_OVERLAY, (
+            f"Genuine title/sign card lost SIGN_OVERLAY ({role}, {reason}): style={ev.style!r}, actor={ev.name!r}, text={ev.text!r}"
+        )
+
+
+
 
 
 
