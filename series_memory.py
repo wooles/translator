@@ -4285,8 +4285,13 @@ def strip_binary_alt_comma_before_czy(m: re.Match) -> str:
     current_sentence_prefix = re.split(r"(?:[.?!…]|(?:\\N|\\n)\s*[-–—]\s*)", prefix_clean)[-1]
 
     # 1a. B2-6: Ochrona powtarzanego spójnika 'czy ..., czy ...' w obrębie zdania
-    if re.search(r"(?:(?<=\\[Nnh])|\b(?<!\\))czy\b", current_sentence_prefix, re.IGNORECASE):
-        return m.group(0)
+    # (z zachowaniem kontraktu Standard 11.2.24 Test D po czasowniku pytajnym/epistemicznym)
+    m_prev_czy = re.search(r"(?:(?<=\\[Nnh])|\b(?<!\\))czy\b", current_sentence_prefix, re.IGNORECASE)
+    if m_prev_czy:
+        before_first_czy = current_sentence_prefix[:m_prev_czy.start()]
+        prev_czy_words = [w.lower() for w in re.findall(r"[A-Za-ząćęłńóśźż0-9\-]+", before_first_czy)]
+        if not (prev_czy_words and _is_interrogative_epistemic_verb(prev_czy_words[-1])):
+            return m.group(0)
 
     # 1b. B2-6: Ochrona zdań podrzędnych ('skoro/jeśli/jeżeli/gdy/kiedy/choć/chociaż/ponieważ/bo/żeby/aby/zanim/dopóki/mimo')
     if _SUBORDINATING_CONJ_BEFORE_CZY_RE.search(current_sentence_prefix):
@@ -4315,16 +4320,16 @@ def strip_binary_alt_comma_before_czy(m: re.Match) -> str:
     return f"{m.group(1)} czy {m.group(2)}"
 
 
-def _fix_witaj_z_powrotem(m: re.Match) -> str:
-    """B2-6: Preserve initial case and comma/ellipsis/question while removing 'z powrotem' calque."""
-    lead = "W" if m.group(1).isupper() else "w"
-    base = f"{lead}ita{m.group(2)}"
-    punct = m.group(3)
-    if punct == ",":
-        return f"{base},"
-    if punct in ("...", "…", "?"):
-        return f"{base}{punct}"
-    return f"{base}!"
+def _fix_dobrej_nocy_match(m: re.Match) -> str:
+    """Z16-amendment #16: Preserve 'dobrej nocy' after 'życzyć' ('Życzę wam dobrej nocy.')."""
+    before = m.string[:m.start()]
+    if re.search(
+        r"\bżycz\w*(?:\s+(?:ci|wam|panu|pani|im|mu|jej|tobie|wszystkim|państwu)){0,2}\s+$",
+        before,
+        re.IGNORECASE,
+    ):
+        return m.group(0)
+    return "Dobranoc" if m.group(0)[0].isupper() else "dobranoc"
 
 
 TYPO_NORMALIZATIONS = [
@@ -4427,10 +4432,8 @@ TYPO_NORMALIZATIONS = [
     # Absolute dialogic calques (Filar IV / CLIII / CLXVI)
     (r"\b[Zz]rób\s+swoje\s+najlepsze\b", lambda m: "Daj z siebie wszystko" if m.group(0)[0].isupper() else "daj z siebie wszystko"),
     (r"\b[Zz]róbcie\s+swoje\s+najlepsze\b", lambda m: "Dajcie z siebie wszystko" if m.group(0)[0].isupper() else "dajcie z siebie wszystko"),
-    (r"\b[Dd]obrej\s+nocy\b", lambda m: "Dobranoc" if m.group(0)[0].isupper() else "dobranoc"),
-    # Anti-pivot fansub cliché eradication (Filar CLXVI + B2-6 case/comma preservation)
-    (r"\b([Ww])ita(j|jcie|m|my)\s+z\s+powrotem(\.\.\.|…|[!\.,\?])?(?=\s|$|[,\.!\?…])", _fix_witaj_z_powrotem),
-    (r"\b([Nn])ie\s+ma\s+mowy,?\s+(?:że|a)?by(śmy|ście|m|ś)?\b", lambda m: ("Wykluczone, by" if m.group(1).isupper() else "wykluczone, by") + (m.group(2) or "")),
+    (r"\b[Dd]obrej\s+nocy\b", _fix_dobrej_nocy_match),
+    # Anti-pivot fansub cliché eradication (Filar CLXVI)
     (r"\b([Mm](?:am|asz|a|amy|acie|ają|iałem|iałam|iał|iała|iało|ieliśmy|iałyśmy|ieli|iały|iałby|iałaby|iałoby|ieliby|iałyby)|[Bb]ęd(?:ę|ziesz|zie|ziemy|ziecie|dą)\s+mieć)\s+taką\s+nadzieję\b", r"\1 nadzieję"),
     (r"\b([Mm](?:am|asz|a|amy|acie|ają|iałem|iałam|iał|iała|iało|ieliśmy|iałyśmy|ieli|iały|iałby|iałaby|iałoby|ieliby|iałyby)|[Bb]ęd(?:ę|ziesz|zie|ziemy|ziecie|dą)\s+mieć)\s+nadzieję\s+na\s+to\b", r"\1 nadzieję"),
     # Japanese false proper noun & honorific titular repair (Filar II / Kanon)
@@ -4454,13 +4457,11 @@ TYPO_NORMALIZATIONS = [
     (r"\b([Pp])rzyszłotygodniow(?:y|ą|a|e|ego|ej|emu|ym|ych|ymi)?\s+([a-ząćęłńóśźż]+)\b",
      lambda m: (f"{m.group(2)} w przyszłym tygodniu" if m.group(1) == "p" else f"{m.group(2).capitalize()} w przyszłym tygodniu")),
     (r"(?<!\bbas\s)(?<!\bperkusja\s)(?<!\bi\s)\b[Ii]\s+gitara[!]+", lambda m: "Doskonale!" if m.group(0)[0].isupper() else "doskonale!"),
-    (r"\b[Ss]tul\s+pysk\b", lambda m: "Zamilcz" if m.group(0)[0].isupper() else "zamilcz"),
     (r"\b[Zz]mywajmy\s+się\s+stąd\b", lambda m: "Uciekajmy stąd" if m.group(0)[0].isupper() else "uciekajmy stąd"),
     (r"\b[Zz]mywamy\s+się\s+stąd\b", lambda m: "Uciekamy stąd" if m.group(0)[0].isupper() else "uciekamy stąd"),
     (r"\b[Zz]mywaj\s+się\s+stąd\b", lambda m: "Uciekaj stąd" if m.group(0)[0].isupper() else "uciekaj stąd"),
     (r"\b[Kk]łamstwo\s+jak\s+byk\b", lambda m: "Bezczelne kłamstwo" if m.group(0)[0].isupper() else "bezczelne kłamstwo"),
     (r"\b[Pp]rzejmuję\s+stery\b", lambda m: "Teraz ja mówię" if m.group(0)[0].isupper() else "teraz ja mówię"),
-    (r"\b[Dd]la\s+zabicia\s+czasu\b", lambda m: "Dla rozrywki" if m.group(0)[0].isupper() else "dla rozrywki"),
     # Closed invariant PWN preposition-pronoun phonetic forms and idioms (0.00 PLN)
     (r"\b([Dd]la)\s+mię\b", lambda m: "Dla mnie" if m.group(1)[0].isupper() else "dla mnie"),
     (r"\b([Oo]de)\s+mie\b", lambda m: "Ode mnie" if m.group(1)[0].isupper() else "ode mnie"),
@@ -4468,7 +4469,6 @@ TYPO_NORMALIZATIONS = [
     (r"\b([Zz])\s+mną\b", lambda m: "Ze mną" if m.group(1)[0].isupper() else "ze mną"),
     (r"\b([Pp]rzed)\s+mną\b", lambda m: "Przede mną" if m.group(1)[0].isupper() else "przede mną"),
     (r"\b([Ww])\s+każdym\s+bądź\s+razie\b", lambda m: "W każdym razie" if m.group(1)[0].isupper() else "w każdym razie"),
-    (r"\b([Bb])ez\s+jaj[!]+", lambda m: "To jakieś kpiny!" if m.group(1)[0].isupper() else "to jakieś kpiny!"),
     (r"\b([Gg])uzik\s+mnie\s+to\s+obchodzi\b", lambda m: "Nic mnie to nie obchodzi" if m.group(1)[0].isupper() else "nic mnie to nie obchodzi"),
     (r"\b([Pp])omiędzy\s+tobą\s+i\s+mną\b", lambda m: "Między nami" if m.group(1)[0].isupper() else "między nami"),
     (r"\b([Pp])omiędzy\s+nami\b", lambda m: "Między nami" if m.group(1)[0].isupper() else "między nami"),
@@ -4788,28 +4788,15 @@ def sanitize_lexical_text(text: str) -> str:
 
 def sanitize_pronominal_somatic_possession(text: str) -> str:
     """
-    Eliminates English possessive pronoun calques before body parts,
-    personal belongings, and close relatives (Filar CLXXVII / Pronominal Decoupling).
+    Eliminates semantically safe English possessive pronoun calques in imperative somatic
+    constructions, life-saving idioms, and causal 'z mojego/twojego powodu' phrases
+    (Filar CLXXVII / Z16-amendment #16: preserves prepositional somatic and family possessives
+    that carry essential referential meaning).
     Deterministic offline 0.00 PLN enforcement.
     """
     if not text:
         return ""
     res = text
-
-    # Prepositional somatic phrases: w moim sercu -> w sercu, w mojej głowie -> w głowie
-    SOMATIC_PREPOSITIONS = [
-        (r"\b([Ww])\s+(?:moim|twoim|swoim|jego|jej|naszym|waszym)\s+sercu\b", r"\1 sercu"),
-        (r"\b([Ww])\s+(?:mojej|twojej|swojej|jego|jej|naszej|waszej)\s+głowie\b", r"\1 głowie"),
-        (r"\b([Ww])\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+myślach\b", r"\1 myślach"),
-        (r"\b([Ww])\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+oczach\b", r"\1 oczach"),
-        (r"\b([Ww])\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+żyłach\b", r"\1 żyłach"),
-        (r"\b([Ww])\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+ramionach\b", r"\1 ramionach"),
-        (r"\b([Nn]a)\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+plecach\b", r"\1 plecach"),
-        (r"\b([Nn]a)\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+ramionach\b", r"\1 ramionach"),
-        (r"\b([Zz])\s+(?:moich|twoich|swoich|jego|jej|naszych|waszych)\s+ust\b", r"\1 ust"),
-    ]
-    for pat, repl in SOMATIC_PREPOSITIONS:
-        res = re.sub(pat, repl, res)
 
     # Imperatives and somatic verbs:
     VERBAL_SOMATIC = [
@@ -4823,18 +4810,6 @@ def sanitize_pronominal_somatic_possession(text: str) -> str:
     # Life saving: uratowałeś moje życie -> ocaliłeś mi życie / uratowałeś mi życie
     res = re.sub(r"\b(uratował|uratowała|uratowałeś|uratowałaś|ocalił|ocaliła|ocaliłeś|ocaliłaś|ratując|ocalając)\s+moje\s+życie\b", r"\1 mi życie", res, flags=re.IGNORECASE)
     res = re.sub(r"\b(uratował|uratowała|uratowałeś|uratowałaś|ocalił|ocaliła|ocaliłeś|ocaliłaś)\s+twoje\s+życie\b", r"\1 ci życie", res, flags=re.IGNORECASE)
-
-    # Relational possession (family):
-    RELATIONAL_PATTERNS = [
-        (r"\b([Zz]|ze|dla|do|u|od)\s+moją\s+(matką|siostrą|córką|babcią)\b", r"\1 \2"),
-        (r"\b([Zz]|ze|dla|do|u|od)\s+moim\s+(ojcem|bratem|synem|dziadkiem)\b", r"\1 \2"),
-        (r"\b([Zz]|ze|dla|do|u|od)\s+moimi\s+(rodzicami|braćmi|siostrami)\b", r"\1 \2"),
-        (r"\b([Zz]|ze|dla|do|u|od)\s+twoją\s+(matką|siostrą|córką|babcią)\b", r"\1 \2"),
-        (r"\b([Zz]|ze|dla|do|u|od)\s+twoim\s+(ojcem|bratem|synem|dziadkiem)\b", r"\1 \2"),
-        (r"\b([Zz]|ze|dla|do|u|od)\s+twoimi\s+(rodzicami|braćmi|siostrami)\b", r"\1 \2"),
-    ]
-    for pat, repl in RELATIONAL_PATTERNS:
-        res = re.sub(r"(?<!a nie\s)(?<!niż\s)(?<!zamiast\s)" + pat, repl, res, flags=re.IGNORECASE)
 
     # Causal calque: z mojego powodu -> przeze mnie, z twojego powodu -> przez ciebie
     res = re.sub(
@@ -5277,15 +5252,14 @@ def sanitize_closed_idioms_and_prepositions(text: str) -> str:
         (r"\b([Zz])\s+mną\b", lambda m: "Ze mną" if m.group(1)[0].isupper() else "ze mną"),
         (r"\b([Pp]rzed)\s+mną\b", lambda m: "Przede mną" if m.group(1)[0].isupper() else "przede mną"),
         # PWN Preposition phonetic alternations: 'ze' before s/z/sz/ż/ś/ź + consonant, 'we' before w/f + consonant
-        # Standard B2-6: 'zazdrości' removed ('z zazdrości' per PWN; 'żelaza' retained until Stage 2 Z16-amendment).
-        (r"\b([Zz])\s+(stali|złota|żelaza|szkła|srebra|strachu|szmaragdu|złości|związku|Szwecji|Szwajcarii)\b",
+        # Standard B2-6 + Z16-amendment #16: 'zazdrości' and 'żelaza' removed (PWN: 'z zazdrości', 'z żelaza').
+        (r"\b([Zz])\s+(stali|złota|szkła|srebra|strachu|szmaragdu|złości|związku|Szwecji|Szwajcarii)\b",
          lambda m: ("Ze " if m.group(1).isupper() else "ze ") + m.group(2)),
         (r"(^|\\[Nnh]|[^\w])([Zz])e((?:\s|\\[Nnh])+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)\b", _fix_ze_before_consonant_toponyms),
         (r"\b([Ww])\s+(Francji|Florencji|Flandrii|Włoszech|wrześniu|wtorku|wpół)\b",
          lambda m: ("We " if m.group(1).isupper() else "we ") + m.group(2)),
         # Closed invariant register idioms
         (r"\b([Ww])\s+każdym\s+bądź\s+razie\b", lambda m: "W każdym razie" if m.group(1)[0].isupper() else "w każdym razie"),
-        (r"\b([Bb])ez\s+jaj[!]+", lambda m: "To jakieś kpiny!" if m.group(1)[0].isupper() else "to jakieś kpiny!"),
         (r"\b([Gg])uzik\s+mnie\s+to\s+obchodzi\b", lambda m: "Nic mnie to nie obchodzi" if m.group(1)[0].isupper() else "nic mnie to nie obchodzi"),
         (r"\b([Pp])omiędzy\s+tobą\s+i\s+mną\b", lambda m: "Między nami" if m.group(1)[0].isupper() else "między nami"),
         (r"\b([Pp])omiędzy\s+nami\b", lambda m: "Między nami" if m.group(1)[0].isupper() else "między nami"),
