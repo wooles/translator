@@ -388,7 +388,7 @@ class StyleMatrixReport:
         # 5. Episode / Title card pattern (Standard 14.x-0n RC-3)
         clean_text = re.sub(r"\{[^\}]*\}", "", text_raw).strip()
         m_ep_card = re.match(
-            r"^(episode|odcinek|chapter|rozdział|act|akt|part|część)\s+(\d+|[ivxlcdm]+)(.*)$",
+            r"^(episode|odcinek|chapter|rozdział|act|akt|part|część)\s+(\d+|[ivxlcdm]+)(?![a-ząćęłńóśźż0-9])(.*)$",
             clean_text,
             re.IGNORECASE | re.DOTALL,
         )

@@ -3375,6 +3375,75 @@ def test_b3_6_plural_2p_non_verb_cie_and_vocative_names():
     assert report.classify_single_event(ev_spoken)[0] == EventRole.DIALOGUE_BOTTOM
 
 
+def test_b3_7_scene_discourse_ssot_plural_dual_voice_and_act_boundary():
+    """B3-7 (DEF02-amendment #1): SSOT -cie sync & courtly guard in scene_discourse, strict \\N dual-voice, and Act word boundary."""
+    from scene_discourse import DualVoiceTagPreserver, detect_plural_addressee
+    from series_memory import POLISH_NON_VERB_CIE_SSOT
+    from style_matrix import EventRole, StyleMatrixReport
+
+    # 1. Extended 4 S15 non-verb -cie words in SSOT
+    for w in ("asyście", "piętnaście", "postacie", "sierżancie"):
+        assert w in POLISH_NON_VERB_CIE_SSOT, f"Missing from POLISH_NON_VERB_CIE_SSOT: {w}"
+
+    # 2. scene_discourse.detect_plural_addressee: courtly singular titles, SSOT nouns, verbal nouns,
+    #    prepositional -cie, and mid-sentence vocative proper names on -ercie/-arcie/-orcie MUST return False
+    for non_plural in (
+        "Wasza Wysokość, proszę usiąść.",
+        "Wasza Królewska Mość, raport jest gotowy.",
+        "Wasza Cesarska Mość raczy wybaczyć.",
+        "Wasza Ekscelencjo, to pilna depesza.",
+        "Wasza Miłość zna odpowiedź.",
+        "Wasza Eminencjo, zapraszam.",
+        "Wasza Świątobliwość prosiła o ciszę.",
+        "Na szczęście zdążyłem na czas.",
+        "Tak jest, sierżancie!",
+        "To kosztuje piętnaście monet.",
+        "Widzę dwie znajome postacie.",
+        "W asyście straży wszedł na salę.",
+        "To było dziwne zaklęcie i nagłe podejście.",
+        "Posłuchaj mnie, Robercie.",
+        "Dziękuję ci, Albercie.",
+    ):
+        assert detect_plural_addressee(non_plural) is False, f"FP plural in scene_discourse: {non_plural}"
+
+    for true_plural in (
+        "Wy nic nie rozumiecie.",
+        "Wasze zadanie jest proste.",
+        "Zróbcie to natychmiast!",
+        "Widzieliście ten sygnał?",
+        "Czy wracacie już do zamku?",
+    ):
+        assert detect_plural_addressee(true_plural) is True, f"Missed true plural in scene_discourse: {true_plural}"
+
+    # 3. DualVoiceTagPreserver.is_dual_voice requires explicit ASS \N (rejects bare \n)
+    assert DualVoiceTagPreserver.is_dual_voice("- A\n- B") is False
+    assert DualVoiceTagPreserver.is_dual_voice(r"- A\N- B") is True
+    assert DualVoiceTagPreserver.is_dual_voice(r"{\an8}- Ojcze.\N- Słucham?") is True
+
+    # 4. style_matrix m_ep_card word boundary: 'Act like...' / 'act immediately' -> DIALOGUE_BOTTOM;
+    #    real Roman/Arabic title cards ('Act IV', 'Act I:', 'Part 1.', 'Episode 12\N...') -> SIGN_OVERLAY
+    subs = pysubs2.SSAFile()
+    subs.styles["Default"] = pysubs2.SSAStyle(alignment=2)
+    ev_act_like = pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="HeroAlpha", text="Act like a human.")
+    ev_act_imm = pysubs2.SSAEvent(start=3100, end=5500, style="Default", name="Announcer", text=r"act immediately as per\Nthe emergency evacuation manual")
+    ev_act_cool = pysubs2.SSAEvent(start=5600, end=7000, style="Default", name="HeroineBeta", text="Act cool right now.")
+    ev_act_iv = pysubs2.SSAEvent(start=8000, end=10000, style="Default", name="", text="Act IV")
+    ev_act_ii = pysubs2.SSAEvent(start=10100, end=12000, style="Default", name="HeroAlpha", text="Act II: The Trial")
+    ev_part_1 = pysubs2.SSAEvent(start=12100, end=14000, style="Default", name="", text="Part 1.")
+    ev_ep_12 = pysubs2.SSAEvent(start=14100, end=16000, style="Default", name="HeroAlpha", text=r"Episode 12\NThe Final Bell")
+    subs.events.extend([ev_act_like, ev_act_imm, ev_act_cool, ev_act_iv, ev_act_ii, ev_part_1, ev_ep_12])
+    report = StyleMatrixReport(subs)
+
+    assert report.classify_single_event(ev_act_like)[0] == EventRole.DIALOGUE_BOTTOM
+    assert report.classify_single_event(ev_act_imm)[0] == EventRole.DIALOGUE_BOTTOM
+    assert report.classify_single_event(ev_act_cool)[0] == EventRole.DIALOGUE_BOTTOM
+    assert report.classify_single_event(ev_act_iv)[0] == EventRole.SIGN_OVERLAY
+    assert report.classify_single_event(ev_act_ii)[0] == EventRole.SIGN_OVERLAY
+    assert report.classify_single_event(ev_part_1)[0] == EventRole.SIGN_OVERLAY
+    assert report.classify_single_event(ev_ep_12)[0] == EventRole.SIGN_OVERLAY
+
+
+
 
 
 

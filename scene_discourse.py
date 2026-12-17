@@ -122,11 +122,15 @@ class DualVoiceTagPreserver:
     def is_dual_voice(cls, text: str) -> bool:
         """
         Sprawdza, czy linia reprezentuje dwugłos (turn-taking z myślnikami w obu wierszach).
+        DEF02-amendment #1 (B3-7): Wymaga jawnego znacznika łamania ASS (\\N), aby uniknąć
+        fałszywych dopasowań na zwykłym znaku nowej linii '\\n'.
         Nie dzieli pojedynczych myślników dialogowych ani pauz intonacyjnych.
         """
         if not text:
             return False
         clean = text.strip()
+        if r"\N" not in clean:
+            return False
         return bool(cls.DUAL_VOICE_STRICT_REGEX.match(clean))
 
     @classmethod
@@ -711,6 +715,28 @@ POLISH_COMMON_NOUN_LOCATIVE_HOMONYMS: Set[str] = {
 
 PL_GENERAL_CIE_VERB_REGEX = re.compile(r"\b([a-ząćęłńóśźż]{3,})cie\b", re.IGNORECASE)
 
+# DEF02-amendment #1 (B3-7): SSOT sync with series_memory for non-verb -cie words and courtly singular titles
+try:
+    from series_memory import (
+        POLISH_NON_VERB_CIE_SSOT as _SM_POLISH_NON_VERB_CIE_SSOT,
+        is_prepositional_non_verb_cie as _sm_is_prepositional_non_verb_cie,
+    )
+except ImportError:
+    _SM_POLISH_NON_VERB_CIE_SSOT = frozenset(PL_NON_VERB_CIE_WORDS | POLISH_COMMON_NOUN_LOCATIVE_HOMONYMS)
+
+    def _sm_is_prepositional_non_verb_cie(text: str, word_start_idx: int) -> bool:
+        return False
+
+_COURTLY_WASZ_TITLE_SINGULAR_RE = re.compile(
+    r"\bwasz(?:a|ej|ą|e|y)?\s+(?:wysokoś[ćc]i?|królewsk\w*\s+moś[ćc]i?|"
+    r"cesarsk\w*\s+moś[ćc]i?|ekscelencj[aoęi]|miłoś[ćc]i?|eminencj[aoęi]|świątobliwoś[ćc]i?)\b",
+    re.IGNORECASE,
+)
+_VERBAL_NOUN_CIE_SUFFIX_RE = re.compile(
+    r"(?:nięcie|jęcie|cięcie|gięcie|pięcie|klęcie|częcie|żarcie|darcie|tarcie|parcie|warcie|jście)$",
+    re.IGNORECASE,
+)
+
 
 def detect_turn_plural_addressee(turn_or_text: Any) -> bool:
     """
@@ -718,7 +744,8 @@ def detect_turn_plural_addressee(turn_or_text: Any) -> bool:
     Obejmuje:
     - EN: you guys, you all, you lot, everyone, listen up, plural vocative, your + [plural people/family/life/weapon],
     - JA: omaera, omae-tachi, kisamara, temeera, kimi-tachi, anata-tachi, minna, mina-san, shokun,
-    - PL: zaimek wy/was/wam/wami/wasz, czasownik na -cie / -liście / -łyście ze Strażnikiem Miejscownika.
+    - PL: zaimek wy/was/wam/wami/wasz (z wykluczeniem dworskich tytułów lp. Wasza Wysokość/Mość/Miłość/Ekscelencjo),
+      czasownik na -cie / -liście / -łyście z pełną stoplistą SSOT i Strażnikiem Miejscownika.
     """
     if turn_or_text is None:
         return False
@@ -750,8 +777,9 @@ def detect_turn_plural_addressee(turn_or_text: Any) -> bool:
         if JA_PLURAL_ADDRESSEE_REGEX.search(clean):
             return True
 
-        # 3. PL zaimki 2. os. lm.
-        if PL_PLURAL_PRONOUN_REGEX.search(clean):
+        # 3. PL zaimki 2. os. lm. (z wykluczeniem dworskich tytułów liczby pojedynczej 'Wasza Wysokość/Mość/...')
+        clean_no_court = _COURTLY_WASZ_TITLE_SINGULAR_RE.sub(" ", clean)
+        if PL_PLURAL_PRONOUN_REGEX.search(clean_no_court):
             return True
 
         # 4. PL formy czasu przeszłego (-liście, -łyście)
@@ -762,12 +790,18 @@ def detect_turn_plural_addressee(turn_or_text: Any) -> bool:
         if PL_PLURAL_PRESENT_VERB_REGEX.search(clean):
             return True
 
-        # 6. PL ogólne czasowniki na -cie z filtrem stoplisty rzeczowników i Strażnikiem Miejscownika
+        # 6. PL ogólne czasowniki na -cie z filtrem SSOT, rzeczowników odczasownikowych,
+        # Strażnika Miejscownika oraz śródzdaniowych wołaczy imion własnych na -ercie/-arcie/-orcie.
         for m in PL_GENERAL_CIE_VERB_REGEX.finditer(clean):
-            word = m.group(0).lower()
-            if word in PL_NON_VERB_CIE_WORDS:
+            tok_raw = m.group(0)
+            word = tok_raw.lower()
+            if word in PL_NON_VERB_CIE_WORDS or word in _SM_POLISH_NON_VERB_CIE_SSOT:
+                continue
+            if _VERBAL_NOUN_CIE_SUFFIX_RE.search(word):
                 continue
             start_idx = m.start()
+            if _sm_is_prepositional_non_verb_cie(clean, start_idx):
+                continue
             pre_ctx = clean[:start_idx].strip().lower()
             # Strażnik Homonimii Miejscownika:
             # Wyklucz rzeczowniki w miejscowniku po przyimkach (w, we, o, na, po, przy, do, z, ze, od, dla itd.)
@@ -776,6 +810,15 @@ def detect_turn_plural_addressee(turn_or_text: Any) -> bool:
             if word in POLISH_COMMON_NOUN_LOCATIVE_HOMONYMS:
                 # Wymagaj jawnego kontekstu czasownikowego / pytającego / zaimkowego 2. osoby
                 if not re.search(r"\b(?:wy|co|kiedy|jak|czy|tam|to)\s+$", pre_ctx) and not re.search(r"^(?:wy|co|kiedy|jak|czy)\b", clean, re.IGNORECASE):
+                    continue
+            if tok_raw[0].isupper() and len(tok_raw) >= 5 and word.endswith(("ercie", "arcie", "orcie")):
+                before_tok = clean[:start_idx].rstrip()
+                at_sent_start = (
+                    not before_tok
+                    or before_tok[-1] in ".?!…–—-"
+                    or before_tok.endswith(('"', "„", "«"))
+                )
+                if not at_sent_start:
                     continue
             return True
 
