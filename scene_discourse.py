@@ -1192,22 +1192,51 @@ def _extract_character_candidates_from_bible(
                 if rec_lows & speaker_self_aliases:
                     speaker_self_aliases.update(rec_lows)
 
+    spk_first_tok = ""
+    spk_first_tok_fold = ""
+    if spk_raw:
+        spk_toks = [t for t in re.split(r"[\s\-_]+", (spk_clean or spk_raw).lower()) if len(t) >= 2 and t not in _GENERIC_ROLE_TITLES]
+        if spk_toks:
+            spk_first_tok = spk_toks[0]
+            spk_first_tok_fold = normalize_ascii_diacritics(spk_first_tok)
+    all_char_keys_low: Set[str] = set()
+    if isinstance(chars, dict):
+        for ck in chars.keys():
+            if ck and "->" not in ck:
+                ck_l = ck.strip().lower()
+                all_char_keys_low.add(ck_l)
+                all_char_keys_low.add(normalize_ascii_diacritics(ck_l))
+    spk_in_chars = bool(speaker_self_aliases & all_char_keys_low)
+
     def _is_self_candidate(name: str) -> bool:
         if not spk_raw:
             return False
-        n_l = name.strip().lower()
+        n_clean, _ = _normalize_event_actor(name)
+        n_l = (n_clean or name).strip().lower()
         n_f = normalize_ascii_diacritics(n_l)
         if n_l in speaker_self_aliases or n_f in speaker_self_aliases:
             return True
-        return _is_same_character(name, spk_raw, series_bible=series_bible)
+        if name.strip().lower() in speaker_self_aliases:
+            return True
+        # Match _is_same_character first-token fallback only when not two distinct character keys in bible
+        if spk_first_tok and not (spk_in_chars and (n_l in all_char_keys_low or n_f in all_char_keys_low)):
+            n_toks = [t for t in re.split(r"[\s\-_]+", n_l) if len(t) >= 2 and t not in _GENERIC_ROLE_TITLES]
+            if n_toks:
+                if n_toks[0] == spk_first_tok or normalize_ascii_diacritics(n_toks[0]) == spk_first_tok_fold:
+                    return True
+        return False
 
     def _register_cand(name: str, gender: Optional[str] = None, vocative: Optional[str] = None):
         if not name or "->" in name or _is_self_candidate(name):
             return
         g = gender
-        if not g and hasattr(series_bible, "get_character_gender"):
+        if not g and isinstance(chars, dict):
+            ch_rec = chars.get(name)
+            if isinstance(ch_rec, dict):
+                g = ch_rec.get("gender")
+        if not g and name not in candidates and hasattr(series_bible, "get_character_gender"):
             g = series_bible.get_character_gender(name)
-        if not g and hasattr(series_bible, "get_character_identity"):
+        if not g and name not in candidates and hasattr(series_bible, "get_character_identity"):
             ident = series_bible.get_character_identity(name)
             if ident:
                 tg = getattr(ident, "true_gender", "")
@@ -1751,6 +1780,7 @@ def _detect_event_vocative(
     if series_bible:
         candidates = _extract_character_candidates_from_bible(series_bible, current_speaker=current_speaker)
         if candidates:
+            clean_low = clean.lower()
             scored_matches: List[Tuple[int, int, int, str, str]] = []
             for char_name, cdata in candidates.items():
                 char_gender = cdata["gender"]
@@ -1763,12 +1793,15 @@ def _detect_event_vocative(
                 for cand in forms:
                     if not cand or len(cand) < 2:
                         continue
+                    cand_low = cand.lower()
+                    if cand_low not in clean_low:
+                        continue
 
                     if series_bible and hasattr(series_bible, "is_non_character_entity"):
                         if series_bible.is_non_character_entity(cand, context=clean):
                             continue
 
-                    is_distinct_voc = cand.strip().lower() in vocatives_set
+                    is_distinct_voc = cand_low.strip() in vocatives_set
                     cand_esc = re.escape(cand)
 
                     # 1a. Wołacz LUB mianownik po wykrzyknikach adresatywnych (Hej, Ej, Ty, Słuchaj, Hey)
@@ -2002,14 +2035,18 @@ def is_addressee_pivot(
         return True
 
     # a) Nowy jawny wołacz lub tytuł do innej postaci niż w linii poprzedniej
+    #    Standard 15.0 (U-2): Rozcinaj turę również wtedy, gdy po wypowiedzi ogólnej (voc_prev=None)
+    #    pojawia się nowy jawny wołacz (voc_curr) różny od dotychczasowego target_speaker.
     voc_prev, _ = _detect_event_vocative(clean_prev, series_bible=series_bible, current_speaker=spk)
     voc_curr, _ = _detect_event_vocative(clean_curr, series_bible=series_bible, current_speaker=spk)
 
     if voc_curr:
         if voc_prev and not _is_same_character(voc_curr, voc_prev, series_bible=series_bible):
             return True
-        elif not voc_prev and CONTRASTIVE_ADDRESSEE_PIVOT_REGEX.search(clean_curr):
-            return True
+        elif not voc_prev:
+            prev_target = getattr(ev_prev, "target_speaker", None)
+            if not prev_target or not _is_same_character(voc_curr, str(prev_target), series_bible=series_bible):
+                return True
 
     # b) Konstrukcja kontrastywna / spójnik przeciwstawny z zaimkiem 2. osoby przełączający odbiorcę
     if CONTRASTIVE_ADDRESSEE_PIVOT_REGEX.search(clean_curr):
