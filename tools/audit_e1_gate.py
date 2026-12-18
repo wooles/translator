@@ -395,6 +395,15 @@ _EXPLICIT_FEMALE_ACTOR_TITLE_RE = re.compile(
     r"^(?:queen|empress|princess|duchess|lady|baroness|countess|mother|grandmother|aunt|sister)\s+\S",
     re.IGNORECASE,
 )
+_PL_DWORSKI_INFORMAL_TY_RE = re.compile(
+    r"\b(?:ty|cię|tobą|tobie|twój|twoj[aąeiu]\w*|"
+    r"ci(?!\s+(?:wszyscy|sami|którzy|ludzie|żołnierze|rycerze|mężczyźni|chłopcy|goście|"
+    r"uczniowie|dworzanie|dworacy|strażnicy|słudzy|urzędnicy|starsi|młodsi|inni|drudzy|"
+    r"dwaj|trzej|czterej|obaj|tamci|moi|twoi|swoi|nasi|wasi|jej|jego|ich|wspaniali|dzielni|"
+    r"odważni|źli|dobrzy|młodzi|starzy)\b)|"
+    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
+    re.IGNORECASE,
+)
 _PL_FORMAL_TV_RE = re.compile(
     r"\b(?:pan|pani|pana|panią|panu|panie|pańsk\w*|proszę\s+[a-ząćęłńóśźż]+ć|wasz[aey]\s+(?:wysokość|ekscelencj|mość))\b",
     re.IGNORECASE,
@@ -3126,55 +3135,67 @@ def evaluate_episode_e1(
                                 }
                             )
 
-                # New Rule (13.x-4a): TV_REGISTER_DRIFT (AMBER-SPOT)
-                if pl_clean_no_quotes and not _PL_FORMAL_TV_RE.search(pl_clean_no_quotes):
-                    m_inf_tv = _PL_INFORMAL_TV_RE.search(pl_clean_no_quotes)
-                    if m_inf_tv:
-                        is_generic_you_tv = (not has_verified_addressee_2p) and bool(
-                            _EN_GENERIC_YOU_TV_RE.search(en_cov_clean)
-                        )
-                        if not is_generic_you_tv:
-                            tv_drift_reason: Optional[str] = None
-                            a3_hint_curr = str(((le_entry.get("notes_meta") or {}).get("a3_tv_hint") if le_entry else "") or "").strip()
-                            a3_hint_low = a3_hint_curr.lower()
-                            is_courtly_or_ty_a3 = (
-                                a3_hint_low.startswith("dworski")
-                                or bool(_COURTLY_A3_HINT_RE.match(a3_hint_curr))
-                                or bool(_INFORMAL_TY_REL_RE.search(a3_hint_curr))
-                            )
-                            if "pan/pani" in a3_hint_low and "na ty" not in a3_hint_low and not is_courtly_or_ty_a3:
-                                tv_drift_reason = "a3_formal"
-                            elif adr_name_verified:
-                                act_n_tv = _normalize_participant_name(actor)
-                                adr_n_tv = _normalize_participant_name(adr_name_verified)
-                                if (act_n_tv, adr_n_tv) in formal_tv_pairs or any(
-                                    _is_same_participant(actor, fs, bible_records)
-                                    and _is_same_participant(adr_name_verified, ft, bible_records)
-                                    for (fs, ft) in formal_tv_pairs
-                                ):
-                                    tv_drift_reason = "formal_pair"
-                            elif not has_any_adresat_tag and actor:
-                                act_n_tv = _normalize_participant_name(actor)
-                                is_sole_formal = (act_n_tv in formal_only_speakers) or any(
-                                    _is_same_participant(actor, fs, bible_records)
-                                    for fs in formal_only_speakers
+                # New Rule (13.x-4a / 15.1 DOM-4): TV_REGISTER_DRIFT (AMBER-SPOT) for pan/pani and dworski
+                if pl_clean_no_quotes:
+                    a3_hint_curr = str(((le_entry.get("notes_meta") or {}).get("a3_tv_hint") if le_entry else "") or "").strip()
+                    a3_hint_low = a3_hint_curr.lower()
+                    is_dworski_a3 = ("dworski" in a3_hint_low) and ("na ty" not in a3_hint_low) and not bool(_INFORMAL_TY_REL_RE.search(a3_hint_curr))
+                    m_inf_tv = None
+                    tv_drift_reason: Optional[str] = None
+                    is_generic_you_tv = (not has_verified_addressee_2p) and bool(
+                        _EN_GENERIC_YOU_TV_RE.search(en_cov_clean)
+                    )
+                    if not is_generic_you_tv:
+                        # In dworski regime, courtly title vocatives MUST NOT mask explicit informal 'ty' forms.
+                        if is_dworski_a3:
+                            for m_ty in _PL_DWORSKI_INFORMAL_TY_RE.finditer(pl_clean_no_quotes):
+                                if m_ty.group(0).lower() == "ci" and m_ty.start() == 0 and m_ty.group(0)[0].isupper():
+                                    continue
+                                m_inf_tv = m_ty
+                                tv_drift_reason = "a3_dworski"
+                                break
+                        if tv_drift_reason is None and not _PL_FORMAL_TV_RE.search(pl_clean_no_quotes):
+                            m_inf_tv = _PL_INFORMAL_TV_RE.search(pl_clean_no_quotes)
+                            if m_inf_tv:
+                                is_courtly_or_ty_a3 = (
+                                    a3_hint_low.startswith("dworski")
+                                    or bool(_COURTLY_A3_HINT_RE.match(a3_hint_curr))
+                                    or bool(_INFORMAL_TY_REL_RE.search(a3_hint_curr))
                                 )
-                                if is_sole_formal and _EN_2P_OR_IMP_TV_RE.search(en_cov_clean):
-                                    tv_drift_reason = "sole_formal_speaker"
+                                if "pan/pani" in a3_hint_low and "na ty" not in a3_hint_low and not is_courtly_or_ty_a3:
+                                    tv_drift_reason = "a3_formal"
+                                elif adr_name_verified:
+                                    act_n_tv = _normalize_participant_name(actor)
+                                    adr_n_tv = _normalize_participant_name(adr_name_verified)
+                                    if (act_n_tv, adr_n_tv) in formal_tv_pairs or any(
+                                        _is_same_participant(actor, fs, bible_records)
+                                        and _is_same_participant(adr_name_verified, ft, bible_records)
+                                        for (fs, ft) in formal_tv_pairs
+                                    ):
+                                        tv_drift_reason = "formal_pair"
+                                elif not has_any_adresat_tag and actor:
+                                    act_n_tv = _normalize_participant_name(actor)
+                                    is_sole_formal = (act_n_tv in formal_only_speakers) or any(
+                                        _is_same_participant(actor, fs, bible_records)
+                                        for fs in formal_only_speakers
+                                    )
+                                    if is_sole_formal and _EN_2P_OR_IMP_TV_RE.search(en_cov_clean):
+                                        tv_drift_reason = "sole_formal_speaker"
 
-                            if tv_drift_reason is not None:
-                                amber_flags.append(
-                                    {
-                                        "code": "TV_REGISTER_DRIFT",
-                                        "line_id": lid,
-                                        "ass_idx": ass_idx,
-                                        "snippet": f"ASS#{ass_idx} ({actor}, formalny rejestr pan/pani): {m_inf_tv.group(0)!r} in {_snippet(pl_clean_no_quotes, 65)}",
-                                        "detail": (
-                                            f"Formal pan/pani register drifted to informal '{m_inf_tv.group(0)}' "
-                                            f"({tv_drift_reason}) in ASS#{ass_idx}."
-                                        ),
-                                    }
-                                )
+                    if tv_drift_reason is not None and m_inf_tv is not None:
+                        reg_lbl = "dworski" if tv_drift_reason == "a3_dworski" else "pan/pani"
+                        amber_flags.append(
+                            {
+                                "code": "TV_REGISTER_DRIFT",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": f"ASS#{ass_idx} ({actor}, formalny rejestr {reg_lbl}): {m_inf_tv.group(0)!r} in {_snippet(pl_clean_no_quotes, 65)}",
+                                "detail": (
+                                    f"Formal {reg_lbl} register drifted to informal '{m_inf_tv.group(0)}' "
+                                    f"({tv_drift_reason}) in ASS#{ass_idx}."
+                                ),
+                            }
+                        )
 
             # Rule 2 (12.3.1a / 12.3.2 #3): PLURAL_VIRILITY_CONFLICT (AMBER-SPOT)
             if active_seq is not None and pl_clean_no_quotes:

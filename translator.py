@@ -5922,28 +5922,200 @@ def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional
     return None
 
 
+_PL_DWORSKI_TY_DRIFT_RE = re.compile(
+    r"\b(?:ty|cię|tobą|tobie|twój|twoj[aąeiu]\w*|"
+    r"ci(?!\s+(?:wszyscy|sami|którzy|ludzie|żołnierze|rycerze|mężczyźni|chłopcy|goście|"
+    r"uczniowie|dworzanie|dworacy|strażnicy|słudzy|urzędnicy|starsi|młodsi|inni|drudzy|"
+    r"dwaj|trzej|czterej|obaj|tamci|moi|twoi|swoi|nasi|wasi|jej|jego|ich|wspaniali|dzielni|"
+    r"odważni|źli|dobrzy|młodzi|starzy)\b)|"
+    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
+    re.IGNORECASE,
+)
+
+
 def _has_formal_tv_drift_in_pl(pl_text: str, tv_context_str: str) -> bool:
-    """Returns True when a formal pan/pani T-V directive is violated by informal 'ty' forms in the PL draft."""
+    """Returns True when a formal pan/pani or dworski T-V directive is violated by informal 'ty' forms in the PL draft."""
     if not pl_text or not tv_context_str:
         return False
     ctx_low = str(tv_context_str).lower()
-    has_formal_tv = False
+    is_formal_pan_pani = False
+    is_formal_dworski = False
     m_tag = re.search(r"\[zwrot\s+t-v:\s*([^\]]+)\]", ctx_low)
-    if m_tag:
-        tag_val = m_tag.group(1)
-        if "pan/pani" in tag_val and "na ty" not in tag_val:
-            has_formal_tv = True
-    elif "pan/pani" in ctx_low and "na ty" not in ctx_low:
-        has_formal_tv = True
-    if not has_formal_tv:
+    tag_val = m_tag.group(1) if m_tag else ctx_low
+    if "na ty" not in tag_val:
+        if "pan/pani" in tag_val:
+            is_formal_pan_pani = True
+        if "dworski" in tag_val:
+            is_formal_dworski = True
+    if not (is_formal_pan_pani or is_formal_dworski):
         return False
+    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not clean:
+        return False
+    # Standard 15.1 (DOM-4): In 'dworski' regime, a courtly title vocative ('..., Wasza Wysokość.')
+    # MUST NOT mask explicit 2P sg informal 'ty'/'cię'/'ci'/'tobą'/'tobie'/'twój'/'-łeś'/'-łaś' forms.
+    if is_formal_dworski:
+        for m_ty in _PL_DWORSKI_TY_DRIFT_RE.finditer(clean):
+            tok_l = m_ty.group(0).lower()
+            if tok_l == "ci" and m_ty.start() == 0 and m_ty.group(0)[0].isupper():
+                continue
+            return True
     raw_no_ass = re.sub(r"\{[^}]*\}", "", str(pl_text or "")).replace(r"\N", " ").replace("\n", " ")
     if raw_no_ass and _PL_TV_FORMAL_GUARD_RE.search(raw_no_ass):
         return False
-    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
-    if not clean or _PL_TV_FORMAL_GUARD_RE.search(clean):
+    if _PL_TV_FORMAL_GUARD_RE.search(clean):
         return False
     return bool(_PL_TV_INFORMAL_DRIFT_RE.search(clean))
+
+
+# Standard 15.1 (DOM-5): Deterministic EN 1P singular -> PL 3P plural '-ą' verb mismatch detector
+_EN_1P_LEAD_IN_RE = re.compile(
+    r"^(?:(?:well|so|then|yes|yeah|no|nope|fine|okay|ok|right|sure|actually|honestly|"
+    r"anyway|however|still|now|oh|ah|hey|wait|listen|look|please|sorry|thanks|"
+    r"thank\s+you|forgive\s+me|excuse\s+me|of\s+course|very\s+well|understood|alright|"
+    r"sir|ma'am|lady|lord|master|my\s+lord|my\s+lady|your\s+(?:highness|majesty))\s*[,!.]+\s*)*",
+    re.IGNORECASE,
+)
+_EN_1P_STRICT_START_RE = re.compile(
+    r"^(?:I\s+(?:shall|will|won't|would|should|can|cannot|can't|could|must|might|may|do|don't|am|was|have|had|"
+    r"just|always|never|really|still|already|also|only|promise|swear|believe|think|know|hope|want|need|"
+    r"leave|go|come|take|make|give|bring|send|deliver|find|get|keep|hold|stay|wait|try|see|hear|feel|say|tell|ask|"
+    r"help|protect|save|stop|start|begin|check|look|handle|deal|accept|refuse|agree|prepare|bring|show|write|read|pay|buy|sell|"
+    r"call|meet|join|follow|lead|watch|listen|return|report|inform|explain|answer|finish|complete|carry|grant|allow|swear|ensure)\b"
+    r"|I'(?:ll|m|ve|d)\b)"
+)
+_EN_3P_PLURAL_OR_MIXED_RE = re.compile(
+    r"\b(?:they|them|their|theirs|themselves|they're|they've|they'll|they'd|"
+    r"people|everyone|everybody|someone|somebody|anyone|anybody|nobody|others|those|these|both|"
+    r"we|our|ours|us|we're|we'll|we've|we'd|all\s+of\s+them|all\s+of\s+us)\b",
+    re.IGNORECASE,
+)
+_EN_SUBORDINATE_OR_PLURAL_SUBJ_RE = re.compile(
+    r"\b(?:who|which|whose|when|while|before|after|until|unless|because|since|as\s+soon\s+as|"
+    r"if\s+(?:they|we|people|everyone|those|these|the\s+\w+s))\b|"
+    r"\b[a-z]{3,}s\s+(?:are|were|have|had|will|would|can|could|may|might|must|shall|should|do|did|don't|didn't|won't)\b",
+    re.IGNORECASE,
+)
+_PL_1P_SG_ANY_RE = re.compile(
+    r"\b(?:ja|mnie|mi|mną|mój|moj[aąeiu]\w*|moim\w*|sobie|będę|jestem|mam|wiem|znam|umiem|"
+    r"dam|zdam|oddam|podam|sprzedam|wydam|zjem|jem|śpię|powiem|odpowiem|opowiem|rozumiem|zrozumiem|śmiem|"
+    r"[a-ząćęłńóśźż]{2,}ę|[a-ząćęłńóśźż]{2,}(?:łem|łam|łbym|łabym|bym)|"
+    r"[a-ząćęłńóśźż]+(?:am|em))\b",
+    re.IGNORECASE,
+)
+_PL_NON_1P_AM_EM_EXACT = frozenset({
+    "tam", "sam", "nam", "wam", "ten", "tem", "krem", "problem", "system", "darem",
+    "głosem", "czasem", "razem", "potem", "zatem", "bowiem", "owiem", "modem", "totem",
+    "szlam", "chłam", "błam", "odłam", "rozłam", "program", "telegram", "kilogram", "diagram",
+})
+_PL_PREP_BEFORE_INST_RE = re.compile(
+    r"(?:^|(?<!\w))(?:z|ze|w|we|na|za|nad|nade|pod|pode|przed|przede|między|poza|po)\s+$",
+    re.IGNORECASE,
+)
+_PL_NON_VERB_A_OGONEK_SUFFIX_RE = re.compile(
+    r"(?:ością|nością|iścią|ką|gą|wką|cką|zką|ską|dzą|ową|iwą|awą|ewą|yną|iną|icą|ycą|"
+    r"eją|cją|sją|zją|dłą|tłą|błą|chą|są)$",
+    re.IGNORECASE,
+)
+_PL_NON_VERB_A_OGONEK_EXACT = frozenset({
+    "tą", "ją", "nią", "mą", "twą", "swą", "naszą", "waszą", "swoją", "moją", "twoją",
+    "całą", "samą", "jedną", "inną", "żadną", "każdą", "nową", "starą", "dobrą", "złą",
+    "wielką", "małą", "białą", "czarną", "prawą", "lewą", "własną", "główną", "pełną",
+    "pierwszą", "drugą", "trzecią", "następną", "ostatnią", "prawdziwą", "samotną", "kolejną",
+    "pewną", "samą", "siłą", "drogą", "sprawą", "stroną", "nocą", "wodą", "krwią", "ręką",
+    "głową", "porą", "winą", "osobą", "żoną", "mamą", "matką", "siostrą", "córką", "szkołą",
+    "klasą", "pracą", "służbą", "armią", "bronią", "magią", "mocą", "częścią", "chwilą",
+    "minutą", "godziną", "myślą", "duszą", "twarzą", "szansą", "prawdą", "resztą", "nazwą",
+    "formą", "grupą", "parą", "rolą", "walką", "wojną", "sceną", "raną", "karą", "ceną",
+    "ziemią", "wyspą", "gwiazdą", "górą", "rzeką", "falą", "wiosną", "zimą", "jesienią",
+    "chęcią", "wolą", "sobą", "tobą", "mną", "obą", "są", "młodą", "cichą", "świętą", "czystą",
+    "jasną", "ciemną", "żywą", "martwą", "prostą", "trudną", "łatwą", "ważną", "tajną", "krótką",
+    "długą", "wysoką", "niską", "głęboką", "szeroką", "grubą", "chudą", "ładną", "brzydką",
+    "mądrą", "głupią", "silną", "słabą", "szybką", "wolną", "dziwną", "straszną", "okrutną",
+    "piękną", "szczęśliwą", "smutną", "wesołą", "gotową", "zdrową", "chorą", "martwą",
+})
+_PL_VERB_3P_PL_OGONEK_RE = re.compile(
+    r"^(?:nie\s+|zaraz\s+|już\s+|teraz\s+|wkrótce\s+|natychmiast\s+|jutro\s+|dziś\s+|"
+    r"tutaj\s+|tam\s+|chętnie\s+|osobiście\s+|zawsze\s+|nigdy\s+|sam\s+|sama\s+|ja\s+)?"
+    r"([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}ą)\b"
+)
+
+
+def _has_pl_1p_sg_marker(clean_pl: str) -> bool:
+    for m in _PL_1P_SG_ANY_RE.finditer(clean_pl):
+        w = m.group(0).lower()
+        if w in _PL_NON_1P_AM_EM_EXACT:
+            continue
+        # Guard common masculine instrumental nouns ending in -em (e.g., listem, mieczem, głosem)
+        if w.endswith("em") and w not in ("jestem", "wiem", "powiem", "odpowiem", "opowiem", "rozumiem", "zrozumiem", "umiem", "zjem", "jem", "śmiem") and not w.endswith(("łem", "łbym")):
+            continue
+        # Guard common non-verb -am adverbs/nouns (only accept verbs ending in -am after skipping prepositions)
+        if w.endswith("am") and w not in ("mam", "dam", "zdam", "oddam", "podam", "sprzedam", "wydam", "znam", "kocham", "czekam", "szukam", "pytam", "słucham", "czytam", "oglądam", "pomagam", "staram", "uważam", "wybieram", "przepraszam", "działam", "wołam") and not w.endswith(("łam", "łabym")):
+            continue
+        return True
+    return False
+
+
+def _detect_en_1p_pl_3p_verb_mismatch(en_text: str, pl_text: str) -> Optional[str]:
+    """
+    Standard 15.1 (DOM-5, Z1-pure): Detects unambiguous 1P singular EN ('I shall deliver...')
+    mistranslated with a 3P plural '-ą' Polish verb at predicate position ('Dostarczą list.')
+    without any 1P singular marker in PL (typical 'ę' -> 'ą' typo).
+    Returns matched Polish verb token or None.
+    """
+    if not en_text or not pl_text:
+        return None
+    en_clean = _strip_ass_and_quotes_for_13x4b(en_text)
+    pl_clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not en_clean or not pl_clean:
+        return None
+    en_clean_body = _EN_1P_LEAD_IN_RE.sub("", en_clean).strip()
+    if not _EN_1P_STRICT_START_RE.match(en_clean_body):
+        return None
+    if _EN_3P_PLURAL_OR_MIXED_RE.search(en_clean):
+        return None
+    if _EN_SUBORDINATE_OR_PLURAL_SUBJ_RE.search(en_clean):
+        return None
+    # Strip any trailing exclamation/question split before checking clause start
+    if _has_pl_1p_sg_marker(pl_clean):
+        return None
+    # Check sentence-initial predicate candidate only (prevents instrumental noun FPs mid-sentence)
+    clauses = re.split(r"(?:[.!?…]+|\s+[—–-]\s+)", pl_clean)
+    for cl in clauses:
+        cl_s = cl.strip().lstrip("„\"«(").strip()
+        if not cl_s:
+            continue
+        m_v = _PL_VERB_3P_PL_OGONEK_RE.match(cl_s)
+        if not m_v:
+            continue
+        cand = m_v.group(1)
+        cand_low = cand.lower()
+        # Reject if preceded by preposition inside matched prefix
+        prefix_before = cl_s[:m_v.start(1)]
+        if prefix_before and _PL_PREP_BEFORE_INST_RE.search(prefix_before):
+            continue
+        if cand_low in _PL_NON_VERB_A_OGONEK_EXACT:
+            continue
+        if _PL_NON_VERB_A_OGONEK_SUFFIX_RE.search(cand_low):
+            continue
+        # Reject noun phrases / adj+noun pairs like 'Nową szkołą' / 'Cichą nocą' (two consecutive -ą tokens)
+        after_s = cl_s[m_v.end(1):].lstrip()
+        m_next = re.match(r"^([a-ząćęłńóśźż]+)ą\b", after_s, re.IGNORECASE)
+        if m_next:
+            continue
+        # Require a non-instrumental verb-like ending: exclude pure adjectives/participles -nąca/-ową etc.
+        # Most Polish 3P plural verbs matching ę->ą end in -czą/-szą/-dzą/-rzą/-żą/-cią/-nią/-ją/-ną/-zą/-są/-wą/-bą/-pą/-mą/-łżą/-grą
+        if cand_low.endswith(("łką", "ną", "tą", "dą")) and cand_low not in (
+            "zaczną", "spoczną", "zamkną", "odpoczną", "wspomną", "zapomną", "płyną", "miną",
+            "krzykną", "dotkną", "wytkną", "pragną", "ciągną", "osiągną", "biegną", "staną",
+            "zostaną", "dostaną", "przestaną", "powstaną", "rozstaną", "dadzą", "idą", "pójdą",
+            "przyjdą", "wyjdą", "wejdą", "przejdą", "odejdą", "zejdą", "znajdą", "będą", "jedzą",
+            "zjedzą", "powiedzą", "odpowiedzą", "wiedzą", "widzą", "siedzą", "wiodą", "kładą",
+            "kradną", "padną", "wpadną", "siądą", "usiądą", "osiądą", "spadną",
+        ):
+            continue
+        return cand
+    return None
 
 
 def _get_sticky_seq_key(active_seq: Any) -> str:
@@ -8880,7 +9052,7 @@ class MultimodalTranslator:
         if prev_entry is not None:
             prev_tgt, prev_hint = prev_entry
             prev_hint_low = str(prev_hint or "").lower()
-            if "pan/pani" in prev_hint_low and "na ty" not in prev_hint_low:
+            if ("pan/pani" in prev_hint_low or "dworski" in prev_hint_low) and "na ty" not in prev_hint_low:
                 if (
                     not _is_blocked_by_other_obs13c_hypothesis(prev_tgt)
                     and not _has_vocative_to_other_character(
@@ -8911,7 +9083,7 @@ class MultimodalTranslator:
                 s_low = extract_clean_speaker_name(rel_s).strip().lower()
                 if rel_s.lower() in spk_aliases or s_low in spk_aliases:
                     tv_dir = _extract_tv_directive_from_desc(rel_f)
-                    if tv_dir and tv_dir.lower().startswith("pan/pani"):
+                    if tv_dir and (tv_dir.lower().startswith("pan/pani") or (tv_dir.lower().startswith("dworski") and "na ty" not in tv_dir.lower())):
                         formal_targets.append((extract_clean_speaker_name(rel_t).strip() or rel_t, tv_dir))
                     else:
                         has_nonformal_rel = True
@@ -8932,7 +9104,7 @@ class MultimodalTranslator:
                 lhs_clean = extract_clean_speaker_name(lhs).strip().lower()
                 if lhs.lower() in spk_aliases or lhs_clean in spk_aliases:
                     tv_dir = _extract_tv_directive_from_desc(str(rel_desc or ""))
-                    if tv_dir and tv_dir.lower().startswith("pan/pani"):
+                    if tv_dir and (tv_dir.lower().startswith("pan/pani") or (tv_dir.lower().startswith("dworski") and "na ty" not in tv_dir.lower())):
                         formal_targets.append((extract_clean_speaker_name(rhs).strip() or rhs, tv_dir))
                     else:
                         has_nonformal_rel = True
@@ -12502,6 +12674,23 @@ class MultimodalTranslator:
                     if note_2p not in existing_notes_2p:
                         item["notes"] = f"{existing_notes_2p} {note_2p}".strip()
 
+        # Standard 15.1 (DOM-5): Mandatory F2 escalation for unambiguous EN 1P singular -> PL 3P plural '-ą' typo
+        has_1p_3p_person_mismatch = False
+        if not item.get("is_sign") and not item.get("is_song") and not item.get("is_internal_monologue") and pl_val:
+            matched_1p3p = _detect_en_1p_pl_3p_verb_mismatch(str(item.get("en") or ""), pl_val)
+            if matched_1p3p:
+                has_1p_3p_person_mismatch = True
+                score += 250
+                critical_cot = True
+                reasons.append("en_1p_pl_3p_person_mismatch:+250")
+                existing_notes_1p3p = str(item.get("notes") or "").strip()
+                note_1p3p = (
+                    f"[Korekta osoby 1P->3P: źródło EN ma 1. os. lp. ('I ...'), wykryto formę 3. os. lm. '{matched_1p3p}' — "
+                    f"popraw orzeczenie na 1. os. lp. (-ę)]"
+                )
+                if note_1p3p not in existing_notes_1p3p:
+                    item["notes"] = f"{existing_notes_1p3p} {note_1p3p}".strip()
+
         # D-2 (12.0.0): Suppress trivial <=3-word replies when free of critical/editorial alerts
         is_trivial_short = (
             word_cnt <= 3
@@ -12522,6 +12711,7 @@ class MultimodalTranslator:
             and not has_tv_register_drift
             and not has_verified_1p_mismatch
             and not has_verified_2p_mismatch
+            and not has_1p_3p_person_mismatch
         )
         if is_trivial_short:
             new_score = max(0, score - 25)
@@ -12833,7 +13023,7 @@ class MultimodalTranslator:
                             sc_out += l1_bonus - 120
                             r_list[r_i] = f"{tag_pfx}+{l1_bonus}"
                         break
-            for tag_pfx in ("verified_1p_gender_mismatch:", "verified_2p_gender_mismatch:"):
+            for tag_pfx in ("verified_1p_gender_mismatch:", "verified_2p_gender_mismatch:", "en_1p_pl_3p_person_mismatch:"):
                 for r_i, r_val in enumerate(r_list):
                     if r_val.startswith(tag_pfx):
                         l1_escalated_positions.add(pos_i)

@@ -164,6 +164,29 @@ def enforce_sign_nominative_orthography(
     return refined_pl
 
 
+_CATCHPHRASE_NOTE_RE = re.compile(
+    r"KWESTIA-WIZYT[ÓO]WKA\s*:\s*(?:'([^']+)'|\"([^\"]+)\")",
+    re.IGNORECASE,
+)
+
+
+def _extract_locked_catchphrase_from_notes(notes: str) -> Optional[str]:
+    if not notes:
+        return None
+    m = _CATCHPHRASE_NOTE_RE.search(str(notes))
+    if not m:
+        return None
+    val = (m.group(1) or m.group(2) or "").strip()
+    return val or None
+
+
+def _normalize_catchphrase_for_compare(text: str) -> str:
+    t = re.sub(r"\{[^}]*\}", "", str(text or ""))
+    t = t.replace(r"\N", " ").replace(r"\n", " ").replace("\n", " ")
+    t = re.sub(r"[.!?,;:…\"'„”«»()\[\]—–\-]+", " ", t)
+    return " ".join(t.lower().split()).strip()
+
+
 def _guard_phase2_regressions(
     f1_pl: Union[str, List[Dict[str, Any]]],
     refined_pl: str = "",
@@ -176,6 +199,7 @@ def _guard_phase2_regressions(
     series_bible: Optional[Any] = None,
     prev_line_pl: Optional[str] = None,
     prev_line_en: Optional[str] = None,
+    locked_catchphrase: Optional[str] = None,
     **kwargs
 ) -> Union[str, List[Dict[str, Any]]]:
     """
@@ -204,6 +228,11 @@ def _guard_phase2_regressions(
                 series_bible=item.get("series_bible") or series_bible,
                 prev_line_pl=p_f2,
                 prev_line_en=p_en,
+                locked_catchphrase=(
+                    item.get("locked_catchphrase")
+                    or _extract_locked_catchphrase_from_notes(str(item.get("notes") or ""))
+                    or locked_catchphrase
+                ),
                 **kwargs
             )
             item_out = dict(item)
@@ -227,6 +256,24 @@ def _guard_phase2_regressions(
 
     if not refined_pl:
         return f1_pl or ""
+
+    # Standard 15.1 (DOM-3): Absolute priority of frozen KWESTIA-WIZYTÓWKA over F2 shortening / Mouth-Pacing
+    if locked_catchphrase:
+        cp_norm = _normalize_catchphrase_for_compare(locked_catchphrase)
+        if cp_norm:
+            f1_cp_norm = _normalize_catchphrase_for_compare(f1_pl)
+            ref_cp_norm = _normalize_catchphrase_for_compare(refined_pl)
+            if cp_norm in f1_cp_norm and cp_norm not in ref_cp_norm:
+                return f1_pl
+
+    # Standard 15.1 (DOM-5): Reject F2 regression introducing 3P plural '-ą' verb when EN is 1P singular and F1 was 1P singular
+    if source_en and f1_pl and refined_pl:
+        try:
+            from translator import _detect_en_1p_pl_3p_verb_mismatch as _det_1p3p_ver
+            if _det_1p3p_ver(source_en, refined_pl) and not _det_1p3p_ver(source_en, f1_pl):
+                return f1_pl
+        except Exception:
+            pass
 
     # Normalize malformed ASS tags in refined text first
     refined_pl = normalize_ass_tags(refined_pl)
@@ -925,12 +972,24 @@ class DialogueVerifier:
             if addressee_label:
                 char_info = f"{char_info} -> [Adresat: {addressee_label}]"
 
+            # Standard 15.1 (DOM-3): Extract frozen KWESTIA-WIZYTÓWKA to protect against Mouth-Pacing truncation
+            raw_notes_pre = str(item.get("notes") or "").strip()
+            item_locked_cp = (
+                str(item.get("locked_catchphrase") or "").strip()
+                or _extract_locked_catchphrase_from_notes(raw_notes_pre)
+                or ""
+            )
+
             # Actor & Voice profile
             actor_cues = []
             if item.get('speaker_voice'):
-                actor_cues.append(f"akustyka głosu mówcy bieżącej linii (wyłącznie mówca): {item['speaker_voice']}")
+                sv_txt = str(item['speaker_voice'])
+                if not (item_locked_cp and "mouth" in sv_txt.lower() and "pacing" in sv_txt.lower()):
+                    actor_cues.append(f"akustyka głosu mówcy bieżącej linii (wyłącznie mówca): {sv_txt}")
             if item.get('prosody'):
-                actor_cues.append(f"akustyka głosu mówcy bieżącej linii (wyłącznie mówca): {item['prosody']}")
+                pr_txt = str(item['prosody'])
+                if not (item_locked_cp and "mouth" in pr_txt.lower() and "pacing" in pr_txt.lower()):
+                    actor_cues.append(f"akustyka głosu mówcy bieżącej linii (wyłącznie mówca): {pr_txt}")
             if item.get('pragmatic_register'):
                 actor_cues.append(f"Rejestr: {item['pragmatic_register']}")
             actor_line = f"  [Aktorstwo i Rejestr]: {', '.join(actor_cues)}\n" if actor_cues else ""
@@ -968,7 +1027,11 @@ class DialogueVerifier:
                 if max_pl_chars < 15:
                     max_pl_chars = 15
                 directive_lines.append(f"    • BUDŻET ZNAKOWY AVT: Maksymalnie {max_pl_chars} znaków ze spacjami (optimum 14–15 CPS, pułap 17.0 z/s, limit 38 CPL, max 2 wiersze na ekranie) – NIE PRZEKRACZAJ!")
-            if item.get('condensation_directive'):
+            if item_locked_cp:
+                directive_lines.append(
+                    f"    • OCHRONA KWESTII-WIZYTÓWKI: Zachowaj dosłownie frazę '{item_locked_cp}' — zakaz zmiany, parafrazy lub skracania tej frazy dla redukcji sylab / Mouth-Pacing!"
+                )
+            elif item.get('condensation_directive'):
                 directive_lines.append(f"    • Kondensacja: {item['condensation_directive'].strip()}")
             elif item.get('cps_warning'):
                 directive_lines.append(f"    • Tempo CPS: {item['cps_warning'].strip()}")
@@ -1336,6 +1399,11 @@ class DialogueVerifier:
                             or _is_whole_line_italic(src_en)
                             or (_is_whole_line_italic(f1_text) and not is_f1_false_italic)
                         )
+                        item_locked_cp_guard = (
+                            str(orig_it.get("locked_catchphrase") or "").strip()
+                            or _extract_locked_catchphrase_from_notes(str(orig_it.get("notes") or ""))
+                            or None
+                        )
                         guarded = _guard_phase2_regressions(
                             f1_pl=f1_text,
                             refined_pl=r.refined_pl,
@@ -1346,6 +1414,7 @@ class DialogueVerifier:
                             prev_line_f1=prev_txt,
                             prev_line_pl=prev_txt,
                             prev_line_en=prev_en,
+                            locked_catchphrase=item_locked_cp_guard,
                             is_internal_monologue=is_monologue_guard
                         )
                         if guarded != r.refined_pl:
