@@ -1010,3 +1010,595 @@ def test_15_0a_e1_gate_catches_untranslated_long_sign(tmp_path: Path):
     assert untr_flags[0]["ass_idx"] == 1
 
 
+# =============================================================================
+# STANDARD 15.0b (RC-OFF-1 .. RC-OFF-9) — 100% Z1-PURE SYNTHETIC TESTS
+# =============================================================================
+
+
+def _make_in_memory_bible(characters: dict, relations: dict | None = None):
+    import threading
+    from series_memory import SeriesBible
+
+    sb = SeriesBible.__new__(SeriesBible)
+    sb._lock = threading.RLock()
+    sb.data = {
+        "characters": dict(characters),
+        "relations": dict(relations or {}),
+        "relationships": dict(relations or {}),
+        "declensions": {},
+        "glossary": {},
+        "entity_categories": {},
+    }
+    sb.relations = sb.data["relations"]
+    sb._actor_aliases_index = {}
+    sb.file_path = None
+    if hasattr(sb, "_rebuild_actor_aliases_index"):
+        sb._rebuild_actor_aliases_index()
+    return sb
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_1_profiler_gender_alert_contradicting_p0_suppressed():
+    from profiler import (
+        DangerLinePreScan,
+        EpisodeProfile,
+        is_profiler_gender_alert_contradicting_bible,
+        resolve_profile_alerts_to_events,
+    )
+    from series_memory import SeriesBible
+
+    sb = _make_in_memory_bible(
+        {
+            "Aurelian": {
+                "name": "Aurelian",
+                "gender": "MALE",
+                "has_verified_gender": True,
+                "confidence": 0.98,
+                "priority": "P0",
+                "aliases": ["Aurelian", "Mistrz Aurelian"],
+            },
+            "Celestyna": {
+                "name": "Celestyna",
+                "gender": "FEMALE",
+                "has_verified_gender": True,
+                "confidence": 0.97,
+                "priority": "P0",
+                "aliases": ["Celestyna"],
+            },
+        }
+    )
+
+    # 1. Contradictory: feminine/non-virile guidance for group containing verified P0 MALE -> True (blocked)
+    assert is_profiler_gender_alert_contradicting_bible(
+        "Aurelian i Celestyna rozmawiają o wspólnym planie.",
+        "Użyj wyłącznie form żeńskich i niemęskoosobowych (-łyśmy).",
+        series_bible=sb,
+    ) is True
+
+    # 2. Contradictory: masculine-only guidance when only verified P0 FEMALE is mentioned -> True (blocked)
+    assert is_profiler_gender_alert_contradicting_bible(
+        "Celestyna wspomina dawną przysięgę.",
+        "Zastosuj formy męskoosobowe i męskie w 1. osobie.",
+        series_bible=sb,
+    ) is True
+
+    # 3. Consistent: masculine/virile guidance for mixed group with verified MALE -> False (allowed)
+    assert is_profiler_gender_alert_contradicting_bible(
+        "Aurelian i Celestyna wyruszają razem.",
+        "Zastosuj formy męskoosobowe (-liśmy) z uwagi na obecność mężczyzny.",
+        series_bible=sb,
+    ) is False
+
+    # 4. Consistent: feminine guidance for verified FEMALE only -> False (allowed)
+    assert is_profiler_gender_alert_contradicting_bible(
+        "Celestyna odpowiada sama.",
+        "Zachowaj formy żeńskie (-łam).",
+        series_bible=sb,
+    ) is False
+
+    # 5. End-to-end suppression inside resolve_profile_alerts_to_events
+    prof = EpisodeProfile(
+        danger_lines_prescan=[
+            DangerLinePreScan(
+                approx_time="00:01:00",
+                english_phrase="We should go together right now.",
+                contextual_trap="Aurelian i Celestyna mówią w 1. os. lm.",
+                contextual_guidance="Użyj form niemęskoosobowych (-łyśmy) dla całej grupy.",
+            ),
+            DangerLinePreScan(
+                approx_time="00:02:00",
+                english_phrase="I will guard the gate alone.",
+                contextual_trap="Celestyna składa przysięgę.",
+                contextual_guidance="Użyj formy żeńskiej 1. os. (-łam).",
+            ),
+        ]
+    )
+    evs = [
+        (0, pysubs2.SSAEvent(start=60000, end=62000, name="Aurelian", text="We should go together right now."), "We should go together right now.", ""),
+        (1, pysubs2.SSAEvent(start=120000, end=122000, name="Celestyna", text="I will guard the gate alone."), "I will guard the gate alone.", ""),
+    ]
+    alerts = resolve_profile_alerts_to_events(prof, evs, series_bible=sb)
+    assert 0 not in alerts
+    assert 1 in alerts and any("pułapka_profilera" in a for a in alerts[1])
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_2_dramatic_sequence_female_only_reset_when_male_speaks_in_window():
+    from profiler import DramaticSequence, EpisodeProfiler
+
+    sb = _make_in_memory_bible(
+        {
+            "Klara": {"name": "Klara", "gender": "FEMALE", "has_verified_gender": True, "priority": "P0", "confidence": 0.99, "aliases": ["Klara"]},
+            "Beatrycze": {"name": "Beatrycze", "gender": "FEMALE", "has_verified_gender": True, "priority": "P0", "confidence": 0.99, "aliases": ["Beatrycze"]},
+            "Oktawian": {"name": "Oktawian", "gender": "MALE", "has_verified_gender": True, "priority": "P0", "confidence": 0.99, "aliases": ["Oktawian"]},
+        }
+    )
+
+    seq_fem_drift = DramaticSequence(
+        sequence_name="Courtyard",
+        time_range="00:01:00 - 00:03:00",
+        dramatic_summary="Rozmowa na dziedzińcu z niespodziewanym przybyciem gościa.",
+        dominant_tone="spokojny",
+        characters_present=["Klara", "Beatrycze"],
+        female_only_scene=True,
+        male_only_scene=False,
+    )
+    seq_male_drift = DramaticSequence(
+        sequence_name="Hallway",
+        time_range="00:04:00 - 00:06:00",
+        dramatic_summary="Spotkanie w korytarzu z udziałem rozmówczyni.",
+        dominant_tone="napięty",
+        characters_present=["Oktawian"],
+        female_only_scene=False,
+        male_only_scene=True,
+    )
+    events = [
+        pysubs2.SSAEvent(start=70000, end=72000, style="Default", name="Klara", text="Let's prepare the tea."),
+        pysubs2.SSAEvent(start=95000, end=97000, style="Default", name="Oktawian", text="I brought the ledger."),
+        pysubs2.SSAEvent(start=260000, end=262000, style="Default", name="Beatrycze", text="Wait for my signal."),
+        # Sign event with male/female actor should NOT count as dialogue speaker
+        pysubs2.SSAEvent(start=265000, end=267000, style="Signs", name="Oktawian", text="HALLWAY SIGN"),
+    ]
+
+    enriched = EpisodeProfiler.enrich_sequences_with_entity_mentions(
+        [seq_fem_drift, seq_male_drift],
+        events=events,
+        series_bible=sb,
+    )
+    reconciled = EpisodeProfiler.reconcile_prepass_with_p0(
+        enriched,
+        series_bible=sb,
+        events=events,
+    )
+    assert reconciled[0].female_only_scene is False
+    assert reconciled[1].male_only_scene is False
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_3_scene_discourse_no_first_token_family_gender_collision():
+    from scene_discourse import _resolve_character_canonical_and_gender
+
+    sb = _make_in_memory_bible(
+        {
+            "Valen Corvus's Mother": {
+                "name": "Valen Corvus's Mother",
+                "gender": "FEMALE",
+                "has_verified_gender": True,
+                "priority": "P0",
+                "confidence": 1.0,
+                "aliases": ["Valen Corvus's Mother", "Valen"],
+            },
+            "Valen Lyra": {
+                "name": "Valen Lyra",
+                "gender": "FEMALE",
+                "has_verified_gender": True,
+                "priority": "P0",
+                "confidence": 1.0,
+                "aliases": ["Valen Lyra"],
+            },
+            "Valen Corvus": {
+                "name": "Valen Corvus",
+                "gender": "MALE",
+                "has_verified_gender": True,
+                "priority": "P0",
+                "confidence": 1.0,
+                "aliases": ["Valen Corvus"],
+            },
+        }
+    )
+
+    # Exact multi-word match wins immediately in Layer 1 — never hijacked by Valen's Mother or Valen Lyra
+    canon, g, conf = _resolve_character_canonical_and_gender("Valen Corvus", series_bible=sb)
+    assert g == "MALE"
+    assert conf >= 0.95
+
+    # Unknown sibling 'Valen Darius' sharing first token 'Valen' must NEVER inherit FEMALE from 'Valen Corvus's Mother' or 'Valen Lyra'
+    _c_unk, g_unk, _conf_unk = _resolve_character_canonical_and_gender("Valen Darius", series_bible=sb)
+    assert g_unk is None
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_4_whisper_register_genre_and_profile_matrix():
+    from whisper_disambiguator import WhisperDisambiguator
+
+    # 1. Feudal register blocked in modern Tokyo/school setting, allowed in historical/fantasy court
+    reg_feudal = "Feudalny poddańczy / Wasal"
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_feudal,
+            speaker_name="StudentAlpha",
+            setting_era="Współczesne Tokio, liceum, komedia romantyczna",
+        )
+        is None
+    )
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_feudal,
+            speaker_name="RetainerAlpha",
+            setting_era="Epoka feudalna, dwór cesarski, fantasy",
+        )
+        == reg_feudal
+    )
+
+    # 2. Youth/slang register blocked in historical court setting unless profile declares slang
+    reg_youth = "Młodzieżowy / Swobodny"
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_youth,
+            speaker_name="LadyCourt",
+            character_dossier={"name": "LadyCourt", "gender": "FEMALE", "speech_style_pl": "dystyngowany styl dworski"},
+            setting_era="Starożytna dynastia, pałac cesarski",
+        )
+        is None
+    )
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_youth,
+            speaker_name="StreetKid",
+            character_dossier={"name": "StreetKid", "gender": "MALE", "speech_style_pl": "uliczny slang potoczny"},
+            setting_era="Starożytna dynastia, pałac cesarski",
+        )
+        == reg_youth
+    )
+
+    # 3. Aristocratic / Ojou-sama blocked for ordinary modern high-school student, allowed for noble profile
+    reg_ojou = "Arystokratyczny / Ojou-sama"
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_ojou,
+            speaker_name="SchoolGirl",
+            character_dossier={"name": "SchoolGirl", "gender": "FEMALE", "speech_style_pl": "zwykła rozmowna licealistka"},
+            setting_era="Współczesne liceum, okruchy życia",
+        )
+        is None
+    )
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_ojou,
+            speaker_name="NobleLady",
+            character_dossier={"name": "NobleLady", "gender": "FEMALE", "speech_style_pl": "elegancka dama arystokratka"},
+            setting_era="Współczesne liceum, okruchy życia",
+        )
+        == reg_ojou
+    )
+
+    # 4. Rough soldier register blocked for calm modern schoolboy without battle cry, allowed with battle cry or soldier profile
+    reg_soldier = "Szorstki żołnierski / Bojowy"
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_soldier,
+            speaker_name="QuietBoy",
+            character_dossier={"name": "QuietBoy", "gender": "MALE", "speech_style_pl": "spokojny uczeń liceum"},
+            prosody_tags="spokojny ton",
+            setting_era="Współczesne liceum, komedia romantyczna",
+        )
+        is None
+    )
+    assert (
+        WhisperDisambiguator.validate_pragmatic_register_against_speaker(
+            register=reg_soldier,
+            speaker_name="QuietBoy",
+            character_dossier={"name": "QuietBoy", "gender": "MALE", "speech_style_pl": "spokojny uczeń liceum"},
+            prosody_tags="krzyk bojowy / silne wzburzenie",
+            setting_era="Współczesne liceum, komedia romantyczna",
+        )
+        == reg_soldier
+    )
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_5_actor_text_with_pos_in_bottom_zone_is_sign():
+    from sign_detector import VisualSignDetector
+    from style_matrix import EventRole, StyleMatrixReport
+
+    subs = pysubs2.SSAFile()
+    subs.info["PlayResX"] = "640"
+    subs.info["PlayResY"] = "360"
+    ev_bottom_sign = pysubs2.SSAEvent(
+        start=1000,
+        end=4000,
+        style="Default",
+        name="text",
+        text=r"{\pos(350,282)}Station Notice Board",
+    )
+    ev_plain_dialogue_named_text = pysubs2.SSAEvent(
+        start=5000,
+        end=7000,
+        style="Default",
+        name="text",
+        text="We should meet after class.",
+    )
+    subs.events = [ev_bottom_sign, ev_plain_dialogue_named_text]
+    report = StyleMatrixReport(subs)
+
+    assert report.event_roles[0] == EventRole.SIGN_LOCATIONAL
+    assert report.is_screen_sign(0) is True
+    assert VisualSignDetector.detect_signs(ev_bottom_sign) is True
+
+    # Safety guard: bare actor='text' in Default style WITHOUT positioning/typographic tags stays dialogue
+    assert report.event_roles[1] == EventRole.DIALOGUE_BOTTOM
+    assert VisualSignDetector.detect_signs(ev_plain_dialogue_named_text) is False
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_6_sticky_tv_preserves_formal_on_comparison_and_forgive_me():
+    from translator import MultimodalTranslator, _has_en_2p_or_imperative, is_generic_impersonal_you
+
+    en_comp = "My youngest sister is around the same age as you."
+    en_forgive = "Oh, forgive me."
+    en_pardon = "Please pardon me for interrupting."
+
+    assert _has_en_2p_or_imperative(en_comp) is True
+    assert _has_en_2p_or_imperative(en_forgive) is True
+    assert _has_en_2p_or_imperative(en_pardon) is True
+    assert is_generic_impersonal_you(en_comp) is False
+    assert is_generic_impersonal_you(en_forgive) is False
+
+    # Sticky T-V Path 2 recovers active formal pan/pani register on both lines
+    sb = _make_in_memory_bible(
+        {
+            "AttendantA": {"name": "AttendantA", "gender": "FEMALE", "has_verified_gender": True, "priority": "P0", "aliases": ["AttendantA"]},
+            "MistressB": {"name": "MistressB", "gender": "FEMALE", "has_verified_gender": True, "priority": "P0", "aliases": ["MistressB"]},
+        },
+        relations={"AttendantA -> MistressB": "Zwrot: 'pan/pani (Pani)'"},
+    )
+    tr = MultimodalTranslator.__new__(MultimodalTranslator)
+    tr.series_bible = sb
+    tr.character_registry = {}
+
+    ev1 = pysubs2.SSAEvent(start=1000, end=3000, name="AttendantA", text="Do you require tea?")
+    ev2 = pysubs2.SSAEvent(start=3500, end=6000, name="AttendantA", text=en_comp)
+    ev3 = pysubs2.SSAEvent(start=6500, end=8000, name="AttendantA", text=en_forgive)
+    ev4 = pysubs2.SSAEvent(start=8500, end=10000, name="MistressB", text="No need to apologize.")
+    batch = [(0, ev1, ev1.text, ""), (1, ev2, ev2.text, ""), (2, ev3, ev3.text, ""), (3, ev4, ev4.text, "")]
+
+    # Seed sticky memory via Path 1
+    r1 = tr._resolve_sticky_tv_directive(
+        speaker_name="AttendantA",
+        target_actor_name="MistressB",
+        eff_tgt_conf=0.98,
+        clean_en=ev1.text,
+        batch_events=batch,
+        curr_pos=0,
+        curr_start_ms=1000,
+        curr_end_ms=3000,
+    )
+    assert r1 is not None and "pan/pani" in r1[1].lower()
+
+    # Path 2 blind comparison & polite imperative lines MUST preserve formal pan/pani
+    for pos, ev_obj in ((1, ev2), (2, ev3)):
+        r_blind = tr._resolve_sticky_tv_directive(
+            speaker_name="AttendantA",
+            target_actor_name=None,
+            eff_tgt_conf=0.0,
+            clean_en=ev_obj.text,
+            batch_events=batch,
+            curr_pos=pos,
+            curr_start_ms=ev_obj.start,
+            curr_end_ms=ev_obj.end,
+        )
+        assert r_blind is not None and "pan/pani" in r_blind[1].lower()
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_7_strip_honorifics_preserves_locked_catchphrase_nickname():
+    from translator import _strip_inflected_jp_honorifics
+
+    # Locked catchphrase/glossary nickname 'Koro-kun' is preserved while unlocked 'Taro-kun' is stripped
+    line = "Chodź tutaj, Koro-kun! A ty, Taro-kun, poczekaj."
+    out = _strip_inflected_jp_honorifics(
+        line,
+        series_bible=None,
+        protected_phrases={"Koro-kun"},
+    )
+    assert "Koro-kun" in out
+    assert "Taro-kun" not in out
+    assert "Taro" in out
+
+    # Inflected form of locked nickname is also preserved
+    line_inflected = "Widziałam Koro-kuna i Taro-kuna na dziedzińcu."
+    out_inf = _strip_inflected_jp_honorifics(
+        line_inflected,
+        series_bible=None,
+        protected_phrases={"Koro-kun"},
+    )
+    assert "Koro-kuna" in out_inf
+    assert "Taro-kuna" not in out_inf
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_8_typo_actor_fuzzy_resolves_to_p0_and_blocks_nonperson_bible_pollution():
+    from scene_discourse import SceneDiscourseGraph, _resolve_character_canonical_and_gender
+    from series_memory import damerau_levenshtein_distance, is_technical_non_person_label
+    from translator import (
+        _detect_verified_2p_gender_mismatch_f2,
+        _extract_verified_addressee_gender_f2,
+    )
+
+    assert damerau_levenshtein_distance("verloa", "verola", max_dist=1) == 1
+    assert damerau_levenshtein_distance("dorain", "dorian", max_dist=1) == 1
+    assert is_technical_non_person_label("OP Lyrics") is True
+    assert is_technical_non_person_label("EPTITLE") is True
+    assert is_technical_non_person_label("NA") is True
+
+    sb = _make_in_memory_bible(
+        {
+            "Verola": {
+                "name": "Verola",
+                "gender": "FEMALE",
+                "has_verified_gender": True,
+                "priority": "P0",
+                "confidence": 1.0,
+                "aliases": ["Verola"],
+            },
+            "Dorian": {
+                "name": "Dorian",
+                "gender": "MALE",
+                "has_verified_gender": True,
+                "priority": "P0",
+                "confidence": 1.0,
+                "aliases": ["Dorian"],
+            },
+        }
+    )
+
+    # 1. RC-OFF-8a: Unique 1-edit transposition resolves to canonical P0 character
+    c_f, g_f, conf_f = _resolve_character_canonical_and_gender("Verloa", series_bible=sb)
+    assert c_f == "Verola" and g_f == "FEMALE" and conf_f >= 0.95
+    c_m, g_m, conf_m = _resolve_character_canonical_and_gender("Dorain", series_bible=sb)
+    assert c_m == "Dorian" and g_m == "MALE" and conf_m >= 0.95
+
+    telem = SceneDiscourseGraph.arbitrate_event_telemetry(
+        event=pysubs2.SSAEvent(start=1000, end=2000, name="Verloa", text="Come with me."),
+        series_bible=sb,
+        raw_actor="Verloa",
+    )
+    assert telem["speaker_name"] == "Verola"
+    assert telem["speaker_gender"] == "FEMALE"
+    assert telem["speaker_p0_verified"] is True
+
+    # Tie guard: if two P0 characters are distance 1 away, return None (no ambiguous guess)
+    sb_tie = _make_in_memory_bible(
+        {
+            "Marek": {"name": "Marek", "gender": "MALE", "has_verified_gender": True, "priority": "P0", "aliases": ["Marek"]},
+            "Maret": {"name": "Maret", "gender": "FEMALE", "has_verified_gender": True, "priority": "P0", "aliases": ["Maret"]},
+        }
+    )
+    _, g_tie, _ = _resolve_character_canonical_and_gender("Maren", series_bible=sb_tie)
+    assert g_tie is None
+
+    # 2. RC-OFF-8b: Non-person labels and 1-edit P0 typos are blocked from polluting SeriesBible
+    for bad_lbl in ("OP Lyrics", "ED Lyrics", "EPTITLE", "NA", "TEXT", "Narrator", "Verloa", "Dorain"):
+        sb.register_character(bad_lbl, gender="FEMALE")
+        sb.update_character_gender_from_audio(bad_lbl, gender="FEMALE")
+        assert bad_lbl not in sb.data["characters"]
+        assert bad_lbl not in sb.data.get("declensions", {})
+
+    # 3. RC-OFF-8c: No false verified_2p_gender_mismatch when telemetry omits Adresat or arbitrates MASCULINE over stale target_gender
+    item_no_addr = {
+        "pl": "Mówiłeś, że chcesz, bym komuś pomogła.",
+        "speaker_name": "Verola",
+        "telemetry_tag": "[Mówca: Verola (FEMININE) | Grupa_1os_lm: NON_VIRILE | Scena: POLYLOGUE (n=10)]",
+        "target_gender": "kobieta",
+        "target_confidence": 0.95,
+    }
+    tgt_no_addr = _extract_verified_addressee_gender_f2(item_no_addr)
+    assert tgt_no_addr is None
+    assert _detect_verified_2p_gender_mismatch_f2(item_no_addr["pl"], tgt_no_addr) is None
+
+    item_masc_tel = {
+        "pl": "Dlaczego wyrzekłbyś się nazwiska rodu?",
+        "speaker_name": "Verola",
+        "telemetry_tag": "[Mówca: Verola (FEMININE) | Adresat: Dorian (MASCULINE) | Grupa_1os_lm: NON_VIRILE | Scena: POLYLOGUE (n=10)]",
+        "target_gender": "kobieta",
+        "target_confidence": 0.98,
+    }
+    tgt_masc = _extract_verified_addressee_gender_f2(item_masc_tel)
+    assert tgt_masc == "MALE"
+    assert _detect_verified_2p_gender_mismatch_f2(item_masc_tel["pl"], tgt_masc) is None
+
+
+@pytest.mark.unit
+def test_15_0b_rc_off_9_e1_gate_no_double_amber_and_allows_female_noun_plural_2p(tmp_path: Path):
+    import audit_e1_gate as e1_gate
+
+    # 1. Explicit female group noun ('siostry') with non-virile 2P plural ('Wyglądałyście') -> downgraded to INFO (0 AMBER)
+    # 2. Line without female group noun triggering BOTH DYAD GENDER_2P_MISMATCH and PLURAL_VIRILITY_CONFLICT -> deduplicated to max 1 AMBER
+    en_subs = pysubs2.SSAFile()
+    en_subs.events = [
+        pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="Celestyna", text="You two looked like real sisters."),
+        pysubs2.SSAEvent(start=4000, end=6000, style="Default", name="Celestyna", text="You both went out together."),
+    ]
+    pl_subs = pysubs2.SSAFile()
+    pl_subs.events = [
+        pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="Celestyna", text="Wyglądałyście jak prawdziwe siostry."),
+        pysubs2.SSAEvent(start=4000, end=6000, style="Default", name="Celestyna", text="Wyszłyście razem na zewnątrz."),
+    ]
+    en_p = tmp_path / "ep_rc9.en.ass"
+    pl_p = tmp_path / "ep_rc9.ass"
+    ev_p = tmp_path / "ep_rc9_events.jsonl"
+    en_subs.save(str(en_p))
+    pl_subs.save(str(pl_p))
+
+    ev_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-helium"}}},
+        {
+            "stage": "series_bible",
+            "payload": {
+                "character_registry": {
+                    "Celestyna": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                    "Oktawian": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                }
+            },
+        },
+        {
+            "stage": "profile_prepass",
+            "payload": {
+                "profile": {
+                    "dramatic_sequences": [
+                        {
+                            "time_range": "00:00:00 - 00:01:00",
+                            "topology_type": "DYAD",
+                            "female_only_scene": False,
+                            "characters_present": ["Celestyna", "Oktawian"],
+                        }
+                    ]
+                }
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 0,
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "actor": "Celestyna",
+                "en_text": en_subs.events[0].text,
+                "linter_pl": pl_subs.events[0].text,
+                "telemetry_tag": "[Mówca: Celestyna (FEMININE) | Scena: DYAD]",
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 1,
+            "payload": {
+                "line_id": 1,
+                "start_ms": 4000,
+                "actor": "Celestyna",
+                "en_text": en_subs.events[1].text,
+                "linter_pl": pl_subs.events[1].text,
+                "telemetry_tag": "[Mówca: Celestyna (FEMININE) | Scena: DYAD]",
+            },
+        },
+    ]
+    ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in ev_records) + "\n", encoding="utf-8")
+
+    res = e1_gate.evaluate_episode_e1(ev_p, pl_p, en_p)
+    amber_l1 = [f for f in res["amber_flags"] if f.get("ass_idx") == 1]
+    amber_l2 = [f for f in res["amber_flags"] if f.get("ass_idx") == 2 and f.get("code") in ("GENDER_2P_MISMATCH", "PLURAL_VIRILITY_CONFLICT")]
+    assert len(amber_l1) == 0, f"Female group noun line should not trigger AMBER: {amber_l1}"
+    assert len(amber_l2) == 1, f"Same line must never double-count GENDER_2P_MISMATCH + PLURAL_VIRILITY_CONFLICT: {amber_l2}"
+    assert res["status"] == "AMBER-SPOT"
+
+
+

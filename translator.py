@@ -46,7 +46,7 @@ import sqlite3
 import unicodedata
 import copy
 import concurrent.futures
-from typing import List, Optional, Dict, Any, Tuple, Union, Set
+from typing import List, Optional, Dict, Any, Tuple, Union, Set, Iterable
 from pathlib import Path
 from PIL import Image
 from pydantic import BaseModel, Field, ConfigDict
@@ -723,7 +723,11 @@ _HONORIFIC_DIRTY_RE = re.compile(
 )
 
 
-def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None) -> str:
+def _strip_inflected_jp_honorifics(
+    text: str,
+    series_bible: Optional[Any] = None,
+    protected_phrases: Optional[Iterable[str]] = None,
+) -> str:
     """
     Removes bare and Polish-declined Japanese honorific suffixes (-chan/-kun/-san/-sama/-senpai/...)
     while preserving target grammatical inflection via SeriesBible paradigms or deterministic
@@ -731,9 +735,20 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
     Standard B2-7: Preserves historical Polish '-chan' ruler titles, requires
     capitalized mixed-case stems for -tan/-taso/-chi/-cchi (protects lowercase onomatopoeia),
     and iterates to a fixed point (max 3 passes) for 100% idempotence on chained honorifics.
+    Standard 15.0b-4 (RC-OFF-7): Preserves locked nicknames/catchphrases passed via protected_phrases.
     """
     if not text or "-" not in text:
         return text
+
+    protected_tokens_low: Set[str] = set()
+    if protected_phrases:
+        for ph in protected_phrases:
+            ph_s = str(ph or "").strip()
+            if not ph_s or "-" not in ph_s:
+                continue
+            protected_tokens_low.add(ph_s.lower())
+            for hyph_tok in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+-[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", ph_s):
+                protected_tokens_low.add(hyph_tok.lower())
 
     decl_map: Dict[str, Any] = {}
     if series_bible is not None:
@@ -771,6 +786,13 @@ def _strip_inflected_jp_honorifics(text: str, series_bible: Optional[Any] = None
         ending = m.group(3)
         stem_low = stem.lower()
         hon_low = hon.lower()
+
+        # Standard 15.0b-4 (RC-OFF-7): Preserve locked catchphrase/glossary hyphenated nicknames
+        if protected_tokens_low and (
+            m.group(0).lower() in protected_tokens_low
+            or f"{stem_low}-{hon_low}" in protected_tokens_low
+        ):
+            return m.group(0)
 
         # Protect historical Polish steppe ruler title '-chan' (Khan) and martial art 'Tai-chi'
         if hon_low == "chan" and stem_low in _HISTORICAL_KHAN_STEMS:
@@ -4330,12 +4352,30 @@ def _has_singular_name_vocative(clean_en: str) -> bool:
     return False
 
 
+_EN_POLITE_IMPERATIVE_RE = re.compile(
+    r"\b(?:forgive|excuse|pardon|believe|trust|hear|spare)\s+me\b",
+    re.IGNORECASE,
+)
+_EN_PREP_COMP_YOU_RE = re.compile(
+    r"\b(?:as|like|than|with|for|to|about|around)\s+you\b",
+    re.IGNORECASE,
+)
+_EN_1P_SUBJECT_RE = re.compile(
+    r"\b(?:my|i|i['’]m|i['’]ve|i['’]ll|i['’]d)\b",
+    re.IGNORECASE,
+)
+_EN_COMP_DIRECT_YOU_RE = re.compile(
+    r"\b(?:as|like|than)\s+you\b",
+    re.IGNORECASE,
+)
+
+
 def _has_en_2p_or_imperative(clean_en: str) -> bool:
-    """Returns True if cleaned EN text contains 2nd-person pronouns or an imperative verb clause."""
+    """Returns True if cleaned EN text contains 2nd-person pronouns, comparative/prepositional 'you', or an imperative verb clause."""
     txt = re.sub(r"\{[^}]*\}", "", str(clean_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
     if not txt:
         return False
-    if _EN_2P_PRON_RE.search(txt):
+    if _EN_2P_PRON_RE.search(txt) or _EN_POLITE_IMPERATIVE_RE.search(txt) or _EN_PREP_COMP_YOU_RE.search(txt):
         return True
     body = re.sub(r"^[A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż0-9_-]{1,},\s+", "", txt).strip()
     body = re.sub(r"^[\"'„”»(\[]+\s*", "", body).strip()
@@ -4347,12 +4387,17 @@ def _has_en_2p_or_imperative(clean_en: str) -> bool:
 def is_generic_impersonal_you(clean_en: str, jp_audio: str = "") -> bool:
     """
     Returns True for gnomic/impersonal 'you'/'your' generalizations unless the line carries
-    an explicit personal vocative or JP/EN DUAL/PLURAL evidence (Standard 12.3.2 #9b).
+    an explicit personal vocative, polite imperative ('forgive/excuse/pardon me'),
+    1st-person direct comparison ('my/I ... as/like/than you'), or JP/EN DUAL/PLURAL evidence.
     """
     txt = re.sub(r"\{[^}]*\}", "", str(clean_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
     if not txt:
         return False
     if _has_singular_name_vocative(txt):
+        return False
+    if _EN_POLITE_IMPERATIVE_RE.search(txt):
+        return False
+    if _EN_1P_SUBJECT_RE.search(txt) and _EN_COMP_DIRECT_YOU_RE.search(txt):
         return False
     wdd = WhisperDisambiguator.disambiguate_line(clean_en=txt, jp_audio=jp_audio or "")
     if wdd.addressee_number in ("PLURAL", "DUAL"):
@@ -15847,6 +15892,19 @@ class MultimodalTranslator:
         last_end_ms_by_track: Dict[str, int] = {}
         last_ended_ellipsis_by_track: Dict[str, bool] = {}
         last_speaker_by_track: Dict[str, str] = {}
+        # Standard 15.0b-4 (RC-OFF-7): Collect locked hyphenated catchphrases & glossary nicknames protected from honorific stripping
+        _protected_hon_phrases: Set[str] = set()
+        if episode_profile and getattr(episode_profile, "character_catchphrases", None):
+            for _cp in episode_profile.character_catchphrases:
+                _cp_pl = str(getattr(_cp, "canonical_pl", "") or "").strip()
+                if "-" in _cp_pl:
+                    _protected_hon_phrases.add(_cp_pl)
+        if isinstance(combined_glossary, dict):
+            for _gv in combined_glossary.values():
+                _gv_s = str(_gv or "").strip()
+                if "-" in _gv_s:
+                    _protected_hon_phrases.add(_gv_s)
+
         for orig_idx, orig_event, _, ts_prefix in raw_all_entries:
             master_id = sub_to_master.get(orig_idx, orig_idx)
             
@@ -15880,10 +15938,11 @@ class MultimodalTranslator:
                 continue
 
             if not self.keep_honorifics and not is_sign_flag:
-                # Strip bare and Polish-inflected Japanese honorific suffixes
+                # Strip bare and Polish-inflected Japanese honorific suffixes (protecting locked catchphrase/glossary nicknames)
                 clean_translated_text = _strip_inflected_jp_honorifics(
                     clean_translated_text,
                     series_bible=getattr(self, "series_bible", None),
+                    protected_phrases=_protected_hon_phrases,
                 )
 
             # Typesetting Proximity 2.0: Anchor signs/titles to the detected visual quadrant or fallback to top

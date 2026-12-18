@@ -441,6 +441,12 @@ _PL_1P_FEMALE_COMPANION_RE = re.compile(
     r"księżniczk[aąęi]|cesarzow[aąę]|służąc[aąę]|służk[aąęi]|pielęgniark[aąęi]|nauczycielk[aąęi])\b",
     re.IGNORECASE,
 )
+# Standard 15.0b-4 (RC-OFF-9): Explicit female group/predicate nouns justifying non-virile 2P plural (-łyście/-łybyście)
+_PL_2P_NON_VIRILE_FEMALE_NOUN_RE = re.compile(
+    r"\b(?:siostr\w*|dziewczyn\w*|koleżank\w*|przyjaciółk\w*|kobiet\w*|dam\w*|"
+    r"pań|panie|księżniczk\w*|małżonk\w*|służk\w*|mężatk\w*|uczennic\w*|czarodziejk\w*)\b",
+    re.IGNORECASE,
+)
 _PL_1P_GENDERED_VERB_RE = re.compile(
     r"\b([a-ząćęłńóśźż]{2,}(?:łem|łam|łbym|łabym|liśmy|łyśmy|libyśmy|łybyśmy))\b",
     re.IGNORECASE,
@@ -2857,15 +2863,21 @@ def evaluate_episode_e1(
                 ):
                     m_dyad_2pl = _PLURAL_2P_DYAD_VERB_RE.search(pl_clean_no_quotes)
                     if m_dyad_2pl:
-                        amber_flags.append(
-                            {
-                                "code": "GENDER_2P_MISMATCH",
-                                "line_id": lid,
-                                "ass_idx": ass_idx,
-                                "snippet": f"ASS#{ass_idx} (DYAD vs 2. os. lm.): {m_dyad_2pl.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
-                                "detail": f"DYAD vs 2. os. lm. conflict ('{m_dyad_2pl.group(0)}') in ASS#{ass_idx}.",
-                            }
+                        _dyad_is_fem_noun_nv = bool(
+                            _NON_VIRILE_2P_PL_VERB_RE.search(pl_clean_no_quotes)
+                            and _PL_2P_NON_VIRILE_FEMALE_NOUN_RE.search(pl_clean_no_quotes)
                         )
+                        _dyad_flag = {
+                            "code": "GENDER_2P_MISMATCH",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx} (DYAD vs 2. os. lm.): {m_dyad_2pl.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                            "detail": f"DYAD vs 2. os. lm. conflict ('{m_dyad_2pl.group(0)}') in ASS#{ass_idx}.",
+                        }
+                        if _dyad_is_fem_noun_nv:
+                            info_flags.append({**_dyad_flag, "downgraded_reason": "explicit_female_group_noun_2p_nv"})
+                        else:
+                            amber_flags.append(_dyad_flag)
 
             # 13.x-4a: 2P coverage metrics + UNVERIFIED_2P_GENDER + TV_REGISTER_DRIFT (non-monologue dialogue)
             if not is_curr_mono:
@@ -3258,15 +3270,21 @@ def evaluate_episode_e1(
                             if not (has_1p_non_virile_tel and (has_inclusive_fem_addressee or has_fem_companion_noun)):
                                 m_nv = m_1p_nv
                         if m_nv is not None:
-                            amber_flags.append(
-                                {
-                                    "code": "PLURAL_VIRILITY_CONFLICT",
-                                    "line_id": lid,
-                                    "ass_idx": ass_idx,
-                                    "snippet": f"ASS#{ass_idx} ({actor or tel_spk_low}): {m_nv.group(0)!r} in mixed scene | {_snippet(pl_clean_no_quotes, 60)}",
-                                    "detail": f"Mixed scene with confirmed MALE character uses non-virile plural '{m_nv.group(0)}' in ASS#{ass_idx}.",
-                                }
+                            _pv_is_fem_noun_2p_nv = bool(
+                                m_nv is m_2p_nv
+                                and _PL_2P_NON_VIRILE_FEMALE_NOUN_RE.search(pl_clean_no_quotes)
                             )
+                            _pv_flag = {
+                                "code": "PLURAL_VIRILITY_CONFLICT",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": f"ASS#{ass_idx} ({actor or tel_spk_low}): {m_nv.group(0)!r} in mixed scene | {_snippet(pl_clean_no_quotes, 60)}",
+                                "detail": f"Mixed scene with confirmed MALE character uses non-virile plural '{m_nv.group(0)}' in ASS#{ass_idx}.",
+                            }
+                            if _pv_is_fem_noun_2p_nv:
+                                info_flags.append({**_pv_flag, "downgraded_reason": "explicit_female_group_noun_2p_nv"})
+                            else:
+                                amber_flags.append(_pv_flag)
                 elif seq_fo is True:
                     spk_segs_curr = [seg for seg in tel_curr_up.split("|") if ("MÓWCA" in seg or "MOWCA" in seg)]
                     spk_is_fem = any(("KOBIETA" in seg or "FEMININE" in seg or "FEMALE" in seg) for seg in spk_segs_curr)
@@ -3416,6 +3434,22 @@ def evaluate_episode_e1(
                             info_flags.append(flag_payload)
                         else:
                             amber_flags.append(flag_payload)
+
+    # Standard 15.0b-4 (RC-OFF-9): Deduplicate GENDER_2P_MISMATCH / PLURAL_VIRILITY_CONFLICT family per ass_idx
+    _GENDER_VIRILITY_FAMILY = frozenset({"GENDER_2P_MISMATCH", "PLURAL_VIRILITY_CONFLICT"})
+    _deduped_amber: List[Dict[str, Any]] = []
+    _seen_gv_ass_idx: Set[int] = set()
+    for _af in amber_flags:
+        _af_code = _af.get("code")
+        _af_idx = _af.get("ass_idx")
+        if _af_code in _GENDER_VIRILITY_FAMILY and _af_idx is not None:
+            _af_idx_int = int(_af_idx)
+            if _af_idx_int in _seen_gv_ass_idx:
+                info_flags.append({**_af, "deduplicated_from_amber": True})
+                continue
+            _seen_gv_ass_idx.add(_af_idx_int)
+        _deduped_amber.append(_af)
+    amber_flags = _deduped_amber
 
     if red_flags or len(amber_flags) >= 4:
         status = "RED"
