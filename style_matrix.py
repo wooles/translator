@@ -314,6 +314,7 @@ class StyleMatrixReport:
 
         # Structural uppercase / ALL-CAPS sign (Standard 9.0 / 14.x-0n RC-3)
         has_an_pos_tag = bool(re.search(r"\\an[1-9](?![0-9])", text_raw))
+        _alpha_toks_allcaps = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", re.sub(r"\\[Nnh]", " ", clean_t))
         is_spoken_allcaps_call = (
             is_pure_dialogue_style
             and has_spoken_character_actor
@@ -322,6 +323,7 @@ class StyleMatrixReport:
             and (
                 len(clean_t) <= 12
                 or bool(re.search(r"[!?][\"'”»)\]]*$", clean_t))
+                or (bool(_alpha_toks_allcaps) and all(len(tok) == 1 for tok in _alpha_toks_allcaps))
             )
         )
         if is_all_caps and not is_spoken_allcaps_call:

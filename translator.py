@@ -960,6 +960,36 @@ def split_oversized_ass_events(events: List[pysubs2.SSAEvent]) -> List[pysubs2.S
 
     return processed
 
+def _strip_redundant_italic_tags_for_italic_style(refined_pl: str, source_en: str = "") -> str:
+    """
+    Standard 15.0 (U-7): Strips redundant {\\i1}/{\\i0} tags on lines whose ASS style is already italic,
+    while preserving genuine mid-sentence anti-italic spans ({\\i0}...{\\i1}) present in source_en.
+    """
+    res = str(refined_pl or "")
+    src = str(source_en or "")
+    # Mid-sentence anti-italic: {\\i0} followed by visible text (not merely a trailing closing tag)
+    has_mid_anti_italic = bool(re.search(r"\{\s*\\i0\s*\}(?=\s*\S)", src))
+    if has_mid_anti_italic:
+        # Normalize escaped \\{\\i0}/\\{\\i1} to clean ASS tags, then strip ONLY outer redundant {\\i1} / {\\i0}
+        res = re.sub(r"\\+\{\s*(\\i[01])\s*\\*\}", r"{\1}", res)
+        res = re.sub(r"^\s*(?:\{\s*\\i1\s*\})+", "", res)
+        res = re.sub(r"(?:\{\s*\\i0\s*\})+\s*$", "", res)
+    else:
+        res = re.sub(r"\\*\{\s*\\i[01]\s*\\*\}", "", res)
+    # OBS-46: Protect \Nie and strip stray backslashes outside ASS override blocks
+    res = re.sub(
+        r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
+        r"\1\2",
+        res,
+    )
+    if "\\" in res:
+        res = "".join(
+            seg if seg.startswith("{") else re.sub(r"\\(?![Nnh])", "", seg)
+            for seg in re.split(r"(\{[^}]*\})", res)
+        )
+    return res
+
+
 def _restore_phase2_trailing_period(
     refined_pl: str,
     orig_pl: str,
@@ -13513,18 +13543,14 @@ class MultimodalTranslator:
                         it_style = str(orig_it.get("style", "")).lower()
                         if any(k in it_style for k in ["italic", "flashback_italic", "thoughts", "internal"]):
                             _before_it = r.refined_pl
-                            # OBS-46: Strip escaped \{\i1}/\{\i0} with leading backslashes first, then protect \Nie & strip stray '\'
-                            r.refined_pl = re.sub(r"\\*\{\s*\\i[01]\s*\\*\}", "", r.refined_pl)
-                            r.refined_pl = re.sub(
-                                r"(?:^|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[ao]\b)|(?:^|(?<=\s)|(?<=\})|(?<=[\-–—\"„(\[]))\\(N[aeiouyóąę][a-ząćęłńóśźż]+\b)",
-                                r"\1\2",
+                            _orig_src_en = str(orig_it.get("en", "") or "")
+                            _orig_ev_obj = orig_it.get("event")
+                            _orig_ev_txt = str(getattr(_orig_ev_obj, "text", "") or "") if _orig_ev_obj is not None else ""
+                            _combined_src_it = f"{_orig_src_en} {_orig_ev_txt}".strip()
+                            r.refined_pl = _strip_redundant_italic_tags_for_italic_style(
                                 r.refined_pl,
+                                source_en=_combined_src_it,
                             )
-                            if "\\" in r.refined_pl:
-                                r.refined_pl = "".join(
-                                    seg if seg.startswith("{") else re.sub(r"\\(?![Nnh])", "", seg)
-                                    for seg in re.split(r"(\{[^}]*\})", r.refined_pl)
-                                )
                             if r.refined_pl != _before_it:
                                 post_f2_fixes_map.setdefault(r.id, []).append("post_f2:italic_style_strip")
 
