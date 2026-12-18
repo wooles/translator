@@ -1035,6 +1035,19 @@ class DialogueVerifier:
                 directive_lines.append(f"    • Kondensacja: {item['condensation_directive'].strip()}")
             elif item.get('cps_warning'):
                 directive_lines.append(f"    • Tempo CPS: {item['cps_warning'].strip()}")
+            # Standard 15.1 (DOM-6c): Hard CPL <= 42 shortening directive for dialogue drafts
+            if not item.get("is_sign") and not item_locked_cp:
+                _raw_pl_cpl = str(item.get("pl") or "")
+                if _raw_pl_cpl:
+                    _no_tags_cpl = re.sub(r"\{[^}]*\}", "", _raw_pl_cpl)
+                    _cpl_parts = [p.strip() for p in re.split(r"\\N|\\n|\n", _no_tags_cpl) if p.strip()]
+                    _max_row_cpl = max((len(p) for p in _cpl_parts), default=0)
+                    _tot_cpl = len(" ".join(_cpl_parts))
+                    if _tot_cpl > 80 or _max_row_cpl > 42:
+                        directive_lines.append(
+                            f"    • BARIERA CPL (<= 42 zn./wiersz): Obecny szkic przekracza limit czytelności "
+                            f"(max {_max_row_cpl} zn./wiersz, łącznie {_tot_cpl} zn.) — skróć do <= 78 znaków (<= 39 zn./wiersz)!"
+                        )
             if item.get('is_song'):
                 directive_lines.append("    • PIOSENKA: Wymóg rymu i metrum sylabicznego (Filar CXVIII - Barańczak)!")
             if item.get('ambiguity_note'):

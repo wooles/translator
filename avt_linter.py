@@ -11493,16 +11493,34 @@ class EpisodeQualityGate:
                         f"przeformatowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
                     )
 
-        # 7b. SIGN & TITLE OVERFLOW PROTECTION (Filar XCVIII / Title-Safe Area 80%)
-        # Ensure no individual line in a sign/title exceeds 45 characters, and purge chained bracket leaks '] ['
+        # 7b. SIGN & TITLE OVERFLOW PROTECTION (Filar XCVIII / Title-Safe Area 80% + Standard 15.1 DOM-6b)
+        # Ensure no individual line in a sign/title exceeds 38 characters, purge chained bracket leaks '] [',
+        # and eliminate orphan pipe separators '\N| ' / ' |\N'.
         if is_sign:
+            if "|" in ev.text and r"\N" in ev.text:
+                ev.text = "".join(
+                    seg if seg.startswith("{") else re.sub(r"\s*\|\s*\\N", r"\\N", re.sub(r"\\N\s*\|\s*", r"\\N", seg))
+                    for seg in re.split(r"(\{[^}]*\})", ev.text)
+                )
             clean_lines = [re.sub(r"\{[^}]*\}", "", p).strip() for p in ev.text.split(r"\N")]
             if any(len(l) > 38 for l in clean_lines) or re.search(r"\]\s*\[", ev.text):
                 from avt_formatter import split_subtitle_syntactically
                 ev.text = split_subtitle_syntactically(ev.text, max_line_len=38, is_ass=True, is_sign=True)
                 fixes.append(f"[Episode Quality Gate - Filar XCVIII (Plansze i Szyldy)] Linia #{i+1}: sformatowano napis ekranowy zapobiegając przepełnieniu kadru")
+            if "|" in ev.text and r"\N" in ev.text:
+                ev.text = "".join(
+                    seg if seg.startswith("{") else re.sub(r"\s*\|\s*\\N", r"\\N", re.sub(r"\\N\s*\|\s*", r"\\N", seg))
+                    for seg in re.split(r"(\{[^}]*\})", ev.text)
+                )
 
-        # 7c. STRICT AVT CPL & 2-LINE REBALANCING OVERFLOW PROTECTION (Belczyk & Netflix AVT: Max 38-40 znaków)
+        # Standard 15.1 (DOM-6a): PWN phonetic preposition vocalization (w->we, z->ze), 100% idempotent
+        if not is_sign:
+            old_voc_t = ev.text
+            ev.text = sanitize_polish_preposition_vocalization(ev.text)
+            if ev.text != old_voc_t:
+                fixes.append(f"[Episode Quality Gate - Wokalizacja Przyimków PWN] {line_lbl}: znormalizowano wokalizację przyimka (w/we, z/ze)")
+
+        # 7c. STRICT AVT CPL & 2-LINE REBALANCING OVERFLOW PROTECTION (Belczyk & Netflix AVT + Standard 15.1 DOM-6c: CPL <= 42)
         if enforce_line_split and not is_sign:
             from avt_formatter import clean_text_for_len, split_subtitle_syntactically
             if r"\N" not in ev.text:
@@ -11519,6 +11537,14 @@ class EpisodeQualityGate:
                     if any(len(l) > 38 for l in clean_lines):
                         old_2line_text = ev.text
                         rebalanced = split_subtitle_syntactically(ev.text, max_line_len=38, is_ass=True, is_sign=False)
+                        rb_parts = [clean_text_for_len(p) for p in rebalanced.split(r"\N")]
+                        # Hard CPL <= 42 rebalance if joined length <= 84 and split_subtitle_syntactically left a line > 42
+                        if len(rb_parts) == 2 and max(len(rb_parts[0]), len(rb_parts[1])) > 42:
+                            joined_len = len(clean_text_for_len(rebalanced.replace(r"\N", " ")))
+                            if joined_len <= 84:
+                                hard_rb = _hard_rebalance_two_lines_cpl42(ev.text)
+                                if hard_rb != ev.text:
+                                    rebalanced = hard_rb
                         if rebalanced != old_2line_text:
                             ev.text = rebalanced
                             fixes.append(f"[Episode Quality Gate - Filar LVII / Bariera CPL (Rebalans Dwuwiersza)] Linia #{i+1}: przeprowadzono rebalancing dwuwiersza (przekroczenie limitu 38 znaków)")
@@ -11687,6 +11713,134 @@ class EpisodeQualityGate:
                     f"tempo czytania {pl_cps:.1f} CPS ({pl_clean_len} zn. na {ev_dur_s:.1f}s) przekracza zalecany limit AVT 17-20 CPS"
                 )
         return warnings
+
+
+_PWN_CONS = frozenset("bcdfghjklmnpqrstvwxzćłńśźż")
+_PWN_W_CLOSED = frozenset({"śnie", "krwi", "łzach", "mgle", "mnie"})
+_PWN_Z_CLOSED = frozenset({"sobą", "mną", "względu", "względem", "łzami", "dna"})
+_PWN_EN_STOP = frozenset({"the", "and", "you", "that", "this", "with", "have", "from", "what", "there", "they", "would", "about", "could", "should", "their", "will", "were", "been"})
+_PWN_VOC_W_RE = re.compile(
+    r"(?:^|(?<=[\s(\[„\"«—–\-])|(?<=\\[Nnh]))([Ww])([ \t]+)([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,})(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])"
+)
+_PWN_VOC_Z_RE = re.compile(
+    r"(?:^|(?<=[\s(\[„\"«—–\-])|(?<=\\[Nnh]))([Zz])([ \t]+)([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,})(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])"
+)
+_PWN_TAG_OR_QUOTE_SPLIT_RE = re.compile(r"(\{[^}]*\}|„[^”\n]*”|\"[^\"\n]*\"|«[^»\n]*»)")
+
+
+def sanitize_polish_preposition_vocalization(text: str) -> str:
+    """
+    Standard 15.1 (DOM-6a, Z1-pure): Phonetic Polish preposition vocalization (PWN):
+      - w -> we before Polish words starting with w/f + consonant (excluding acronyms/digits)
+                and closed PWN set {'śnie', 'krwi', 'łzach', 'mgle', 'mnie'}.
+      - z -> ze before sibilant digraph/letter (sz/cz/rz/ż/ś/ź/s/z) + consonant without splitting
+                digraph + vowel ('z szacunkiem', 'z czasem', 'z rzeką' untouched!) and closed PWN
+                set {'sobą', 'mną', 'wszystki*', 'względu', 'względem', 'wzruszeni*', 'łzami', 'dna'}.
+    Preserves ASS override tags {...}, quoted speech, vector drawings, and English lines.
+    Strictly idempotent: f(f(x)) == f(x).
+    """
+    if not text or not isinstance(text, str):
+        return text
+    if re.search(r"\{[^}]*\\p[1-9]\d*", text):
+        return text
+    if not re.search(r"\b[WwZz][ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", text):
+        return text
+    plain_all = re.sub(r"\{[^}]*\}", "", text)
+    plain_words = [w.lower() for w in re.findall(r"\b[a-zA-Z]+\b", plain_all)]
+    if len(plain_words) >= 4 and sum(1 for w in plain_words if w in _PWN_EN_STOP) >= 2 and not any(c in plain_all for c in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"):
+        return text
+
+    def _should_voc_w(tok: str) -> bool:
+        if tok.isupper():
+            return False
+        tl = tok.lower()
+        if tl in _PWN_W_CLOSED:
+            return True
+        if len(tl) >= 3 and tl[0] in ("w", "f") and tl[1] in _PWN_CONS:
+            return True
+        return False
+
+    def _should_voc_z(tok: str) -> bool:
+        if tok.isupper():
+            return False
+        tl = tok.lower()
+        if tl in _PWN_Z_CLOSED or tl.startswith(("wszystki", "wzruszeni")):
+            return True
+        for dg in ("sz", "cz", "rz"):
+            if tl.startswith(dg):
+                return len(tl) >= 4 and tl[2] in _PWN_CONS
+        if len(tl) >= 3 and tl[0] in ("s", "z", "ż", "ś", "ź") and tl[1] in _PWN_CONS:
+            return True
+        return False
+
+    def _voc_seg(seg: str) -> str:
+        seg = _PWN_VOC_W_RE.sub(
+            lambda m: (f"{m.group(1)}e{m.group(2)}{m.group(3)}" if _should_voc_w(m.group(3)) else m.group(0)),
+            seg,
+        )
+        seg = _PWN_VOC_Z_RE.sub(
+            lambda m: (f"{m.group(1)}e{m.group(2)}{m.group(3)}" if _should_voc_z(m.group(3)) else m.group(0)),
+            seg,
+        )
+        return seg
+
+    parts = _PWN_TAG_OR_QUOTE_SPLIT_RE.split(text)
+    for idx_p, part in enumerate(parts):
+        if not part:
+            continue
+        if part[0] in ("{", "„", "\"", "«"):
+            continue
+        parts[idx_p] = _voc_seg(part)
+    return "".join(parts)
+
+
+def _hard_rebalance_two_lines_cpl42(text: str) -> str:
+    """
+    Standard 15.1 (DOM-6c): Minimizes max(len(l1), len(l2)) <= 42 for 2-line dialogues
+    with total clean length <= 84 while avoiding single-letter trailing prepositions/conjunctions.
+    Preserves leading ASS prefix tags {...} and dual-speaker lines.
+    """
+    if not text or r"\N" not in text:
+        return text
+    from avt_formatter import clean_text_for_len
+    m_pref = re.match(r"^((?:\{[^}]+\})+)", text)
+    prefix = m_pref.group(1) if m_pref else ""
+    body = text[len(prefix):].strip()
+    parts = [p.strip() for p in body.split(r"\N") if p.strip()]
+    if len(parts) != 2:
+        return text
+    # Never alter dual-speaker dialogue lines
+    if re.match(r"^(?:\{[^}]*\})*\s*[-–—]\s*", parts[0]) or re.match(r"^(?:\{[^}]*\})*\s*[-–—]\s*", parts[1]):
+        return text
+    orig_max = max(len(clean_text_for_len(parts[0])), len(clean_text_for_len(parts[1])))
+    if orig_max <= 42:
+        return text
+    # Preserve inline tag positions by only rebalancing when interior has no override tags
+    if re.search(r"\{[^}]*\}", body):
+        return text
+    flat = re.sub(r"\s+", " ", f"{parts[0]} {parts[1]}").strip()
+    words = flat.split()
+    if len(words) < 3 or len(flat) > 84:
+        return text
+    single_orphans = frozenset({"w", "z", "i", "a", "o", "u"})
+    best_idx = -1
+    best_key: Optional[Tuple[int, int, int]] = None
+    for i in range(1, len(words)):
+        lw = words[:i]
+        rw = words[i:]
+        last_w = re.sub(r"[^\w]", "", lw[-1].lower())
+        orphan_pen = 1 if last_w in single_orphans else 0
+        l_len = len(" ".join(lw))
+        r_len = len(" ".join(rw))
+        max_l = max(l_len, r_len)
+        diff_l = abs(r_len - l_len)
+        cand_key = (orphan_pen, max_l, diff_l)
+        if best_key is None or cand_key < best_key:
+            best_key = cand_key
+            best_idx = i
+    if best_idx != -1 and best_key is not None and best_key[1] < orig_max and best_key[1] <= 42:
+        return f"{prefix}{' '.join(words[:best_idx])}\\N{' '.join(words[best_idx:])}"
+    return text
 
 
 # Bind methods to AVTLinter as well for seamless access

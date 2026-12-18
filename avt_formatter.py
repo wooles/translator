@@ -226,6 +226,8 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                     continue
                 seg = re.sub(r"(?:\s*\\N\s*){2,}", r"\\N", seg)
                 seg = re.sub(r"[ \t]+\\N", r"\\N", seg)
+                seg = re.sub(r"\\N\s*\|\s*", r"\\N", seg)
+                seg = re.sub(r"\s*\|\s*\\N", r"\\N", seg)
                 if not had_double_n_in_input and r"\NN" in seg:
                     def _repair_spurious_double_n(match: re.Match) -> str:
                         cand_word = match.group(1)
@@ -242,7 +244,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
             joined = "".join(segs)
             joined = re.sub(r"[ \t]+((?:\{[^}]*\})+\\N)", r"\1", joined)
             return joined
-        return re.sub(r"\n{2,}", "\n", out_str)
+        out_n = re.sub(r"\n\s*\|\s*", "\n", out_str)
+        out_n = re.sub(r"\s*\|\s*\n", "\n", out_n)
+        return re.sub(r"\n{2,}", "\n", out_n)
 
     # Standard P19 0l-1 / 14.x-0j-3:
     # Enforce narrow 18 CPL wrapping ONLY when explicit \pos/\move coordinates exist AND clean text length <= 120.
@@ -347,6 +351,24 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     # Normalize existing line breaks into single space to reconstruct clean 2-line break
     normalized_content = re.sub(r"\\N|\\n|\n", " ", raw_content)
     normalized_content = re.sub(r"\s+", " ", normalized_content).strip()
+
+    # Standard 15.1 (DOM-6b): When splitting a sign/caption containing ' | ', convert ' | ' directly to line break sep
+    if is_positioned_sign and " | " in re.sub(r"\{[^}]*\}", "", normalized_content) and len(clean_text_for_len(normalized_content)) > max_line_len:
+        pipe_segs = re.split(r"(\{[^}]*\})", normalized_content)
+        rebuilt_segs = [
+            ps if ps.startswith("{") else re.sub(r"\s*\|\s*", lambda _m: sep, ps)
+            for ps in pipe_segs
+        ]
+        pipe_split = "".join(rebuilt_segs)
+        pipe_chunks = [c.strip() for c in pipe_split.split(sep) if c.strip()]
+        if len(pipe_chunks) >= 2:
+            out_chunks = []
+            for pc in pipe_chunks:
+                if len(clean_text_for_len(pc)) > max_line_len:
+                    out_chunks.append(split_subtitle_syntactically(pc, max_line_len=max_line_len, is_ass=is_ass, is_sign=is_sign))
+                else:
+                    out_chunks.append(pc)
+            return _finalize_split(f"{ts_prefix}{sep.join(out_chunks)}")
 
     # 1c. Sanitize chained bracket groups for signs (e.g. "[ A ] [ B ]" -> "A\NB" or "ODCINEK 10\NTYTUŁ 1\NTYTUŁ 2")
     if is_positioned_sign and re.search(r"\]\s*\[", raw_content):
