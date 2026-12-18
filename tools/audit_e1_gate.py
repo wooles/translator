@@ -706,6 +706,42 @@ def _is_en_leak_candidate(
     return bool(_EN_LEAK_SIGNAL_WORD_RE.search(pl_pure))
 
 
+def _is_untranslated_sign_candidate(
+    pl_pure: str,
+    en_pure: str,
+    locked_verbatim_catchphrases: Optional[Sequence[str]] = None,
+) -> bool:
+    """
+    Standard 15.0a-1 (RC-H1, Z1-pure): Detects long on-screen signs (>= 4 English alphabetic words,
+    no Polish diacritics) left verbatim in English after normalizing spaces and ASS linebreaks.
+    """
+    if not pl_pure or not en_pure:
+        return False
+    pl_norm = re.sub(r"^[\[\(]\s*|\s*[\]\)]$", "", pl_pure.strip()).strip()
+    en_norm = re.sub(r"^[\[\(]\s*|\s*[\]\)]$", "", en_pure.strip()).strip()
+    if not pl_norm or not en_norm:
+        return False
+    if pl_norm.lower() != en_norm.lower():
+        return False
+    if _POLISH_DIACRITIC_RE.search(pl_norm):
+        return False
+    if re.search(r"(?:https?://|www\.)", pl_norm, re.IGNORECASE):
+        return False
+    alpha_words = re.findall(r"[A-Za-z]+", pl_norm)
+    if len(alpha_words) < 4 or sum(1 for w in alpha_words if len(w) >= 2) < 3:
+        return False
+    if locked_verbatim_catchphrases:
+        pl_cp_norm = _normalize_catchphrase_key(pl_norm)
+        if pl_cp_norm and any(
+            pl_cp_norm == cp
+            or (len(pl_cp_norm) >= 12 and pl_cp_norm in cp)
+            or (len(cp) >= 12 and cp in pl_cp_norm)
+            for cp in locked_verbatim_catchphrases
+        ):
+            return False
+    return True
+
+
 def _find_dropped_dialogue_number(en_pure: str, pl_pure: str) -> Optional[str]:
     """
     Standard 14.x-0k-2 (Z1-pure): Detects integer values >= 10 present in EN dialogue
@@ -2514,6 +2550,21 @@ def evaluate_episode_e1(
                                 f"Long on-screen sign/letter over-truncated in ASS#{ass_idx}: "
                                 f"EN({len(en_pure_sign)}) -> PL({len(pl_pure_sign)}) (<30% of source)."
                             ),
+                        }
+                    )
+                # RED (Standard 15.0a-1 RC-H1): UNTRANSLATED_SIGN — long on-screen sign left verbatim in English
+                if (not is_raw_vec_en) and _is_untranslated_sign_candidate(
+                    pl_pure_sign,
+                    en_pure_sign,
+                    locked_verbatim_catchphrases,
+                ):
+                    red_flags.append(
+                        {
+                            "code": "UNTRANSLATED_SIGN",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx}: {_snippet(pl_pure_sign, 90)}",
+                            "detail": f"Long on-screen sign ASS#{ass_idx} was left untranslated verbatim in English.",
                         }
                     )
             continue

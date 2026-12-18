@@ -3474,6 +3474,37 @@ def _prepare_long_sign_f2_items(batch_items: List[Dict[str, Any]]) -> List[Dict[
     return prepared
 
 
+def _sanitize_items_for_focused_rules(batch_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Standard 15.0a-1 (RC-H1): Removes None-valued numeric keys ('duration_s', 'cps', 'time_gap_s')
+    on shallow copies passed to rules.get_focused_rules_for_batch so default numeric fallbacks
+    (e.g. item.get('duration_s', 99) <= 0.6) never raise TypeError on long signs with duration_s=None.
+    """
+    sanitized: List[Dict[str, Any]] = []
+    _num_keys = ("duration_s", "cps", "time_gap_s")
+    for it in batch_items or []:
+        if not isinstance(it, dict):
+            sanitized.append(it)
+            continue
+        if any(k in it and it[k] is None for k in _num_keys):
+            sanitized.append({k: v for k, v in it.items() if not (k in _num_keys and v is None)})
+        else:
+            sanitized.append(it)
+    return sanitized
+
+
+def _is_fatal_f2_error(err: Exception) -> bool:
+    """Returns True only for hard billing/cache-governance errors that must halt the pipeline."""
+    if isinstance(err, ContextCacheDiscountError):
+        return True
+    err_low = str(err or "").lower()
+    return (
+        "prepayment" in err_low
+        or "depleted" in err_low
+        or ("billing" in err_low and "credit" in err_low)
+    )
+
+
 def _append_phase2_long_sign_budget_rule(
     focused_rules_str: str,
     batch_items: List[Dict[str, Any]],
@@ -10981,7 +11012,7 @@ class MultimodalTranslator:
                     "speech_style_pl": sp_style,
                     "notes": prag_note or ""
                 })
-            focused_rules_str = get_focused_rules_for_batch(batch_items_for_rules, max_rules=5 if len(untranslated_in_batch) > 40 else 3)
+            focused_rules_str = get_focused_rules_for_batch(_sanitize_items_for_focused_rules(batch_items_for_rules), max_rules=5 if len(untranslated_in_batch) > 40 else 3)
             focused_rules_str = _append_phase1_official_announcement_rule(focused_rules_str, batch_items_for_rules)
             focused_rules_str = _append_phase1_nonhuman_and_unknown_voice_rule(focused_rules_str, batch_items_for_rules)
 
@@ -13204,43 +13235,80 @@ class MultimodalTranslator:
         t0_p2 = time.perf_counter()
         _cons_diag = cons_group.get("scene_diagnosis") or {}
         _cons_tone = str(_cons_diag.get("dominant_tone") or "") if isinstance(_cons_diag, dict) else ""
-        verifier_items_prepared = _prepare_long_sign_f2_items(verifier_items)
-        focused_rules = get_focused_rules_for_batch(verifier_items_prepared, max_rules=5 if len(verifier_items_prepared) > 40 else 3)
-        focused_rules = _append_phase2_linebreak_hygiene_rule(focused_rules, verifier_items_prepared)
-        focused_rules = _append_phase2_numeric_hygiene_rule(focused_rules, verifier_items_prepared)
-        focused_rules = _append_phase2_long_sign_budget_rule(focused_rules, verifier_items_prepared)
-        focused_rules = _append_phase2_genre_tone_rule(
-            focused_rules,
-            episode_profile=cons_group.get("episode_profile"),
-            active_sequence_str=_cons_tone or (cons_group.get("scene_desc") or ""),
-        )
-        clean_f2_reg = _build_clean_f2_character_registry(
-            getattr(self, "character_registry", None),
-            episode_profile=cons_group.get("episode_profile"),
-            dedup_dossiers=bool(
-                bool(cons_group.get("episode_profile_str"))
-                or bool(getattr(self.verifier, "_episode_knowledge_cached", False))
-            ),
-        )
-        _v_pool, _f2_tls = self._enter_f2_retry_observer(c_idx)
         try:
-            refined_lines = self.verifier.verify_batch(
-                batch_items=verifier_items_prepared,
-                scene_summary=cons_group.get("scene_desc") or "",
-                episode_profile_str=cons_group.get("episode_profile_str") or "",
-                user_feedback_str=cons_group.get("user_feedback_str") or "",
-                glossary_str=cons_group.get("glossary_str") or "",
-                focused_rules_str=focused_rules,
-                series_bible_str=cons_group.get("scoped_series_bible_str") or "",
-                manga_canon_str=cons_group.get("manga_canon_str") or "",
-                history_context=cons_group.get("lookback_history") or [],
-                lookahead_events=cons_group.get("lookahead_events") or [],
-                character_registry=clean_f2_reg,
-                scene_diagnosis=cons_group.get("scene_diagnosis"),
-                batch_idx=c_idx + 1,
+            verifier_items_prepared = _prepare_long_sign_f2_items(verifier_items)
+            focused_rules = get_focused_rules_for_batch(
+                _sanitize_items_for_focused_rules(verifier_items_prepared),
+                max_rules=5 if len(verifier_items_prepared) > 40 else 3,
             )
-        finally:
-            self._exit_f2_retry_observer(_v_pool, _f2_tls)
+            focused_rules = _append_phase2_linebreak_hygiene_rule(focused_rules, verifier_items_prepared)
+            focused_rules = _append_phase2_numeric_hygiene_rule(focused_rules, verifier_items_prepared)
+            focused_rules = _append_phase2_long_sign_budget_rule(focused_rules, verifier_items_prepared)
+            focused_rules = _append_phase2_genre_tone_rule(
+                focused_rules,
+                episode_profile=cons_group.get("episode_profile"),
+                active_sequence_str=_cons_tone or (cons_group.get("scene_desc") or ""),
+            )
+            clean_f2_reg = _build_clean_f2_character_registry(
+                getattr(self, "character_registry", None),
+                episode_profile=cons_group.get("episode_profile"),
+                dedup_dossiers=bool(
+                    bool(cons_group.get("episode_profile_str"))
+                    or bool(getattr(self.verifier, "_episode_knowledge_cached", False))
+                ),
+            )
+            _v_pool, _f2_tls = self._enter_f2_retry_observer(c_idx)
+            try:
+                refined_lines = self.verifier.verify_batch(
+                    batch_items=verifier_items_prepared,
+                    scene_summary=cons_group.get("scene_desc") or "",
+                    episode_profile_str=cons_group.get("episode_profile_str") or "",
+                    user_feedback_str=cons_group.get("user_feedback_str") or "",
+                    glossary_str=cons_group.get("glossary_str") or "",
+                    focused_rules_str=focused_rules,
+                    series_bible_str=cons_group.get("scoped_series_bible_str") or "",
+                    manga_canon_str=cons_group.get("manga_canon_str") or "",
+                    history_context=cons_group.get("lookback_history") or [],
+                    lookahead_events=cons_group.get("lookahead_events") or [],
+                    character_registry=clean_f2_reg,
+                    scene_diagnosis=cons_group.get("scene_diagnosis"),
+                    batch_idx=c_idx + 1,
+                )
+            finally:
+                self._exit_f2_retry_observer(_v_pool, _f2_tls)
+        except Exception as f2_err:
+            if _is_fatal_f2_error(f2_err):
+                raise
+            logger.error(
+                f"[Faza 2 Fallback -> F1] Paczka konsolidacyjna #{c_idx + 1}: {type(f2_err).__name__}: {f2_err}",
+                exc_info=True,
+            )
+            if pbar and hasattr(pbar, "write"):
+                pbar.write(
+                    f" ⚠️ [Faza 2 Fallback -> F1] Paczka konsolidacyjna #{c_idx + 1}: "
+                    f"zachowano kompletne tłumaczenia F1 ({type(f2_err).__name__}: {f2_err})."
+                )
+            if self.flight_recorder:
+                try:
+                    self.flight_recorder.record_event(
+                        "phase2_error",
+                        {
+                            "batch_id": c_idx,
+                            "consolidated": True,
+                            "error_type": type(f2_err).__name__,
+                            "error": str(f2_err)[:500],
+                            "fallback": "f1_preserved",
+                            "line_count": len(verifier_items),
+                        },
+                        batch_id=c_idx,
+                        message=(
+                            f"[Faza 2 Fallback -> F1] Paczka konsolidacyjna #{c_idx + 1}: "
+                            f"{type(f2_err).__name__}: {f2_err}"
+                        ),
+                    )
+                except Exception:
+                    logger.debug("Rejestracja zdarzenia phase2_error zakończona wyjątkiem", exc_info=True)
+            return {}
 
         elapsed_p2 = round(max(0.0, time.perf_counter() - t0_p2), 2)
         _vtl = getattr(self.verifier, "_thread_local", None)
@@ -13445,94 +13513,134 @@ class MultimodalTranslator:
                         except Exception:
                             logger.debug("Rozwiązanie aktywnej sekwencji dramaturgicznej F2 nieudane", exc_info=True)
 
-                    verifier_batch_prepared = _prepare_long_sign_f2_items(verifier_batch_items)
-                    phase2_focused_rules = get_focused_rules_for_batch(verifier_batch_prepared, max_rules=5 if len(verifier_batch_prepared) > 40 else 3)
-                    phase2_focused_rules = _append_phase2_linebreak_hygiene_rule(phase2_focused_rules, verifier_batch_prepared)
-                    phase2_focused_rules = _append_phase2_numeric_hygiene_rule(phase2_focused_rules, verifier_batch_prepared)
-                    phase2_focused_rules = _append_phase2_long_sign_budget_rule(phase2_focused_rules, verifier_batch_prepared)
-                    phase2_focused_rules = _append_phase2_genre_tone_rule(
-                        phase2_focused_rules,
-                        episode_profile=episode_profile,
-                        active_sequence_str=_p2_seq,
-                    )
-                    f2_affinity_idx = b_idx + 1 if hasattr(self, "client_pool") and self.client_pool else b_idx
-                    _v_pool, _f2_tls = self._enter_f2_retry_observer(b_idx)
-
-                    clean_f2_registry = _build_clean_f2_character_registry(
-                        getattr(self, "character_registry", None),
-                        episode_profile=episode_profile,
-                        dedup_dossiers=bool(
-                            is_h_lean_f2
-                            and (bool(episode_profile_str) or bool(getattr(self.verifier, "_episode_knowledge_cached", False)))
-                        ),
-                    )
+                    _f2_fallback_triggered = False
                     try:
-                        refined_lines = self.verifier.verify_batch(
-                            batch_items=verifier_batch_prepared,
-                            scene_summary=f2_scene_summary,
-                            episode_profile_str=episode_profile_str,
-                            user_feedback_str=user_feedback_str,
-                            glossary_str=glossary_str,
-                            focused_rules_str=phase2_focused_rules,
-                            series_bible_str=scoped_series_bible_str,
-                            manga_canon_str=manga_canon_str,
-                            history_context=lookback_history,
-                            lookahead_events=lookahead_events,
-                            character_registry=clean_f2_registry,
-                            scene_diagnosis=getattr(batch_response, "scene_diagnosis", None) if batch_response else None,
-                            batch_idx=f2_affinity_idx
+                        verifier_batch_prepared = _prepare_long_sign_f2_items(verifier_batch_items)
+                        phase2_focused_rules = get_focused_rules_for_batch(
+                            _sanitize_items_for_focused_rules(verifier_batch_prepared),
+                            max_rules=5 if len(verifier_batch_prepared) > 40 else 3,
                         )
-                    finally:
-                        self._exit_f2_retry_observer(_v_pool, _f2_tls)
-                    elapsed_phase2 = round(max(0.0, time.perf_counter() - t0_phase2), 2)
-                    _vtl = getattr(self.verifier, "_thread_local", None)
-                    p2_tok_usage = getattr(_vtl, "last_batch_token_usage", None) if _vtl else {}
-                    p2_cached = p2_tok_usage.get("cached", 0) if p2_tok_usage else 0
-
-                    if self.flight_recorder:
+                        phase2_focused_rules = _append_phase2_linebreak_hygiene_rule(phase2_focused_rules, verifier_batch_prepared)
+                        phase2_focused_rules = _append_phase2_numeric_hygiene_rule(phase2_focused_rules, verifier_batch_prepared)
+                        phase2_focused_rules = _append_phase2_long_sign_budget_rule(phase2_focused_rules, verifier_batch_prepared)
+                        phase2_focused_rules = _append_phase2_genre_tone_rule(
+                            phase2_focused_rules,
+                            episode_profile=episode_profile,
+                            active_sequence_str=_p2_seq,
+                        )
+                        f2_affinity_idx = b_idx + 1 if hasattr(self, "client_pool") and self.client_pool else b_idx
+                        clean_f2_registry = _build_clean_f2_character_registry(
+                            getattr(self, "character_registry", None),
+                            episode_profile=episode_profile,
+                            dedup_dossiers=bool(
+                                is_h_lean_f2
+                                and (bool(episode_profile_str) or bool(getattr(self.verifier, "_episode_knowledge_cached", False)))
+                            ),
+                        )
+                        _v_pool, _f2_tls = self._enter_f2_retry_observer(b_idx)
                         try:
-                            _p2_line_ids = {
-                                str(it.get("id")): int(it.get("orig_idx"))
-                                for it in verifier_batch_items
-                                if isinstance(it, dict) and it.get("id") is not None and it.get("orig_idx") is not None
-                            }
-                            _p2_p90 = next(
-                                (it.get("f2_batch_p90") for it in pass1_items if it.get("f2_batch_p90") is not None),
-                                None,
+                            refined_lines = self.verifier.verify_batch(
+                                batch_items=verifier_batch_prepared,
+                                scene_summary=f2_scene_summary,
+                                episode_profile_str=episode_profile_str,
+                                user_feedback_str=user_feedback_str,
+                                glossary_str=glossary_str,
+                                focused_rules_str=phase2_focused_rules,
+                                series_bible_str=scoped_series_bible_str,
+                                manga_canon_str=manga_canon_str,
+                                history_context=lookback_history,
+                                lookahead_events=lookahead_events,
+                                character_registry=clean_f2_registry,
+                                scene_diagnosis=getattr(batch_response, "scene_diagnosis", None) if batch_response else None,
+                                batch_idx=f2_affinity_idx
                             )
-                            _p2_cap = next(
-                                (it.get("f2_batch_cap") for it in pass1_items if it.get("f2_batch_cap") is not None),
-                                len(pass1_items),
+                        finally:
+                            self._exit_f2_retry_observer(_v_pool, _f2_tls)
+                    except Exception as f2_err:
+                        if _is_fatal_f2_error(f2_err):
+                            raise
+                        _f2_fallback_triggered = True
+                        refined_lines = []
+                        logger.error(
+                            f"[Faza 2 Fallback -> F1] Paczka {b_idx}: {type(f2_err).__name__}: {f2_err}",
+                            exc_info=True,
+                        )
+                        if pbar and hasattr(pbar, "write"):
+                            pbar.write(
+                                f" ⚠️ [Faza 2 Fallback -> F1] Paczka {b_idx}: "
+                                f"zachowano kompletne tłumaczenia F1 ({type(f2_err).__name__}: {f2_err})."
                             )
-                            _p2_sel_summary = {
-                                "batch_p90": _p2_p90,
-                                "batch_cap": _p2_cap,
-                                "selected_count": len(verifier_batch_items),
-                                "total_lines": len(pass1_items),
-                                "selected_ids": [
-                                    it.get("id")
-                                    for it in verifier_batch_items
-                                    if isinstance(it, dict) and it.get("id") is not None
-                                ],
-                            }
-                            _p2_gloss_cnt = len(combined_glossary) if combined_glossary else len(batch_glossary_items or [])
-                            self.flight_recorder.log_phase2_verifier(
-                                batch_id=b_idx,
-                                cot_budget=budget_val if 'budget_val' in locals() else 0,
-                                prompt_dump=getattr(self.verifier, "last_prompt", "") or "",
-                                raw_response=[r.model_dump() if hasattr(r, "model_dump") else (r.dict() if hasattr(r, "dict") else str(r)) for r in refined_lines],
-                                response_time_sec=elapsed_phase2,
-                                token_usage=p2_tok_usage,
-                                focused_rules=phase2_focused_rules,
-                                locked_glossary_count=_p2_gloss_cnt,
-                                rendered_characters=sorted(clean_f2_registry.keys()) if isinstance(clean_f2_registry, dict) else [],
-                                line_ids=_p2_line_ids,
-                                f2_selection_summary=_p2_sel_summary,
-                            )
-                        except Exception:
-                            logger.debug("Rejestracja weryfikacji w locie zakończona wyjątkiem", exc_info=True)
+                        if self.flight_recorder:
+                            try:
+                                self.flight_recorder.record_event(
+                                    "phase2_error",
+                                    {
+                                        "batch_id": b_idx,
+                                        "consolidated": False,
+                                        "error_type": type(f2_err).__name__,
+                                        "error": str(f2_err)[:500],
+                                        "fallback": "f1_preserved",
+                                        "line_count": len(verifier_batch_items),
+                                    },
+                                    batch_id=b_idx,
+                                    message=(
+                                        f"[Faza 2 Fallback -> F1] Paczka {b_idx}: "
+                                        f"{type(f2_err).__name__}: {f2_err}"
+                                    ),
+                                )
+                            except Exception:
+                                logger.debug("Rejestracja zdarzenia phase2_error zakończona wyjątkiem", exc_info=True)
 
-                    self._audit_batch_context_cache(b_idx=b_idx, cached_tokens=p2_cached, phase="phase2")
+                    if not _f2_fallback_triggered:
+                        elapsed_phase2 = round(max(0.0, time.perf_counter() - t0_phase2), 2)
+                        _vtl = getattr(self.verifier, "_thread_local", None)
+                        p2_tok_usage = getattr(_vtl, "last_batch_token_usage", None) if _vtl else {}
+                        p2_cached = p2_tok_usage.get("cached", 0) if p2_tok_usage else 0
+
+                        if self.flight_recorder:
+                            try:
+                                _p2_line_ids = {
+                                    str(it.get("id")): int(it.get("orig_idx"))
+                                    for it in verifier_batch_items
+                                    if isinstance(it, dict) and it.get("id") is not None and it.get("orig_idx") is not None
+                                }
+                                _p2_p90 = next(
+                                    (it.get("f2_batch_p90") for it in pass1_items if it.get("f2_batch_p90") is not None),
+                                    None,
+                                )
+                                _p2_cap = next(
+                                    (it.get("f2_batch_cap") for it in pass1_items if it.get("f2_batch_cap") is not None),
+                                    len(pass1_items),
+                                )
+                                _p2_sel_summary = {
+                                    "batch_p90": _p2_p90,
+                                    "batch_cap": _p2_cap,
+                                    "selected_count": len(verifier_batch_items),
+                                    "total_lines": len(pass1_items),
+                                    "selected_ids": [
+                                        it.get("id")
+                                        for it in verifier_batch_items
+                                        if isinstance(it, dict) and it.get("id") is not None
+                                    ],
+                                }
+                                _p2_gloss_cnt = len(combined_glossary) if combined_glossary else len(batch_glossary_items or [])
+                                self.flight_recorder.log_phase2_verifier(
+                                    batch_id=b_idx,
+                                    cot_budget=budget_val if 'budget_val' in locals() else 0,
+                                    prompt_dump=getattr(self.verifier, "last_prompt", "") or "",
+                                    raw_response=[r.model_dump() if hasattr(r, "model_dump") else (r.dict() if hasattr(r, "dict") else str(r)) for r in refined_lines],
+                                    response_time_sec=elapsed_phase2,
+                                    token_usage=p2_tok_usage,
+                                    focused_rules=phase2_focused_rules,
+                                    locked_glossary_count=_p2_gloss_cnt,
+                                    rendered_characters=sorted(clean_f2_registry.keys()) if isinstance(clean_f2_registry, dict) else [],
+                                    line_ids=_p2_line_ids,
+                                    f2_selection_summary=_p2_sel_summary,
+                                )
+                            except Exception:
+                                logger.debug("Rejestracja weryfikacji w locie zakończona wyjątkiem", exc_info=True)
+
+                        self._audit_batch_context_cache(b_idx=b_idx, cached_tokens=p2_cached, phase="phase2")
 
             if refined_lines:
                 f2_raw_map = {r.id: str(getattr(r, "refined_pl", "") or "") for r in refined_lines}

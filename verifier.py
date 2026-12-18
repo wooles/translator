@@ -6,6 +6,7 @@ Eliminates translationese, mechanical calques, and refines dialogues for natural
 
 import re
 import json
+import logging
 from typing import List, Optional, Dict, Any, Tuple, Union
 from pydantic import BaseModel, Field, ConfigDict
 from google import genai
@@ -16,6 +17,7 @@ from typesetting_matcher import VisualTypesettingData
 from model_resolver import is_gemini_4_or_hydrogen_model, build_thinking_config
 
 patch_google_genai_schema_sanitizer()
+logger = logging.getLogger(__name__)
 
 class RefinedLine(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -903,11 +905,11 @@ class DialogueVerifier:
                 prompt_lines.append(f"\n{episode_profile_str}\n")
 
         for item in batch_items:
-            type_tag = f" [[Napis] {item['visual_type']}]" if item.get("is_sign") else " [DIALOG]"
+            type_tag = f" [[Napis] {item.get('visual_type') or 'Napis'}]" if item.get("is_sign") else " [DIALOG]"
             semiotic_tag = f" [{item['semiotic_layer']}]" if item.get("semiotic_layer") else ""
             mode_tag = " [💭 Myśl]" if item.get("is_thought") else (" [🗣️ Mowa]" if not item.get("is_sign") else "")
             dur_s = item.get("duration_s")
-            dur_info = f" (Czas: {dur_s:.1f}s)" if dur_s else ""
+            dur_info = f" (Czas: {float(dur_s):.1f}s)" if (dur_s is not None and float(dur_s) > 0) else ""
             speaker_name = (item.get('speaker_name') or '').strip()
             speaker_gender = (item.get('speaker_gender') or '').strip()
             if speaker_name and speaker_gender:
@@ -951,15 +953,15 @@ class DialogueVerifier:
 
             # Directives, alarms, relational dynamics & traps
             directive_lines = []
-            if item.get('time_gap_s') and item['time_gap_s'] >= 4.0:
-                directive_lines.append(f"    • Oś czasu: Pauza {item['time_gap_s']:.1f}s od poprzedniej kwestii (DYSKONTINUITET CZASOWY / ZMIANA SCENY)")
+            if item.get('time_gap_s') is not None and float(item['time_gap_s']) >= 4.0:
+                directive_lines.append(f"    • Oś czasu: Pauza {float(item['time_gap_s']):.1f}s od poprzedniej kwestii (DYSKONTINUITET CZASOWY / ZMIANA SCENY)")
             if item.get('relation_tag'):
                 directive_lines.append(f"    • Dynamika: {item['relation_tag'].strip()}")
             if item.get('audio_alert'):
                 directive_lines.append(f"    • Alarm audio: {item['audio_alert'].strip()}")
             if item.get('third_person_subject'):
                 directive_lines.append(f"    • Płeć 3. osoby: {item['third_person_subject'].strip()}")
-            if item.get('duration_s') and item['duration_s'] > 0:
+            if item.get('duration_s') is not None and float(item['duration_s']) > 0:
                 dur_s = float(item['duration_s'])
                 # Budżet AVT: norma percepcyjna 14–15 CPS, maksymalny pułap 17.0 CPS, limit 38 CPL (max 76 znaków w 2 wierszach)
                 max_pl_chars = min(76, int(max(0.5, dur_s) * 17.0))
@@ -1363,6 +1365,13 @@ class DialogueVerifier:
                 return result_lines
 
             except Exception as e:
+                # Standard 15.0a-1 (RC-H1): Abort immediately on local programming errors (no 25x retry spin-lock)
+                if isinstance(e, (TypeError, KeyError, AttributeError, NameError, IndexError)):
+                    logger.error(
+                        f"[Faza 2 / Abort]: Lokalny błąd programistyczny ({type(e).__name__}: {e}) — przerwano natychmiast bez retry.",
+                        exc_info=True,
+                    )
+                    raise
                 err_str = str(e).lower()
                 if hasattr(self, "client_pool") and self.client_pool and last_used_client:
                     self.client_pool.report_error(last_used_client, err_str)
