@@ -14206,24 +14206,55 @@ class MultimodalTranslator:
             if anime_meta and anime_meta.get("characters") and hasattr(self.series_bible, "register_anilist_meta"):
                 self.series_bible.register_anilist_meta(anime_meta)
 
+            is_local_bible_meta = (str(anime_meta.get("source") or "").strip().lower() == "local_series_bible")
+            chars_store = self.series_bible.data.setdefault("characters", {})
             for c in anime_meta.get("characters", []):
                 c_name = c.get("name")
                 c_gen = c.get("gender")
+                c_gen_raw = c.get("gender_raw")
                 c_role = c.get("role", "postać")
                 if c_name:
-                    norm_gender = c_gen.upper() if c_gen else "UNKNOWN"
+                    raw_g_up = str(c_gen_raw or c_gen or "").strip().upper()
+                    if raw_g_up in ("MALE", "MASCULINE", "MĘŻCZYZNA", "MEZCZYZNA"):
+                        norm_gender = "MALE"
+                    elif raw_g_up in ("FEMALE", "FEMININE", "KOBIETA"):
+                        norm_gender = "FEMALE"
+                    else:
+                        norm_gender = "UNKNOWN"
                     gramm_gender = "MASCULINE" if norm_gender == "MALE" else ("FEMININE" if norm_gender == "FEMALE" else "UNKNOWN")
-                    has_ver = bool(c.get("has_verified_gender") or (c_gen and c_gen.upper() in ("MALE", "FEMALE")))
-                    char_entry = {
-                        "gender": norm_gender,
-                        "grammatical_gender": gramm_gender,
-                        "confidence": 1.0 if has_ver else 0.8,
-                        "priority": "P0",
-                        "has_verified_gender": has_ver,
-                        "aliases": c.get("aliases", []),
-                        "description": f"{c_role} ({c_gen or 'unknown'})"
-                    }
-                    self.series_bible.data.setdefault("characters", {})[c_name] = char_entry
+                    existing_key = c_name if c_name in chars_store else next(
+                        (k for k in chars_store.keys() if "->" not in k and k.lower() == c_name.lower()),
+                        None,
+                    )
+                    existing_rec = chars_store.get(existing_key) if existing_key else None
+                    # Standard 15.0 (U-3): Never overwrite rich local_series_bible records or confirmed P0 entries
+                    if is_local_bible_meta and isinstance(existing_rec, dict):
+                        pass
+                    elif isinstance(existing_rec, dict) and existing_rec.get("priority") == "P0" and existing_rec.get("has_verified_gender"):
+                        new_al = c.get("aliases") or []
+                        if isinstance(new_al, list) and new_al:
+                            ex_al = existing_rec.setdefault("aliases", [])
+                            for al in new_al:
+                                if al and al not in ex_al:
+                                    ex_al.append(al)
+                    else:
+                        if "has_verified_gender" in c or is_local_bible_meta:
+                            has_ver = bool(c.get("has_verified_gender", False)) and norm_gender in ("MALE", "FEMALE")
+                        else:
+                            has_ver = norm_gender in ("MALE", "FEMALE")
+                        eff_prio = str(c.get("priority") or ("P0" if has_ver else ("P1" if norm_gender in ("MALE", "FEMALE") else "P2")))
+                        eff_conf = float(c.get("confidence")) if c.get("confidence") is not None else (1.0 if has_ver else (0.85 if norm_gender in ("MALE", "FEMALE") else 0.50))
+                        eff_desc = str(c.get("description") or f"{c_role} ({c_gen or 'unknown'})")
+                        char_entry = {
+                            "gender": norm_gender,
+                            "grammatical_gender": gramm_gender,
+                            "confidence": eff_conf,
+                            "priority": eff_prio,
+                            "has_verified_gender": has_ver,
+                            "aliases": list(c.get("aliases") or []),
+                            "description": eff_desc,
+                        }
+                        chars_store[existing_key or c_name] = char_entry
                     gender_pl = "mężczyzna" if norm_gender == "MALE" else ("kobieta" if norm_gender == "FEMALE" else "postać")
                     self._register_character_safe(c_name, gender_pl, c_role)
 

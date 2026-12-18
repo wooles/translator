@@ -576,6 +576,8 @@ def get_anime_context(filename_or_path: str, client: Any = None) -> Optional[Dic
                     bible_chars = bible.data.get("characters", {})
 
         if bible_chars and len(bible_chars) >= 2:
+            _meta_fem_desc_re = re.compile(r"\b(?:kobieta|female|dziewczyna|woman|girl)\b", re.IGNORECASE)
+            _meta_masc_desc_re = re.compile(r"\b(?:mężczyzna|male|chłopak|man|boy)\b", re.IGNORECASE)
             characters_list = []
             for c_name, c_val in bible_chars.items():
                 if "->" in c_name:
@@ -584,28 +586,39 @@ def get_anime_context(filename_or_path: str, client: Any = None) -> Optional[Dic
                 c_norm = clean_c or c_name
                 if match_character_in_metadata(c_norm, characters_list):
                     continue
-                c_desc = c_val.get("description", "") if isinstance(c_val, dict) else str(c_val)
-                raw_g = str(c_val.get("gender") or c_val.get("grammatical_gender") or "").upper() if isinstance(c_val, dict) else ""
+                is_dict_val = isinstance(c_val, dict)
+                c_desc = c_val.get("description", "") if is_dict_val else str(c_val)
+                raw_g = str(c_val.get("gender") or c_val.get("grammatical_gender") or "").upper() if is_dict_val else ""
                 if raw_g in ("FEMALE", "KOBIETA", "FEMININE") or explicit_g == "FEMALE":
                     gender_str = "kobieta"
                     gender_raw = "FEMALE"
                 elif raw_g in ("MALE", "MĘŻCZYZNA", "MEZCZYZNA", "MASCULINE") or explicit_g == "MALE":
                     gender_str = "mężczyzna"
                     gender_raw = "MALE"
-                elif any(w in c_desc.lower() for w in ["kobieta", "female", "dziewczyna", "woman", "girl"]):
+                elif _meta_fem_desc_re.search(c_desc):
                     gender_str = "kobieta"
                     gender_raw = "FEMALE"
-                elif any(w in c_desc.lower() for w in ["mężczyzna", "male", "chłopak", "man", "boy"]):
+                elif _meta_masc_desc_re.search(c_desc):
                     gender_str = "mężczyzna"
                     gender_raw = "MALE"
                 else:
                     gender_str = None
                     gender_raw = None
+                # Standard 15.0 (U-3): Preserve true SeriesBible verification metadata without inflating to P0
+                c_has_ver = bool(c_val.get("has_verified_gender", False)) if is_dict_val else bool(explicit_g)
+                c_conf = float(c_val.get("confidence", 0.50)) if (is_dict_val and c_val.get("confidence") is not None) else (0.95 if explicit_g else 0.50)
+                c_prio = str(c_val.get("priority") or ("P0" if c_has_ver else ("P1" if gender_raw else "P2"))) if is_dict_val else ("P0" if explicit_g else "P2")
+                c_aliases = list(c_val.get("aliases") or []) if is_dict_val else []
                 characters_list.append({
                     "name": c_norm,
                     "gender": gender_str,
                     "gender_raw": gender_raw,
-                    "role": "Główny bohater" if any(w in c_desc.lower() for w in ["główny", "protagoni"]) else "Postać"
+                    "role": "Główny bohater" if any(w in c_desc.lower() for w in ["główny", "protagoni"]) else "Postać",
+                    "has_verified_gender": c_has_ver,
+                    "confidence": c_conf,
+                    "priority": c_prio,
+                    "aliases": c_aliases,
+                    "description": c_desc,
                 })
             if characters_list:
                 return {

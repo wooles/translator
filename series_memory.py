@@ -6061,6 +6061,7 @@ class SeriesBible:
         with self._lock:
             # 1. Postacie z anilist_meta
             if anilist_meta and isinstance(anilist_meta.get("characters"), list):
+                is_local_bible_src = (str(anilist_meta.get("source") or "").strip().lower() == "local_series_bible")
                 for c in anilist_meta["characters"]:
                     if not isinstance(c, dict):
                         continue
@@ -6084,30 +6085,42 @@ class SeriesBible:
                         if "MALE" in c_gen_str or "MĘŻCZYZNA" in c_gen_str or "CHŁOPAK" in c_gen_str:
                             gen_norm = "MALE"
                             break
-                    
+
+                    # Standard 15.0 (U-3): Never promote unverified P1/P2 local_series_bible records to P0
+                    c_has_ver = bool(c.get("has_verified_gender")) if ("has_verified_gender" in c or is_local_bible_src) else bool(gen_norm)
+                    c_priority = str(c.get("priority") or ("P0" if (c_has_ver and gen_norm) else ("P1" if gen_norm else "P2")))
+                    c_conf = float(c.get("confidence")) if c.get("confidence") is not None else (0.95 if (c_has_ver and gen_norm) else (0.85 if gen_norm else 0.50))
+
                     existing = self.data["characters"].get(c_name)
                     if not existing or not isinstance(existing, dict):
                         self.register_character(
                             name=c_name,
                             gender=gen_norm or "UNKNOWN",
                             description=c_desc,
-                            has_verified_gender=bool(gen_norm),
-                            priority="P0" if gen_norm else "P1",
+                            has_verified_gender=bool(c_has_ver and gen_norm),
+                            priority=c_priority,
                             role=c_role
                         )
-                    else:
+                        if c_name in self.data["characters"] and isinstance(self.data["characters"][c_name], dict):
+                            self.data["characters"][c_name]["confidence"] = c_conf
+                            if isinstance(c.get("aliases"), list) and c["aliases"]:
+                                existing_al = self.data["characters"][c_name].setdefault("aliases", [])
+                                for al in c["aliases"]:
+                                    if al and al not in existing_al:
+                                        existing_al.append(al)
+                    elif not is_local_bible_src:
                         existing_src = str(existing.get("source") or "").strip().lower()
                         existing_desc = str(existing.get("description") or "").lower()
                         is_stale_qg = (
                             existing_src == "quality_gate"
                             or (not existing_src and "episodequalitygate" in existing_desc)
                         )
-                        if gen_norm and (not existing.get("has_verified_gender") or is_stale_qg):
+                        if gen_norm and c_has_ver and (not existing.get("has_verified_gender") or is_stale_qg):
                             existing["gender"] = gen_norm
                             existing["grammatical_gender"] = "MASCULINE" if gen_norm == "MALE" else "FEMININE"
                             existing["has_verified_gender"] = True
-                            existing["confidence"] = 0.95
-                            existing["priority"] = "P0"
+                            existing["confidence"] = c_conf
+                            existing["priority"] = c_priority
                             if is_stale_qg:
                                 existing["source"] = "anilist"
                                 existing["description"] = c_desc or f"postać ({c_role})"
@@ -12077,14 +12090,13 @@ class SeriesBible:
                                                 p_g = "MALE"
                                         elif p_lower in CANONICAL_MALE_NAMES or any(t in CANONICAL_MALE_NAMES for t in p_tokens):
                                             p_g = "MALE"
-                                        elif (p_lower.endswith("a") or (p_tokens and p_tokens[0].endswith("a"))) and (p_lower not in CANONICAL_MALE_NAMES and not any(t in CANONICAL_MALE_NAMES for t in p_tokens)):
-                                            p_g = "FEMALE"
                                         else:
-                                            p_g = "MALE"
+                                            # Standard 15.0 (U-3): Never guess gender from final '-a' or default MALE
+                                            p_g = "UNKNOWN"
 
                                     if p_g == "UNKNOWN":
                                         self.data["characters"][clean_p] = {
-                                            "description": "Rola zbiorowa / orszak / tło (wyodrębniono z relacji serii)",
+                                            "description": "Rola niezweryfikowana (wyodrębniono z relacji serii)",
                                             "gender": "UNKNOWN",
                                             "grammatical_gender": "UNKNOWN",
                                             "has_verified_gender": False,
@@ -12094,14 +12106,16 @@ class SeriesBible:
                                             "entity_category": EntityCategory.ANTHROPONYM.value
                                         }
                                     else:
+                                        # Standard 15.0 (U-3): Relation-derived gender without AniList/audio verification
+                                        # is P1 / confidence=0.85 / has_verified_gender=False (never fabricated P0).
                                         g_str = "KOBIETA" if p_g == "FEMALE" else "MĘŻCZYZNA"
                                         self.data["characters"][clean_p] = {
                                             "description": f"{g_str} (wyodrębniono z relacji serii)",
                                             "gender": p_g,
                                             "grammatical_gender": "FEMININE" if p_g == "FEMALE" else "MASCULINE",
-                                            "has_verified_gender": True,
-                                            "confidence": 0.95,
-                                            "priority": "P0",
+                                            "has_verified_gender": False,
+                                            "confidence": 0.85,
+                                            "priority": "P1",
                                             "aliases": [clean_p],
                                             "entity_category": EntityCategory.ANTHROPONYM.value
                                         }
