@@ -364,14 +364,84 @@ def _clean_brief_declension_glyphs(char_name: str, text: str) -> str:
     return cleaned
 
 
+_BRIEF_HYBRID_ALLCAPS_RE = re.compile(r"\b[A-ZĄĆĘŁŃÓŚŹŻ]{2,}[a-ząćęłńóśźż]+\b")
+
+
+def _parse_brief_case_map(summary: str) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    if not summary:
+        return out
+    for m in re.finditer(r"\b(M|D|C|B|N|Ms|W)\s*:\s*([^,;]+)", str(summary)):
+        out[m.group(1)] = m.group(2).strip()
+    return out
+
+
+def _is_degraded_bible_declension(
+    char_name: str,
+    bible_entry: Dict[str, Any],
+    profiler_summary: str,
+) -> bool:
+    """
+    Standard 15.1 (DOM-2, Z1-pure): Returns True when a cached SeriesBible declension entry
+    is degraded compared to a clean Profiler summary:
+      1. Contains ALL-CAPS+lowercase suffix hybrids (e.g. 'WENa', 'PLAYERSa') not present in char_name/summary.
+      2. Completely frozen paradigm (M==D==C==B==N==Ms==W) while profiler_summary inflects D or N.
+      3. Two-word name where bible_entry inflects w1 while profiler_summary preserves w1 and inflects w2.
+    """
+    if not isinstance(bible_entry, dict):
+        return False
+    case_vals = {
+        k: str(bible_entry.get(k)).strip()
+        for k in _BRIEF_DECL_CASE_ORDER
+        if bible_entry.get(k) is not None and str(bible_entry.get(k)).strip()
+    }
+    if not case_vals:
+        return True
+
+    # 1. ALL-CAPS + lowercase hybrid check
+    if not _BRIEF_HYBRID_ALLCAPS_RE.search(str(char_name or "")) and not _BRIEF_HYBRID_ALLCAPS_RE.search(str(profiler_summary or "")):
+        if any(_BRIEF_HYBRID_ALLCAPS_RE.search(v) for v in case_vals.values()):
+            return True
+
+    prof_cases = _parse_brief_case_map(profiler_summary)
+    prof_m = prof_cases.get("M", "")
+    prof_d = prof_cases.get("D", "")
+    prof_n = prof_cases.get("N", "")
+    prof_inflects = bool(prof_m and ((prof_d and prof_d != prof_m) or (prof_n and prof_n != prof_m)))
+
+    # 2. Completely frozen Bible paradigm vs inflected Profiler summary
+    if len(set(case_vals.values())) == 1 and prof_inflects:
+        return True
+
+    # 3. Two-word name: Bible inflects first token while Profiler preserves first token and inflects second
+    name_parts = str(char_name or "").strip().split()
+    if len(name_parts) == 2 and prof_inflects:
+        w1_l = name_parts[0].lower()
+        w2_l = name_parts[1].lower()
+        pd_parts = prof_d.split() if prof_d else []
+        pn_parts = prof_n.split() if prof_n else []
+        prof_keeps_w1 = (
+            (len(pd_parts) == 2 and pd_parts[0].lower() == w1_l and pd_parts[1].lower() != w2_l)
+            or (len(pn_parts) == 2 and pn_parts[0].lower() == w1_l and pn_parts[1].lower() != w2_l)
+        )
+        if prof_keeps_w1:
+            for k in ("D", "C", "B", "N", "Ms", "W"):
+                bv = case_vals.get(k, "")
+                b_parts = bv.split()
+                if len(b_parts) == 2 and b_parts[0].lower() != w1_l:
+                    return True
+    return False
+
+
 def _sanitize_brief_declension_summary(
     char_name: str,
     summary: str,
     bible_declensions: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
-    Standard 14.x-0j-1 (Z1-pure):
-    Step A: Prefer verified case paradigm from series_bible.declensions (exact or case-insensitive match).
+    Standard 14.x-0j-1 / 15.1 (DOM-2, Z1-pure):
+    Step A: Prefer verified case paradigm from series_bible.declensions (exact or case-insensitive match),
+            unless _is_degraded_bible_declension detects a corrupt/frozen/mis-inflected entry.
     Step B: Sanitize non-Polish diacritic glyphs and N:/B: trailing 'q'->'ą' visual typos.
     """
     c_name_clean = str(char_name or "").strip()
@@ -383,7 +453,7 @@ def _sanitize_brief_declension_summary(
                 if str(bk or "").strip().lower() == c_low and isinstance(bv, dict):
                     matched_entry = bv
                     break
-        if isinstance(matched_entry, dict):
+        if isinstance(matched_entry, dict) and not _is_degraded_bible_declension(c_name_clean, matched_entry, str(summary or "")):
             case_parts = []
             for case_k in _BRIEF_DECL_CASE_ORDER:
                 case_val = matched_entry.get(case_k)

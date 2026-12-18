@@ -4112,6 +4112,27 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
     if is_complex_description(n) or is_adjectival_oblique_token(n):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
+    # Standard 15.1 (DOM-2): Normalize ALL-CAPS name tokens to Title Case to avoid hybrids like 'WENa YINGa' / 'PLAYERSa'
+    # Keep short vowel-less acronyms (e.g. 'FBI', 'SFX') indeclinable.
+    if n.isupper() and any(c.isalpha() for c in n):
+        alpha_toks = [t for t in n.split() if any(ch.isalpha() for ch in t)]
+        is_pure_acronym = (
+            len(alpha_toks) == 1
+            and len(alpha_toks[0]) <= 4
+            and not any(ch in "AEIOUYĄĘÓ" for ch in alpha_toks[0])
+        )
+        if is_pure_acronym:
+            return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
+        n = " ".join(
+            (w.capitalize() if (len(w) >= 2 and w.isupper() and w.isalpha()) else w)
+            for w in n.split()
+        )
+    elif any(len(w) >= 2 and w.isupper() and w.isalpha() for w in n.split()):
+        n = " ".join(
+            (w.capitalize() if (len(w) >= 2 and w.isupper() and w.isalpha()) else w)
+            for w in n.split()
+        )
+
     words = n.split()
     if len(words) > 1:
         # Check for Numeral + Plural Genitive Noun
@@ -4175,6 +4196,39 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
                     d2 = {c: w2 for c in ("M", "D", "C", "B", "N", "Ms", "W")}
 
                 return {c: f"{d1[c]} {d2[c]}" for c in ("M", "D", "C", "B", "N", "Ms", "W")}
+
+        # B1. Standard 15.1 (DOM-2): Two-word East Asian 'Surname Given' names (short monosyllabic/vowel-final family name)
+        # Decline ONLY w2 (given name), keeping w1 (surname) uninflected across all 7 cases.
+        if len(words) == 2 and not is_female:
+            w1, w2 = words[0], words[1]
+            w1_l, w2_l = w1.lower(), w2.lower()
+            if (
+                w1.isalpha()
+                and w2.isalpha()
+                and len(w1) <= 5
+                and len(w2) >= 2
+                and w1_l not in KNOWN_HEAD_NOUNS
+                and w1_l not in KNOWN_HEAD_NOUN_DECLENSIONS
+                and w1_l not in NUMERAL_PREFIXES
+                and not is_polish_adjective(w1)
+                and not is_polish_adjective(w2)
+            ):
+                ea_vowel_tails = ("ia", "ua", "ao", "ou", "iu", "ei", "ai", "ui", "ue", "i", "u", "o", "e", "a")
+                vowel_groups_w1 = len(re.findall(r"[aeiouy]+", w1_l))
+                is_ea_surname = (
+                    (any(w1_l.endswith(t) for t in ea_vowel_tails) and not (len(w1_l) >= 3 and w1_l.endswith(("ta", "to", "ro", "ko", "no"))))
+                    or (w1_l.endswith(("n", "ng")) and vowel_groups_w1 == 1 and len(w1_l) <= 5)
+                )
+                # Guard common Polish/European 1-syllable consonant/vowel first names
+                if w1_l in {"jan", "ben", "dan", "don", "jon", "ken", "ron", "sam", "tom", "ren", "zen", "jin", "shin", "ryan", "sean", "finn", "glen", "stan", "leon", "ivan", "alan", "joe", "leo", "luka", "luca", "noah", "theo", "nico", "otto", "hugo", "enzo", "kyle", "jake", "mike", "luke", "rain", "rein"}:
+                    is_ea_surname = False
+                if is_ea_surname:
+                    d2 = generate_polish_name_declension(w2, gender if gender != "UNKNOWN" else "MALE")
+                    if d2 and d2.get("M"):
+                        return {
+                            case: f"{w1} {d2.get(case, w2)}"
+                            for case in ("M", "D", "C", "B", "N", "Ms", "W")
+                        }
 
         # B2. Check for 2-word compound with genitive modifier (Operacja 2C.9, T4.12)
         # compound titular syntagma with genitive attribute
@@ -4279,7 +4333,7 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
     if n.lower().endswith("um"):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
-    # 1. Names ending in -a (both female and male)
+    # 1. Names ending in -a (both female and male; Standard 15.1 DOM-2: also handles h/ch/sh stems; ALL-CAPS normalized above)
     if n.endswith("a"):
         stem = n[:-1]
         if not stem:
@@ -4420,6 +4474,12 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         elif stem.endswith("l"):
             c_ms = stem + "i"
             d_case = stem + "i"
+        elif stem.lower().endswith("ch"):
+            c_ms = stem[:-2] + "sze"
+            d_case = stem + "y"
+        elif stem.lower().endswith(("sh", "h")):
+            c_ms = stem + "y"
+            d_case = stem + "y"
         elif stem.endswith(("cz", "sz", "rz", "ż")):
             c_ms = stem + "y"
             d_case = stem + "y"
