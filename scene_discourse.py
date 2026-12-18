@@ -2240,22 +2240,50 @@ def _resolve_character_canonical_and_gender(
     if not target_name:
         return "", None, 0.0
 
-    candidates: List[str] = [target_name]
-    if name and name not in candidates:
-        candidates.append(name)
+    _KINSHIP_RELATION_WORDS = frozenset({
+        "mother", "father", "mom", "mum", "dad", "sister", "brother",
+        "wife", "husband", "son", "daughter", "aunt", "uncle",
+        "grandmother", "grandfather", "grandma", "grandpa", "parent", "parents",
+        "matka", "ojciec", "mama", "tata", "siostra", "brat", "żona", "mąż",
+        "syn", "córka", "ciocia", "wujek", "babcia", "dziadek",
+        "haha", "chichi", "ane", "ani", "imouto", "otouto",
+    })
+
+    def _is_possessive_or_kinship_key(label: str) -> bool:
+        s_l = str(label or "").strip().lower()
+        if not s_l:
+            return False
+        if re.search(r"(?:['’]s\b|s['’](?:\s|$))", s_l):
+            return True
+        toks_k = set(re.findall(r"[a-ząćęłńóśźż]+", s_l))
+        return bool(toks_k & _KINSHIP_RELATION_WORDS)
+
+    def _meaningful_name_tokens(label: str) -> List[str]:
+        return [
+            t.lower()
+            for t in re.split(r"[\s\-_]+", str(label or "").strip())
+            if len(t) >= 2 and t.lower() not in _GENERIC_ROLE_TITLES
+        ]
 
     t_folded = normalize_ascii_diacritics(target_name)
-    if t_folded and t_folded not in candidates:
-        candidates.append(t_folded)
-
     t_tokens = [t for t in re.split(r"[\s\-_]+", target_name) if len(t) >= 2 and t.lower() not in _GENERIC_ROLE_TITLES]
-    if t_tokens:
-        first_tok = t_tokens[0]
-        if first_tok not in candidates:
-            candidates.append(first_tok)
-        first_folded = normalize_ascii_diacritics(first_tok)
-        if first_folded and first_folded not in candidates:
-            candidates.append(first_folded)
+    t_tokens_low = [t.lower() for t in t_tokens]
+    is_multi_word_target = len(t_tokens_low) >= 2
+    target_is_kin = _is_possessive_or_kinship_key(target_name)
+
+    def _is_compatible_fallback_key(cand_key: str) -> bool:
+        if not cand_key:
+            return False
+        cand_is_kin = _is_possessive_or_kinship_key(cand_key)
+        if cand_is_kin != target_is_kin:
+            return False
+        if is_multi_word_target:
+            c_toks = _meaningful_name_tokens(cand_key)
+            if len(c_toks) >= 2:
+                # Multi-word target (A B) must NEVER match another multi-word key with a different second token (A C / A B's Mother)
+                if set(c_toks) != set(t_tokens_low):
+                    return False
+        return True
 
     if series_bible:
         data = getattr(series_bible, "data", {}) if hasattr(series_bible, "data") else {}
@@ -2291,115 +2319,229 @@ def _resolve_character_canonical_and_gender(
                     _sd_cache[_cache_key] = res_tuple
                 return res_tuple
 
-            # 1. Hypocorisms lookup
+            def _eval_candidate_list(cand_list: List[str], allow_bible_gender_fallback: bool = True) -> Optional[Tuple[str, Optional[str], float]]:
+                for cand in cand_list:
+                    if hasattr(series_bible, "get_character_identity"):
+                        try:
+                            ident = series_bible.get_character_identity(cand)
+                            if ident:
+                                tg = getattr(ident, "true_gender", "")
+                                if tg in ("MASCULINE", "MALE"):
+                                    return (getattr(ident, "canonical_id", cand) or cand, "MALE", 1.0)
+                                elif tg in ("FEMININE", "FEMALE"):
+                                    return (getattr(ident, "canonical_id", cand) or cand, "FEMALE", 1.0)
+                        except Exception:
+                            pass
+
+                    if isinstance(chars, dict):
+                        c_val = chars.get(cand)
+                        matched_k = cand if c_val is not None else None
+                        if c_val is None:
+                            cand_low = cand.lower()
+                            for k, v in chars.items():
+                                if k.lower() == cand_low:
+                                    c_val = v
+                                    matched_k = k
+                                    break
+                        if isinstance(c_val, dict):
+                            g = c_val.get("gender")
+                            conf = float(c_val.get("confidence", 1.0))
+                            verified = bool(c_val.get("has_verified_gender", False))
+                            effective_conf = 1.0 if verified else conf
+                            g_l = (g or "").lower()
+                            if g_l in ("male", "mężczyzna", "masculine"):
+                                return (matched_k or cand, "MALE", effective_conf)
+                            elif g_l in ("female", "kobieta", "feminine"):
+                                return (matched_k or cand, "FEMALE", effective_conf)
+
+                    if allow_bible_gender_fallback and hasattr(series_bible, "get_character_gender"):
+                        try:
+                            bg = series_bible.get_character_gender(cand)
+                            bg_l = (bg or "").lower()
+                            if bg_l in ("male", "mężczyzna", "masculine"):
+                                return (cand, "MALE", 1.0)
+                            elif bg_l in ("female", "kobieta", "feminine"):
+                                return (cand, "FEMALE", 1.0)
+                        except Exception:
+                            pass
+                return None
+
+            t_low = target_name.lower()
+            f_low = t_folded.lower()
+
+            # =====================================================================
+            # WARSTWA 1 (RC-OFF-3): Dokładne dopasowanie pełnej nazwy / aliasu / hipokoryzmu
+            # =====================================================================
+            layer1_candidates: List[str] = []
+
+            def _add_l1(val: Optional[str], front: bool = False) -> None:
+                if not val or val in layer1_candidates:
+                    return
+                if front:
+                    layer1_candidates.insert(0, val)
+                else:
+                    layer1_candidates.append(val)
+
+            # 1a. Hypocorisms exact match
             hypo = data.get("hypocorisms", {}) if isinstance(data, dict) else {}
             if isinstance(hypo, dict):
-                t_low = target_name.lower()
                 for h_k, h_v in hypo.items():
                     if h_k.lower() == t_low:
-                        if h_v not in candidates:
-                            candidates.insert(0, h_v)
+                        _add_l1(h_v, front=True)
 
-            # 2. Canonical resolution via method
+            # 1b. Canonical resolution of full target_name (guarded against incompatible multi-word/kinship collision)
             if hasattr(series_bible, "resolve_canonical_name"):
                 try:
                     canon = series_bible.resolve_canonical_name(target_name)
-                    if canon and canon not in candidates:
-                        candidates.insert(0, canon)
+                    if canon and _is_compatible_fallback_key(canon):
+                        _add_l1(canon, front=True)
                 except Exception:
                     pass
-                if t_tokens:
-                    try:
-                        canon_tok = series_bible.resolve_canonical_name(t_tokens[0])
-                        if canon_tok and canon_tok not in candidates:
-                            candidates.append(canon_tok)
-                    except Exception:
-                        pass
 
-            # 3. Fast direct alias matching via _actor_aliases_index
+            # 1c. Exact full-name match in _actor_aliases_index (NEVER first_low here!)
             aliases_idx = getattr(series_bible, "_actor_aliases_index", {})
             if isinstance(aliases_idx, dict) and aliases_idx:
-                for cand_cand in [target_name.lower(), t_folded.lower()] + ([t_tokens[0].lower()] if t_tokens else []):
-                    matched = aliases_idx.get(cand_cand)
-                    if matched and matched not in candidates:
-                        candidates.insert(0, matched)
+                for exact_k in (t_low, f_low):
+                    matched = aliases_idx.get(exact_k)
+                    if matched and _is_compatible_fallback_key(matched):
+                        _add_l1(matched, front=True)
 
-            # 4. Aliases in characters snapshot
+            # 1d. Exact key or exact alias match in chars (NEVER first_low here!)
             if isinstance(chars, dict):
-                t_low = target_name.lower()
-                f_low = t_folded.lower()
-                first_low = t_tokens[0].lower() if t_tokens else ""
                 for c_k, c_v in chars.items():
-                    if c_k.lower() in (t_low, f_low, first_low):
-                        if c_k not in candidates:
-                            candidates.insert(0, c_k)
+                    c_k_low = c_k.lower()
+                    c_k_fold = normalize_ascii_diacritics(c_k_low)
+                    if c_k_low in (t_low, f_low) or c_k_fold in (t_low, f_low):
+                        _add_l1(c_k, front=True)
+                    elif is_multi_word_target and not _is_possessive_or_kinship_key(c_k) and not target_is_kin:
+                        c_toks = _meaningful_name_tokens(c_k)
+                        if len(c_toks) == len(t_tokens_low) and set(c_toks) == set(t_tokens_low):
+                            _add_l1(c_k)
                     if isinstance(c_v, dict):
                         aliases = c_v.get("aliases") or []
                         if isinstance(aliases, list):
                             for a in aliases:
                                 a_str = str(a).lower().strip()
                                 a_fold = normalize_ascii_diacritics(a_str).lower().strip()
-                                if a_str in (t_low, f_low, first_low) or a_fold in (t_low, f_low, first_low):
-                                    if c_k not in candidates:
-                                        candidates.insert(0, c_k)
+                                if a_str in (t_low, f_low) or a_fold in (t_low, f_low):
+                                    if _is_compatible_fallback_key(c_k):
+                                        _add_l1(c_k, front=True)
                                     break
-                        c_tokens = [t for t in re.split(r"[\s\-_]+", c_k) if len(t) >= 2 and t.lower() not in _GENERIC_ROLE_TITLES]
-                        if c_tokens and first_low and c_tokens[0].lower() == first_low:
-                            if c_k not in candidates:
-                                candidates.append(c_k)
 
-            # 5. Character identities direct lookup
+            # 1e. Exact character_identities lookup
             identities = getattr(series_bible, "character_identities", {})
             if not identities and isinstance(data, dict):
                 identities = data.get("character_identities", {})
             if isinstance(identities, dict):
-                t_low = target_name.lower()
                 for id_k in identities.keys():
-                    if id_k.lower() == t_low and id_k not in candidates:
-                        candidates.insert(0, id_k)
+                    if id_k.lower() == t_low:
+                        _add_l1(id_k, front=True)
 
-            # Check identities, characters, and get_character_gender for each candidate
-            for cand in candidates:
-                if hasattr(series_bible, "get_character_identity"):
+            for base_c in (target_name, name, t_folded):
+                _add_l1(base_c)
+
+            l1_res = _eval_candidate_list(layer1_candidates, allow_bible_gender_fallback=(not is_multi_word_target))
+            if l1_res is not None:
+                return _store_and_ret(l1_res)
+            if is_multi_word_target and hasattr(series_bible, "get_character_gender"):
+                # Safe full-name get_character_gender check only if target_name has an exact/order-invariant key in chars
+                if isinstance(chars, dict) and any(
+                    k.lower() in (t_low, f_low) or (
+                        not _is_possessive_or_kinship_key(k) and not target_is_kin
+                        and len(_meaningful_name_tokens(k)) == len(t_tokens_low)
+                        and set(_meaningful_name_tokens(k)) == set(t_tokens_low)
+                    )
+                    for k in chars.keys()
+                ):
+                    l1_bg = _eval_candidate_list([target_name], allow_bible_gender_fallback=True)
+                    if l1_bg is not None:
+                        return _store_and_ret(l1_bg)
+
+            # =====================================================================
+            # WARSTWA 2 (RC-OFF-3): Bezpieczny fallback jedno-tokenowy (bez kolizji rodzinnych/drugiego członu)
+            # =====================================================================
+            layer2_candidates: List[str] = []
+
+            def _add_l2(val: Optional[str]) -> None:
+                if val and val not in layer1_candidates and val not in layer2_candidates and _is_compatible_fallback_key(val):
+                    layer2_candidates.append(val)
+
+            if t_tokens:
+                first_tok = t_tokens[0]
+                first_low = first_tok.lower()
+                first_folded = normalize_ascii_diacritics(first_tok).lower()
+
+                # Detect whether first_low is a shared surname across multiple distinct characters
+                first_tok_multi_keys = [
+                    ck for ck in (chars.keys() if isinstance(chars, dict) else [])
+                    if "->" not in str(ck)
+                    and len(_meaningful_name_tokens(ck)) >= 2
+                    and _meaningful_name_tokens(ck)[0] == first_low
+                ]
+                has_surname_collision = len(first_tok_multi_keys) >= 2 or (
+                    is_multi_word_target and any(not _is_compatible_fallback_key(ck) for ck in first_tok_multi_keys)
+                )
+
+                if hasattr(series_bible, "resolve_canonical_name") and not has_surname_collision:
                     try:
-                        ident = series_bible.get_character_identity(cand)
-                        if ident:
-                            tg = getattr(ident, "true_gender", "")
-                            if tg in ("MASCULINE", "MALE"):
-                                return _store_and_ret((getattr(ident, "canonical_id", cand) or cand, "MALE", 1.0))
-                            elif tg in ("FEMININE", "FEMALE"):
-                                return _store_and_ret((getattr(ident, "canonical_id", cand) or cand, "FEMALE", 1.0))
+                        canon_tok = series_bible.resolve_canonical_name(first_tok)
+                        if canon_tok and _is_compatible_fallback_key(canon_tok):
+                            _add_l2(canon_tok)
                     except Exception:
                         pass
+
+                if isinstance(aliases_idx, dict) and aliases_idx and not has_surname_collision:
+                    for fk in (first_low, first_folded):
+                        matched_f = aliases_idx.get(fk)
+                        if matched_f and _is_compatible_fallback_key(matched_f):
+                            _add_l2(matched_f)
 
                 if isinstance(chars, dict):
-                    c_val = chars.get(cand)
-                    if not c_val:
-                        for k, v in chars.items():
-                            if k.lower() == cand.lower():
-                                c_val = v
-                                break
-                    if isinstance(c_val, dict):
-                        g = c_val.get("gender")
-                        conf = float(c_val.get("confidence", 1.0))
-                        verified = bool(c_val.get("has_verified_gender", False))
-                        effective_conf = 1.0 if verified else conf
-                        g_l = (g or "").lower()
-                        if g_l in ("male", "mężczyzna", "masculine"):
-                            return _store_and_ret((cand, "MALE", effective_conf))
-                        elif g_l in ("female", "kobieta", "feminine"):
-                            return _store_and_ret((cand, "FEMALE", effective_conf))
+                    for c_k, c_v in chars.items():
+                        if "->" in str(c_k):
+                            continue
+                        if not _is_compatible_fallback_key(c_k):
+                            continue
+                        c_toks = _meaningful_name_tokens(c_k)
+                        if is_multi_word_target:
+                            # Multi-word target (A B): allow matching single-word key 'A' ONLY if no surname collision
+                            if len(c_toks) == 1 and c_toks[0] in (first_low, first_folded) and not has_surname_collision:
+                                _add_l2(c_k)
+                        else:
+                            # Single-word target: allow matching non-kinship key whose first token or alias matches first_low
+                            if c_k.lower() in (first_low, first_folded):
+                                _add_l2(c_k)
+                            elif c_toks and c_toks[0] in (first_low, first_folded):
+                                _add_l2(c_k)
+                            elif isinstance(c_v, dict):
+                                for a in (c_v.get("aliases") or []):
+                                    a_s = str(a).lower().strip()
+                                    if a_s in (first_low, first_folded) or normalize_ascii_diacritics(a_s) in (first_low, first_folded):
+                                        _add_l2(c_k)
+                                        break
 
-                if hasattr(series_bible, "get_character_gender"):
-                    try:
-                        bg = series_bible.get_character_gender(cand)
-                        bg_l = (bg or "").lower()
-                        if bg_l in ("male", "mężczyzna", "masculine"):
-                            return _store_and_ret((cand, "MALE", 1.0))
-                        elif bg_l in ("female", "kobieta", "feminine"):
-                            return _store_and_ret((cand, "FEMALE", 1.0))
-                    except Exception:
-                        pass
+            l2_res = _eval_candidate_list(layer2_candidates, allow_bible_gender_fallback=(not is_multi_word_target))
+            if l2_res is not None:
+                return _store_and_ret(l2_res)
+
+            # =====================================================================
+            # WARSTWA 3 (RC-OFF-8a): Deterministyczny fuzzy-match 1-literówkowych przekłamań ASS do unikalnej postaci P0
+            # =====================================================================
+            if isinstance(chars, dict) and len(target_name) >= 5:
+                try:
+                    from series_memory import find_unique_p0_typo_match
+                    typo_match = find_unique_p0_typo_match(target_name, chars)
+                    if typo_match is not None:
+                        p0_k, p0_v = typo_match
+                        if isinstance(p0_v, dict):
+                            g_l = str(p0_v.get("gender") or "").lower()
+                            conf_p0 = 1.0 if bool(p0_v.get("has_verified_gender", False)) else float(p0_v.get("confidence", 1.0))
+                            if g_l in ("male", "mężczyzna", "masculine"):
+                                return _store_and_ret((p0_k, "MALE", conf_p0))
+                            elif g_l in ("female", "kobieta", "feminine"):
+                                return _store_and_ret((p0_k, "FEMALE", conf_p0))
+                except Exception:
+                    pass
 
             _store_and_ret(None)
 
@@ -3789,6 +3931,24 @@ class SceneDiscourseGraph:
                         if isinstance(v, dict) and clean_actor.lower() in [str(a).lower() for a in v.get("aliases", [])]:
                             char_rec = v
                             break
+            if char_rec is None and len(clean_actor) >= 5:
+                try:
+                    from series_memory import find_unique_p0_typo_match
+                    sb_chars_snap = (
+                        series_bible.get_characters_snapshot()
+                        if hasattr(series_bible, "get_characters_snapshot")
+                        else (getattr(series_bible, "data", {}).get("characters", {}) if hasattr(series_bible, "data") else getattr(series_bible, "characters", {}))
+                    )
+                    typo_hit = find_unique_p0_typo_match(clean_actor, sb_chars_snap)
+                    if typo_hit is not None:
+                        typo_canon_k, typo_rec = typo_hit
+                        char_rec = typo_rec
+                        clean_actor = typo_canon_k
+                        spk_label = typo_canon_k
+                        telemetry["speaker_name"] = typo_canon_k
+                        telemetry["actor"] = typo_canon_k
+                except Exception:
+                    pass
             if isinstance(char_rec, dict):
                 g = char_rec.get("gender")
                 if g and str(g).upper() != "UNKNOWN":

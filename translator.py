@@ -5802,9 +5802,9 @@ def _extract_verified_addressee_gender_f2(item: Dict[str, Any]) -> Optional[str]
         return None
     if spk_name_raw and addr_lbl_raw and spk_name_raw.lower() == addr_lbl_raw.lower():
         return None
-    tgt_bin = _normalize_binary_gender_f2(raw_tgt_g)
-    if tgt_bin:
-        return tgt_bin
+    # Standard 15.0b-2 (RC-OFF-8c): When arbitrated telemetry_tag is present, it is the single
+    # authoritative source for verified singular addressee gender (overrides stale pre-arbitration
+    # item['target_gender'] and returns None when format_dry_telemetry_tag omitted Adresat:).
     if tel:
         m_tgt = _TELEMETRY_ADDRESSEE_GENDER_F2_RE.search(tel)
         if m_tgt:
@@ -5814,6 +5814,10 @@ def _extract_verified_addressee_gender_f2(item: Dict[str, Any]) -> Optional[str]
             if spk_name_raw and tel_tgt_lbl and spk_name_raw.lower() == tel_tgt_lbl.lower():
                 return None
             return _normalize_binary_gender_f2(m_tgt.group(2))
+        return None
+    tgt_bin = _normalize_binary_gender_f2(raw_tgt_g)
+    if tgt_bin:
+        return tgt_bin
     return None
 
 
@@ -11450,6 +11454,12 @@ class MultimodalTranslator:
                     )
                 )
             p0_tgt_gram = disc_telem.get("target_gender")
+            # Standard 15.0b-2 (RC-OFF-8c): Sync singular addressee_cat with P0-arbitrated disc_telem target_gender
+            if p0_tgt_gram in ("MASCULINE", "FEMININE") and addressee_cat not in (
+                "grupa_kobiet", "grupa_mężczyzn", "grupa_mieszana",
+                "kobieta_dual", "mężczyzna_dual", "para_mieszana_dual",
+            ):
+                addressee_cat = "mężczyzna" if p0_tgt_gram == "MASCULINE" else "kobieta"
             tgt_gram_tag = p0_tgt_gram if p0_tgt_gram in ("MASCULINE", "FEMININE") else (
                 "FEMININE" if addressee_cat in ["kobieta", "kobieta_dual", "grupa_kobiet"] else (
                     "MASCULINE" if addressee_cat in ["mężczyzna", "mężczyzna_dual", "grupa_mężczyzn"] else None
@@ -12040,6 +12050,19 @@ class MultimodalTranslator:
 
             pl_vis_f2 = re.sub(r"\{[^}]*\}", "", str(pl_candidate or "")).replace(r"\N", " ").replace("\n", " ").strip()
             pl_cps_f2 = round(len(pl_vis_f2) / max(0.2, float(dur_s)), 2) if (pl_vis_f2 and dur_s and float(dur_s) > 0) else cps
+            _eff_p2_tgt_cat = addressee_cat if tgt_conf >= 0.90 else None
+            if (
+                line_dry_telemetry
+                and not is_plural_or_dual_addr
+                and "Adresat:" not in line_dry_telemetry
+            ):
+                _eff_p2_tgt_cat = None
+            elif (
+                tgt_gram_tag in ("MASCULINE", "FEMININE")
+                and tgt_conf >= 0.90
+                and not is_plural_or_dual_addr
+            ):
+                _eff_p2_tgt_cat = "mężczyzna" if tgt_gram_tag == "MASCULINE" else "kobieta"
             pass1_items.append({
                 "id": batch_id,
                 "orig_idx": orig_idx,
@@ -12067,8 +12090,8 @@ class MultimodalTranslator:
                 "speaker_gender": speaker_gender if (speaker_gender and str(speaker_gender).upper() not in ("UNKNOWN", "NEUTRAL") and spk_conf >= 0.95) else None,
                 "speaker_confidence": spk_conf,
                 "raw_speaker_gender_hypothesis": speaker_gender if spk_conf < 0.95 else None,
-                "addressee": addressee_cat if tgt_conf >= 0.90 else None,
-                "target_gender": addressee_cat if tgt_conf >= 0.90 else None,
+                "addressee": _eff_p2_tgt_cat,
+                "target_gender": _eff_p2_tgt_cat,
                 "target_confidence": tgt_conf,
                 "vocative_lock": bool(getattr(event, "vocative_lock", False)),
                 "raw_addressee_hypothesis": addressee_cat if tgt_conf < 0.90 else None,

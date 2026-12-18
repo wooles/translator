@@ -123,6 +123,159 @@ def is_japanese_cv_mora_e_name(name: str) -> bool:
     return preceding_char in "aeiou" or preceding_char == "n"
 
 
+TECHNICAL_NON_PERSON_ACTOR_LABELS: frozenset = frozenset({
+    "op lyrics", "ed lyrics", "lyrics", "lyric", "na", "n/a", "narrator", "narration",
+    "eptitle", "ep title", "episode title", "title", "titles",
+    "sign", "signs", "text", "txt", "caption", "captions", "credits", "credit",
+    "staff", "sfx", "insert song", "insertsong", "background", "bg",
+    "opening", "ending", "karaoke", "romaji", "song", "songs", "typeset",
+    "typesetting", "onscreen", "on screen", "next episode", "preview",
+    "eyecatch", "disclaimer", "telop", "subtitle", "subtitles",
+})
+
+
+def damerau_levenshtein_distance(a: str, b: str, max_dist: int = 2) -> int:
+    """
+    Standard 15.0b-2 (RC-OFF-8, Z1-pure): Optimal String Alignment Damerau-Levenshtein
+    edit distance (1 substitution, insertion, deletion, or adjacent transposition = 1).
+    Early-exits with max_dist + 1 when length difference exceeds max_dist.
+    """
+    s1 = str(a or "")
+    s2 = str(b or "")
+    if s1 == s2:
+        return 0
+    la, lb = len(s1), len(s2)
+    if abs(la - lb) > max_dist:
+        return max_dist + 1
+    if la == 0:
+        return lb
+    if lb == 0:
+        return la
+    d = [[0] * (lb + 1) for _ in range(la + 1)]
+    for i in range(la + 1):
+        d[i][0] = i
+    for j in range(lb + 1):
+        d[0][j] = j
+    for i in range(1, la + 1):
+        row_min = max_dist + 1
+        c1 = s1[i - 1]
+        for j in range(1, lb + 1):
+            c2 = s2[j - 1]
+            cost = 0 if c1 == c2 else 1
+            val = min(
+                d[i - 1][j] + 1,
+                d[i][j - 1] + 1,
+                d[i - 1][j - 1] + cost,
+            )
+            if i > 1 and j > 1 and c1 == s2[j - 2] and s1[i - 2] == c2:
+                val = min(val, d[i - 2][j - 2] + 1)
+            d[i][j] = val
+            if val < row_min:
+                row_min = val
+        if row_min > max_dist:
+            return max_dist + 1
+    return d[la][lb]
+
+
+def is_technical_non_person_label(name: Optional[str]) -> bool:
+    """
+    Standard 15.0b-2 (RC-OFF-8b, Z1-pure): Returns True for explicit technical / non-person
+    ASS actor/style labels (OP Lyrics, ED Lyrics, NA, Narrator, EpTitle, Sign, Text, Credits, SFX, ...).
+    """
+    if not name or not isinstance(name, str):
+        return False
+    raw = name.strip()
+    if not raw:
+        return True
+    norm = re.sub(r"[\s_\-]+", " ", raw.lower()).strip()
+    if norm in TECHNICAL_NON_PERSON_ACTOR_LABELS:
+        return True
+    cleaned = re.sub(r"\s*\([^)]*\)", "", raw).strip()
+    cleaned_norm = re.sub(r"[\s_\-]+", " ", cleaned.lower()).strip()
+    if cleaned_norm in TECHNICAL_NON_PERSON_ACTOR_LABELS:
+        return True
+    return False
+
+
+def find_unique_p0_typo_match(
+    name: Optional[str],
+    chars_map: Optional[Dict[str, Any]],
+) -> Optional[Tuple[str, Any]]:
+    """
+    Standard 15.0b-2 (RC-OFF-8a/8b, Z1-pure): Finds a UNIQUE verified P0 character
+    in chars_map within Damerau-Levenshtein distance == 1 (len >= 5, same first letter).
+    Returns (canonical_key, record) or None if exact match exists, 0 matches, or tie (>= 2).
+    """
+    if not name or not isinstance(chars_map, dict) or not chars_map:
+        return None
+    if is_technical_non_person_label(name):
+        return None
+    raw_clean = re.sub(r"\s*\([^)]*\)", "", str(name)).strip()
+    raw_clean = re.sub(r"\s+", " ", raw_clean)
+    low = raw_clean.lower()
+    if len(low) < 5:
+        return None
+    try:
+        fold = normalize_ascii_diacritics(low)
+    except Exception:
+        fold = low
+
+    matched_canon_keys: List[str] = []
+    seen_canon_low: Set[str] = set()
+
+    for c_k, c_v in chars_map.items():
+        if not c_k or "->" in str(c_k) or not isinstance(c_v, dict):
+            continue
+        ent_cat = str(c_v.get("entity_category") or c_v.get("category") or "ANTHROPONYM").strip().upper()
+        if ent_cat and ent_cat != "ANTHROPONYM":
+            continue
+        g_up = str(c_v.get("gender") or "").strip().upper()
+        if g_up not in ("MALE", "FEMALE"):
+            continue
+        has_v = bool(c_v.get("has_verified_gender", False))
+        prio = str(c_v.get("priority") or "").strip().upper()
+        try:
+            conf_v = float(c_v.get("confidence", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            conf_v = 0.0
+        if not (has_v or prio == "P0" or conf_v >= 0.90):
+            continue
+
+        cand_forms: List[str] = [str(c_k).strip()]
+        for al in (c_v.get("aliases") or []):
+            al_s = str(al or "").strip()
+            if al_s:
+                cand_forms.append(al_s)
+
+        for cf in cand_forms:
+            cf_clean = re.sub(r"\s+", " ", cf).strip()
+            cf_low = cf_clean.lower()
+            if len(cf_low) < 5:
+                continue
+            try:
+                cf_fold = normalize_ascii_diacritics(cf_low)
+            except Exception:
+                cf_fold = cf_low
+            if low == cf_low or fold == cf_fold:
+                return None
+            if cf_low[0] != low[0] and cf_fold[0] != fold[0]:
+                continue
+            if (
+                (cf_low[0] == low[0] and damerau_levenshtein_distance(low, cf_low, max_dist=1) == 1)
+                or (cf_fold[0] == fold[0] and damerau_levenshtein_distance(fold, cf_fold, max_dist=1) == 1)
+            ):
+                ck_low = str(c_k).strip().lower()
+                if ck_low not in seen_canon_low:
+                    seen_canon_low.add(ck_low)
+                    matched_canon_keys.append(c_k)
+                break
+
+    if len(matched_canon_keys) == 1:
+        sole_k = matched_canon_keys[0]
+        return sole_k, chars_map[sole_k]
+    return None
+
+
 def _compute_vocative(name: str, gender: str = "MALE") -> str:
     """
     Zwraca formę wołacza (W) dla podanego imienia:
@@ -5899,6 +6052,13 @@ class SeriesBible:
         """
         with self._lock:
             clean_name = str(name).strip()
+            if not clean_name or is_technical_non_person_label(clean_name):
+                return {}
+            chars_cur = self.data.setdefault("characters", {})
+            if clean_name not in chars_cur and not any(k.lower() == clean_name.lower() for k in chars_cur):
+                typo_hit = find_unique_p0_typo_match(clean_name, chars_cur)
+                if typo_hit is not None:
+                    return typo_hit[1] if isinstance(typo_hit[1], dict) else {}
             g_upper = str(gender).upper()
             if "MALE" in g_upper and "FEMALE" not in g_upper:
                 norm_gender = "MALE"
@@ -5956,6 +6116,13 @@ class SeriesBible:
         """
         with self._lock:
             clean_name = str(name).strip()
+            if not clean_name or is_technical_non_person_label(clean_name):
+                return {}
+            chars_cur = self.data.setdefault("characters", {})
+            if clean_name not in chars_cur and not any(k.lower() == clean_name.lower() for k in chars_cur):
+                typo_hit = find_unique_p0_typo_match(clean_name, chars_cur)
+                if typo_hit is not None:
+                    return typo_hit[1] if isinstance(typo_hit[1], dict) else {}
             existing_char = self.data.get("characters", {}).get(clean_name, {})
             if gender is None:
                 norm_gender = existing_char.get("gender", "UNKNOWN") if isinstance(existing_char, dict) else "UNKNOWN"
@@ -7456,6 +7623,7 @@ class SeriesBible:
                 d_low = d_clean.lower()
                 is_invalid = (
                     d_low in COLLECTIVE_LABELS
+                    or is_technical_non_person_label(str(d_name))
                     or (len(d_clean.split()) == 1 and d_clean.islower())
                     or any(c in d_clean for c in ("?", "!"))
                     or any(d_low.endswith(suf) for suf in non_anthro_suffixes)
@@ -7478,6 +7646,7 @@ class SeriesBible:
                 c_low = c_clean.lower()
                 is_invalid = (
                     c_low in COLLECTIVE_LABELS
+                    or is_technical_non_person_label(str(c_name))
                     or (len(c_clean.split()) == 1 and c_clean.islower())
                     or any(c in c_clean for c in ("?", "!"))
                     or any(c_low.endswith(suf) for suf in non_anthro_suffixes)
@@ -7488,6 +7657,26 @@ class SeriesBible:
                         del self.data["declensions"][c_name]
                     if "entity_categories" in self.data and c_name in self.data["entity_categories"]:
                         del self.data["entity_categories"][c_name]
+
+            # Standard 15.0b-2 (RC-OFF-8b): Purge unverified 1-edit typo duplicates of P0 characters in RAM
+            chars_snapshot_rc8 = self.data.get("characters", {})
+            for c_name in list(chars_snapshot_rc8.keys()):
+                if "->" in c_name:
+                    continue
+                c_val = chars_snapshot_rc8.get(c_name)
+                if isinstance(c_val, dict) and (c_val.get("has_verified_gender") or str(c_val.get("priority") or "").upper() == "P0"):
+                    continue
+                if find_unique_p0_typo_match(c_name, chars_snapshot_rc8) is not None:
+                    del self.data["characters"][c_name]
+                    if "declensions" in self.data and c_name in self.data["declensions"]:
+                        del self.data["declensions"][c_name]
+                    if "entity_categories" in self.data and c_name in self.data["entity_categories"]:
+                        del self.data["entity_categories"][c_name]
+
+            for d_name in list(self.data.get("declensions", {}).keys()):
+                if d_name not in self.data.get("characters", {}):
+                    if find_unique_p0_typo_match(d_name, self.data.get("characters", {})) is not None:
+                        del self.data["declensions"][d_name]
 
             if "entity_categories" in self.data and isinstance(self.data["entity_categories"], dict):
                 for e_name in list(self.data["entity_categories"].keys()):
@@ -11393,6 +11582,8 @@ class SeriesBible:
             return False
         with self._lock:
             clean_name = name.strip()
+            if not clean_name or is_technical_non_person_label(clean_name):
+                return False
             chars_map = self.data.setdefault("characters", {})
             target_key = clean_name
             if target_key not in chars_map:
@@ -11402,6 +11593,8 @@ class SeriesBible:
                 )
                 if ci_match:
                     target_key = ci_match
+                elif find_unique_p0_typo_match(clean_name, chars_map) is not None:
+                    return False
             existing_entry = chars_map.get(target_key)
             desc_v = ""
             if isinstance(existing_entry, dict):
@@ -12021,8 +12214,20 @@ class SeriesBible:
                 for name, details in list(characters.items()):
                     if not name or not details:
                         continue
-                    # Filtrowanie szyldów, ról generycznych i powiadomień ciągłości
-                    if is_sign_entity(name) or is_generic_actor_or_category(name) or not is_valid_anthroponymic_phonotactics(name):
+                    # Filtrowanie szyldów, ról generycznych, etykiet technicznych, literówek P0 i powiadomień ciągłości
+                    if (
+                        is_sign_entity(name)
+                        or is_technical_non_person_label(name)
+                        or is_generic_actor_or_category(name)
+                        or not is_valid_anthroponymic_phonotactics(name)
+                    ):
+                        continue
+                    if (
+                        "->" not in name
+                        and name not in self.data.get("characters", {})
+                        and not any(k.lower() == name.strip().lower() for k in self.data.get("characters", {}))
+                        and find_unique_p0_typo_match(name, self.data.get("characters", {})) is not None
+                    ):
                         continue
                     if isinstance(details, dict):
                         if details.get("is_sign") or details.get("role") in ("sign", "napis"):
@@ -12266,7 +12471,13 @@ class SeriesBible:
                         names_to_decline = [char_key]
 
                     for single_n in names_to_decline:
-                        if single_n and len(single_n) >= 3 and not any(ch in single_n for ch in "->/"):
+                        if (
+                            single_n
+                            and len(single_n) >= 3
+                            and not any(ch in single_n for ch in "->/")
+                            and not is_technical_non_person_label(single_n)
+                            and find_unique_p0_typo_match(single_n, self.data.get("characters", {})) is None
+                        ):
                             self.data.setdefault("declensions", {})[single_n] = generate_polish_name_declension(single_n, c_gender)
 
             if glossary:
@@ -12358,6 +12569,11 @@ class SeriesBible:
                     f_type = fix_item.get("type", "")
                     c_name = fix_item.get("character") or fix_item.get("name")
                     if c_name and f_type == "gender":
+                        if is_technical_non_person_label(str(c_name)) or (
+                            c_name not in self.data["characters"]
+                            and find_unique_p0_typo_match(str(c_name), self.data["characters"]) is not None
+                        ):
+                            continue
                         gen = fix_item.get("gender", "").upper()
                         if gen in ["MALE", "FEMALE"]:
                             desc = f"{'MĘŻCZYZNA' if gen == 'MALE' else 'KOBIETA'} (zweryfikowano przez EpisodeQualityGate)"
@@ -12366,6 +12582,11 @@ class SeriesBible:
                             self.register_entity_category(c_name, EntityCategory.ANTHROPONYM)
                             has_updates = True
                     elif c_name and f_type == "declension":
+                        if is_technical_non_person_label(str(c_name)) or (
+                            c_name not in self.data["characters"]
+                            and find_unique_p0_typo_match(str(c_name), self.data["characters"]) is not None
+                        ):
+                            continue
                         decl_map = fix_item.get("declension")
                         if isinstance(decl_map, dict):
                             self.data["declensions"][c_name] = decl_map
