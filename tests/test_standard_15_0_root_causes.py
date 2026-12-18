@@ -551,3 +551,86 @@ def test_15_0_u8_probe_s19_discourse_telemetry_audit_end_to_end(tmp_path: Path, 
     # Strict read-only invariant
     for p, h in before_hashes.items():
         assert hashlib.sha256(p.read_bytes()).hexdigest() == h
+
+
+@pytest.mark.unit
+def test_15_0_gemini_helium_resolver_pricing_and_e1_gate(tmp_path: Path):
+    from datetime import date
+    import audit_e1_gate as e1_gate
+    import model_resolver as mr
+    import pricing_guard as pg
+
+    # 1. Family recognition & thinking_level compatibility
+    assert mr.is_gemini_4_or_hydrogen_model("gemini-4-helium") is True
+    assert mr.is_gemini_4_or_hydrogen_model("gemini-helium") is True
+    assert mr.is_gemini_4_or_hydrogen_model("models/gemini-4-helium") is True
+    assert mr.is_gemini_4_or_hydrogen_model("gemini-4-neon") is True
+    assert mr.resolve_best_models(None)["hydrogen"] == "gemini-4-hydrogen"
+    assert mr.resolve_best_models(None)["helium"] == "gemini-4-helium"
+    th_h = mr.build_thinking_config("gemini-4-hydrogen", 0)
+    th_he = mr.build_thinking_config("gemini-4-helium", 0)
+    assert str(getattr(th_h, "thinking_level", "")).upper().endswith("LOW")
+    assert str(getattr(th_he, "thinking_level", "")).upper().endswith("LOW")
+
+    # 2. resolve_best_models with Helium present vs fallback to Hydrogen
+    def _mock_client(model_names: list[str]):
+        models = [SimpleNamespace(name=n) for n in model_names]
+        return SimpleNamespace(models=SimpleNamespace(list=lambda: models))
+
+    c_with_helium = _mock_client([
+        "models/gemini-helium",
+        "models/gemini-4-helium",
+        "models/gemini-4-hydrogen",
+        "models/gemini-3.8-flash",
+        "models/gemini-3.5-flash-lite",
+        "models/gemini-3.1-pro-preview",
+    ])
+    res_with = mr.resolve_best_models(c_with_helium)
+    assert res_with["helium"] == "gemini-4-helium"
+    assert res_with["hydrogen"] == "gemini-4-hydrogen"
+
+    c_no_helium = _mock_client([
+        "models/gemini-4-hydrogen",
+        "models/gemini-3.8-flash",
+        "models/gemini-3.5-flash-lite",
+        "models/gemini-3.1-pro-preview",
+    ])
+    res_fallback = mr.resolve_best_models(c_no_helium)
+    assert res_fallback["helium"] == "gemini-4-hydrogen"
+    assert res_fallback["hydrogen"] == "gemini-4-hydrogen"
+
+    # 3. PricingGuard: exact $1.50 / $7.50 rate for gemini-4-helium (identical to hydrogen, NOT flash) + ceiling 6.00 PLN
+    stats_he = {"model": "gemini-4-helium", "prompt": 1_000_000, "cached": 0, "output": 1_000_000}
+    stats_hy = {"model": "gemini-4-hydrogen", "prompt": 1_000_000, "cached": 0, "output": 1_000_000}
+    stats_fl = {"model": "gemini-3.8-flash", "prompt": 1_000_000, "cached": 0, "output": 1_000_000}
+    bd_he = pg.PricingGuard.calculate_actual_cost_breakdown(stats_he, usd_pln=4.0, as_of_date=date(2026, 12, 18))
+    bd_hy = pg.PricingGuard.calculate_actual_cost_breakdown(stats_hy, usd_pln=4.0, as_of_date=date(2026, 12, 18))
+    bd_fl = pg.PricingGuard.calculate_actual_cost_breakdown(stats_fl, usd_pln=4.0, as_of_date=date(2026, 12, 18))
+    assert bd_he["net_pln"] == bd_hy["net_pln"] == round((1.50 + 7.50) * 4.0, 2)
+    assert bd_he["net_pln"] != bd_fl["net_pln"]
+    assert pg.PricingGuard.get_cost_governance_ceiling_pln(f1_stats={"model": "gemini-4-helium"}) == 6.00
+    assert pg.PricingGuard.estimate_episode_cost_pln("helium", 350) == pg.PricingGuard.estimate_episode_cost_pln("3", 350)
+
+    # Paid cache writes (1.25x) active for gemini-4-helium starting 2027-01-12
+    bd_he_2027 = pg.PricingGuard.calculate_actual_cost_breakdown(stats_he, usd_pln=4.0, as_of_date=date(2027, 1, 12))
+    assert bd_he_2027["net_pln"] == round((1.50 * 1.25 + 7.50) * 4.0, 2)
+
+    # 4. audit_e1_gate detects RED FLASH_FALLBACK when session initialized on gemini-4-helium drops to flash
+    en_subs = pysubs2.SSAFile()
+    en_subs.events = [pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="Aurelian", text="Let's go now.")]
+    pl_subs = pysubs2.SSAFile()
+    pl_subs.events = [pysubs2.SSAEvent(start=1000, end=3000, style="Default", name="Aurelian", text="Chodźmy teraz.")]
+    en_p = tmp_path / "ep_he.en.ass"
+    pl_p = tmp_path / "ep_he.ass"
+    ev_p = tmp_path / "ep_he_events.jsonl"
+    en_subs.save(str(en_p))
+    pl_subs.save(str(pl_p))
+    ev_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-helium", "f2": "gemini-4-helium"}}},
+        {"stage": "phase1_batch", "payload": {"batch_id": 1, "token_usage": {"model": "gemini-3.8-flash"}}},
+    ]
+    ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in ev_records) + "\n", encoding="utf-8")
+    e1_res = e1_gate.evaluate_episode_e1(ev_p, pl_p, en_p)
+    assert e1_res["status"] == "RED"
+    assert any(f.get("code") == "FLASH_FALLBACK" for f in e1_res.get("red_flags", []))
+

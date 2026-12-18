@@ -186,11 +186,11 @@ def _extract_model_score(model_name: str) -> Tuple[int, int, int]:
 
 
 def is_gemini_4_or_hydrogen_model(model_name: str) -> bool:
-    """Rozpoznaje modele rodziny gemini-4 / hydrogen korzystające z thinking_level oraz Implicit Caching."""
+    """Rozpoznaje modele rodziny gemini-4 / helium / hydrogen korzystające z thinking_level oraz Implicit Caching."""
     if not model_name:
         return False
     clean = str(model_name).replace("models/", "").lower().strip()
-    if "hydrogen" in clean or "carbon" in clean or "argon" in clean:
+    if "hydrogen" in clean or "helium" in clean or "neon" in clean or "carbon" in clean or "argon" in clean:
         return True
     if re.search(r"gemini-4(?:\b|[-_.])", clean) and "flash" not in clean:
         return True
@@ -233,6 +233,7 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
     """
     # Default verified base models (highest quality baseline)
     defaults = {
+        "helium": "gemini-4-helium",
         "hydrogen": "gemini-4-hydrogen",
         "flash": "gemini-3.8-flash",
         "flash_backup": "gemini-3.7-flash",
@@ -246,6 +247,7 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
     try:
         raw_models = list(client.models.list())
         
+        helium_candidates = []
         hydrogen_candidates = []
         flash_candidates = []
         flash_lite_candidates = []
@@ -262,7 +264,7 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
             if any(k in name_lower for k in excluded_keywords):
                 continue
 
-            if "gemini" not in name_lower and "hydrogen" not in name_lower and "carbon" not in name_lower:
+            if "gemini" not in name_lower and "hydrogen" not in name_lower and "helium" not in name_lower and "carbon" not in name_lower:
                 continue
 
             score = _extract_model_score(name)
@@ -271,7 +273,9 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
                 continue
 
             # Classify into tier categories
-            if "hydrogen" in name_lower and "argon" not in name_lower and "carbon" not in name_lower and "pro" not in name_lower:
+            if "helium" in name_lower and "argon" not in name_lower and "carbon" not in name_lower and "pro" not in name_lower:
+                helium_candidates.append(name)
+            elif "hydrogen" in name_lower and "argon" not in name_lower and "carbon" not in name_lower and "pro" not in name_lower:
                 hydrogen_candidates.append(name)
             elif "flash-lite" in name_lower:
                 flash_lite_candidates.append(name)
@@ -282,6 +286,11 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
                     pro_candidates.append(name)
 
         # Sort by highest version score
+        helium_sorted = sorted(
+            helium_candidates,
+            key=lambda n: (_extract_model_score(n), 1 if n.lower() == "gemini-4-helium" else 0),
+            reverse=True
+        )
         hydrogen_sorted = sorted(
             hydrogen_candidates,
             key=lambda n: (_extract_model_score(n), 1 if n.lower() == "gemini-4-hydrogen" else 0),
@@ -296,12 +305,14 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
         )
 
         best_hydrogen = hydrogen_sorted[0] if hydrogen_sorted else defaults["hydrogen"]
+        best_helium = helium_sorted[0] if helium_sorted else best_hydrogen
         best_flash = flash_sorted[0] if flash_sorted else defaults["flash"]
         backup_flash = flash_sorted[1] if len(flash_sorted) > 1 else "gemini-3.6-flash"
         best_flash_lite = flash_lite_sorted[0] if flash_lite_sorted else defaults["flash_lite"]
         best_pro = pro_sorted[0] if pro_sorted else defaults["pro"]
 
         return {
+            "helium": best_helium,
             "hydrogen": best_hydrogen,
             "flash": best_flash,
             "flash_backup": backup_flash,
@@ -312,6 +323,7 @@ def resolve_best_models(client: Optional[genai.Client] = None) -> Dict[str, str]
     except Exception as e:
         logger.warning(f"Could not dynamically list models ({e}). Using verified fallback defaults.")
         return {
+            "helium": defaults["helium"],
             "hydrogen": defaults["hydrogen"],
             "flash": defaults["flash"],
             "flash_backup": "gemini-3.6-flash",

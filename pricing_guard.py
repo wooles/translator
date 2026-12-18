@@ -21,6 +21,16 @@ GEMINI_4_CACHE_WRITE_MULTIPLIER = 1.25
 
 # Official Google API rates per 1M (1,000,000) tokens in USD (supports .env override)
 GOOGLE_API_RATES: Dict[str, Dict[str, float]] = {
+    "helium": {
+        "name": "Gemini 4 Helium",
+        "input_uncached": float(os.getenv("RATE_HELIUM_IN", "1.50")),
+        "input_cached": float(os.getenv("RATE_HELIUM_CACHE", "0.075")),  # -95% discount with Implicit Context Caching
+        "output": float(os.getenv("RATE_HELIUM_OUT", "7.50")),           # Output token rate including thinking_level traces
+        "storage_per_hour": 0.00,                                        # Implicit caching has 0.00 USD storage fee
+        "cache_discount_pct": 95,
+        "cache_write_multiplier": GEMINI_4_CACHE_WRITE_MULTIPLIER,
+        "is_free_tier": False
+    },
     "hydrogen": {
         "name": "Gemini 4 Hydrogen",
         "input_uncached": float(os.getenv("RATE_HYDROGEN_IN", "1.50")),
@@ -71,7 +81,7 @@ class PricingGuard:
         """Returns 6.00 PLN ceiling for Hydrogen Zero-Cache Lean, or 4.00 PLN for cached modes."""
         m1 = str((f1_stats or {}).get("model") or "").lower()
         m2 = str((f2_stats or {}).get("model") or "").lower()
-        if any(tag in m for m in (m1, m2) if m for tag in ("hydrogen", "gemini-4")):
+        if any(tag in m for m in (m1, m2) if m for tag in ("hydrogen", "helium", "gemini-4")):
             return cls.ZERO_CACHE_LEAN_CEILING_PLN
         return cls.DEFAULT_COST_GOVERNANCE_CEILING_PLN
 
@@ -117,7 +127,7 @@ class PricingGuard:
             total_pln = (cost_p1_usd + storage_active_usd + profiler_usd) * usd_pln
             return round(total_pln, 2)
 
-        elif profile in ["3", "master", "flash_reasoning", "hydrogen", "hydrogen_master", "pro_level3"]:
+        elif profile in ["3", "master", "flash_reasoning", "hydrogen", "hydrogen_master", "helium", "helium_master", "pro_level3"]:
             rate_h = GOOGLE_API_RATES["hydrogen"]
             batches_h = max(1, (lines_count + 23) // 24)
             lean_output_f1_tokens = 2150
@@ -207,7 +217,7 @@ class PricingGuard:
                 "f1_thinking_level": f1_th
             }
 
-        elif profile in ["3", "master", "flash_reasoning", "hydrogen", "hydrogen_master", "pro_level3"]:
+        elif profile in ["3", "master", "flash_reasoning", "hydrogen", "hydrogen_master", "helium", "helium_master", "pro_level3"]:
             rate_h = GOOGLE_API_RATES["hydrogen"]
             system_prompt_tokens = 55000
             batch_input_tokens = 7100
@@ -349,6 +359,8 @@ class PricingGuard:
 
         def _resolve_model_rate(model_name: Any) -> Dict[str, float]:
             m_low = str(model_name or "flash").lower()
+            if "helium" in m_low:
+                return GOOGLE_API_RATES["helium"]
             if "hydrogen" in m_low:
                 return GOOGLE_API_RATES["hydrogen"]
             if "pro" in m_low or "argon" in m_low or "carbon" in m_low:
@@ -381,13 +393,18 @@ class PricingGuard:
             std_output = max(0, out - flex_output)
 
             m_low = str(model_name or "").lower()
-            is_gemini4 = any(tok in m_low for tok in ("hydrogen", "gemini-4"))
+            is_gemini4 = any(tok in m_low for tok in ("hydrogen", "helium", "gemini-4"))
             cache_ctrl_mode = str(stats.get("cache_control_mode") or "").strip().upper()
             phase_paid_writes = bool(paid_writes_active and is_gemini4 and cache_ctrl_mode != "OFF")
 
             if phase_paid_writes:
                 write_mult = float(rate.get("cache_write_multiplier", GEMINI_4_CACHE_WRITE_MULTIPLIER))
-                env_cw_rate = os.getenv("RATE_HYDROGEN_CACHE_WRITE") if "hydrogen" in m_low else None
+                if "helium" in m_low:
+                    env_cw_rate = os.getenv("RATE_HELIUM_CACHE_WRITE")
+                elif "hydrogen" in m_low:
+                    env_cw_rate = os.getenv("RATE_HYDROGEN_CACHE_WRITE")
+                else:
+                    env_cw_rate = None
                 if env_cw_rate is not None and str(env_cw_rate).strip() != "":
                     try:
                         write_rate = float(env_cw_rate)

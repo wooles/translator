@@ -313,7 +313,7 @@ def main():
     )
     parser.add_argument(
         "--profile",
-        choices=["standard", "studio", "pro", "master", "cinema", "1", "2", "3", "4"],
+        choices=["standard", "studio", "pro", "master", "cinema", "helium", "helium_master", "hydrogen", "hydrogen_master", "1", "2", "3", "4"],
         default=None,
         help="Profil tłumaczenia: 'standard' (100%% Flash), 'studio' (Flash + Pro Script Doctor), 'pro' (Full Pro)"
     )
@@ -463,9 +463,15 @@ def main():
         model_p2 = best_models["pro"]
         enable_verifier = True
         thinking_budget = 1600
-    elif args.profile in ["pro", "master", "3", "flash_reasoning", "hydrogen", "hydrogen_master"]:
+    elif args.profile in ["hydrogen", "hydrogen_master"]:
         model_p1 = best_models.get("hydrogen", "gemini-4-hydrogen")
         model_p2 = best_models.get("hydrogen", "gemini-4-hydrogen")
+        enable_verifier = True
+        thinking_budget = 2048
+    elif args.profile in ["pro", "master", "3", "flash_reasoning", "helium", "helium_master"]:
+        master_model = best_models.get("helium") or best_models.get("hydrogen", "gemini-4-hydrogen")
+        model_p1 = master_model
+        model_p2 = master_model
         enable_verifier = True
         thinking_budget = 2048
     elif args.profile in ["studio", "2"]:
@@ -486,17 +492,18 @@ def main():
         health_probe = probe_all_models_health(temp_client, best_models)
         tag_lite = health_probe.get("flash_lite", {}).get("tag", "🟢")
         tag_flash = health_probe.get("flash", {}).get("tag", "🟢")
-        tag_hydrogen = health_probe.get("hydrogen", {}).get("tag") or tag_flash
+        tag_master = health_probe.get("helium", {}).get("tag") or health_probe.get("hydrogen", {}).get("tag") or tag_flash
         tag_pro = health_probe.get("pro", {}).get("tag", "🟢")
 
-        p1_model_name = best_models.get("hydrogen", "gemini-4-hydrogen")
-        p2_model_name = best_models.get("hydrogen", "gemini-4-hydrogen")
+        master_model_name = best_models.get("helium") or best_models.get("hydrogen", "gemini-4-hydrogen")
+        p1_model_name = master_model_name
+        p2_model_name = master_model_name
 
         print("\n" + "═" * 74)
         print("  WYBÓR PROFILU JAKOŚCI TŁUMACZENIA (Status Serwerów Google na Żywo):")
         print(f"  [1] STANDARDOWY   [{best_models['flash_lite']}] {tag_lite}")
         print(f"  [2] STUDYJNY      [{best_models['flash']}] {tag_flash}")
-        print(f"  [3] MISTRZOWSKI ⭐ [{p1_model_name} (LOW) + {p2_model_name} (Elastic LOW/MEDIUM)] {tag_hydrogen}")
+        print(f"  [3] MISTRZOWSKI ⭐ [{p1_model_name} (LOW) + {p2_model_name} (Elastic LOW/MEDIUM)] {tag_master}")
         print(f"  [4] KINOWY 👑     [{best_models['flash']} + {best_models['pro']} CoT] {tag_pro}")
         print("─" * 74)
         print(PricingGuard.get_pricing_status_banner())
@@ -516,19 +523,20 @@ def main():
                 model_p2 = best_models["pro"]
                 enable_verifier = True
                 thinking_budget = 2048
-            else:  # Profile 3: Gemini 4 Hydrogen Master Engine
-                model_p1 = best_models.get("hydrogen", "gemini-4-hydrogen")
-                model_p2 = best_models.get("hydrogen", "gemini-4-hydrogen")
+            else:  # Profile 3: Gemini 4 Master Engine (Helium preferred, Hydrogen fallback)
+                model_p1 = master_model_name
+                model_p2 = master_model_name
                 enable_verifier = True
                 thinking_budget = 2048
         except (EOFError, KeyboardInterrupt):
-            model_p1 = best_models.get("hydrogen", "gemini-4-hydrogen")
-            model_p2 = best_models.get("hydrogen", "gemini-4-hydrogen")
+            model_p1 = master_model_name
+            model_p2 = master_model_name
             enable_verifier = True
             thinking_budget = 2048
     else:
-        model_p1 = model_p1 or best_models.get("hydrogen", "gemini-4-hydrogen")
-        model_p2 = model_p2 or best_models.get("hydrogen", "gemini-4-hydrogen")
+        master_fallback = best_models.get("helium") or best_models.get("hydrogen", "gemini-4-hydrogen")
+        model_p1 = model_p1 or master_fallback
+        model_p2 = model_p2 or master_fallback
         enable_verifier = True
         thinking_budget = 2048
 

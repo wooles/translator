@@ -1620,7 +1620,7 @@ def evaluate_episode_e1(
                 cli_keep_honorifics = bool(cli_args_p.get("keep_honorifics"))
             models_dict = payload.get("models") or {}
             model_vals = " ".join(str(v).lower() for v in models_dict.values()) if isinstance(models_dict, dict) else str(models_dict).lower()
-            if "hydrogen" in model_vals or "gemini-4-hydrogen" in model_vals:
+            if any(tok in model_vals for tok in ("hydrogen", "gemini-4-hydrogen", "helium", "gemini-4-helium")):
                 initialized_hydrogen = True
         elif stage in ("ingestion", "g2_srt"):
             if payload.get("srt_dups_merged"):
@@ -1641,7 +1641,7 @@ def evaluate_episode_e1(
                     f2_flex_batches += 1
             model_name = str(tu.get("model") or payload.get("model") or "").strip()
             if model_name:
-                if "hydrogen" in model_name.lower():
+                if "hydrogen" in model_name.lower() or "helium" in model_name.lower():
                     initialized_hydrogen = True
                 if "flash" in model_name.lower():
                     flash_batches.append((stage, payload.get("batch_id", rec.get("batch_id")), model_name))
