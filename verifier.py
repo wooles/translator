@@ -979,20 +979,31 @@ class DialogueVerifier:
             if item.get('declension_paradigms'):
                 par_str = '; '.join(item['declension_paradigms']) if isinstance(item['declension_paradigms'], list) else str(item['declension_paradigms'])
                 directive_lines.append(f"    • Paradygmat odmiany: {par_str}")
+            _raw_tgt_conf = item.get("obs13c_target_conf")
+            if _raw_tgt_conf is None:
+                _raw_tgt_conf = item.get("target_confidence")
+            _eff_tgt_conf = float(_raw_tgt_conf) if _raw_tgt_conf is not None else 0.0
+            _is_voc_confirmed = bool(item.get("vocative_lock")) or (_eff_tgt_conf >= 0.98)
+            _addr_prefix = "Adresat (potwierdzony wołaczem)" if _is_voc_confirmed else "Adresat"
+            _addr_hyp_suffix = (
+                ""
+                if _is_voc_confirmed
+                else " (hipoteza dyskursywna — zweryfikuj zgodność z wołaczem w kontekście sąsiednim oraz kadrem i audio przed zmianą formy F1)"
+            )
             if item.get('addressee') == 'kobieta':
-                directive_lines.append(f"    • Adresat: kobieta (2. os. lp. żeńska: -łaś, jesteś pewna - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: kobieta (2. os. lp. żeńska: -łaś, jesteś pewna - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'mężczyzna':
-                directive_lines.append(f"    • Adresat: mężczyzna (2. os. lp. męska: -łeś, jesteś pewien - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: mężczyzna (2. os. lp. męska: -łeś, jesteś pewien - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'kobieta_dual':
-                directive_lines.append(f"    • Adresat: dwie kobiety (liczba podwójna niemęskoosobowa: obie byłyście - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: dwie kobiety (liczba podwójna niemęskoosobowa: obie byłyście - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'mężczyzna_dual':
-                directive_lines.append(f"    • Adresat: dwóch mężczyzn (liczba podwójna męskoosobowa: obaj byliście - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: dwóch mężczyzn (liczba podwójna męskoosobowa: obaj byliście - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'para_mieszana_dual':
-                directive_lines.append(f"    • Adresat: para mieszana (liczba podwójna męskoosobowa: oboje byliście - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: para mieszana (liczba podwójna męskoosobowa: oboje byliście - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'grupa_kobiet':
-                directive_lines.append("    • Adresat: grupa kobiet (liczba mnoga niemęskoosobowa: byłyście, zrobiłyście - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: grupa kobiet (liczba mnoga niemęskoosobowa: byłyście, zrobiłyście - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') in ['grupa_mężczyzn', 'grupa_mieszana']:
-                directive_lines.append(f"    • Adresat: {'grupa mężczyzn' if item.get('addressee') == 'grupa_mężczyzn' else 'grupa mieszana'} (liczba mnoga męskoosobowa: byliście, zrobiliście - Filar CLXIII)")
+                directive_lines.append(f"    • {_addr_prefix}: {'grupa mężczyzn' if item.get('addressee') == 'grupa_mężczyzn' else 'grupa mieszana'} (liczba mnoga męskoosobowa: byliście, zrobiliście - Filar CLXIII){_addr_hyp_suffix}")
             if item.get('canonical_glossary_term'):
                 directive_lines.append(f"    • KANON MANGOWY (Nadrzędna baza): {item['canonical_glossary_term']} (forma syntetyczna bazowa – w dialogu odmieniaj przez przypadki!)")
 

@@ -11963,6 +11963,7 @@ class MultimodalTranslator:
                 "addressee": addressee_cat if tgt_conf >= 0.90 else None,
                 "target_gender": addressee_cat if tgt_conf >= 0.90 else None,
                 "target_confidence": tgt_conf,
+                "vocative_lock": bool(getattr(event, "vocative_lock", False)),
                 "raw_addressee_hypothesis": addressee_cat if tgt_conf < 0.90 else None,
                 "addressee_label": addressee_label if tgt_conf >= 0.90 else "",
                 "telemetry_tag": line_dry_telemetry,
