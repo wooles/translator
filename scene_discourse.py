@@ -1024,6 +1024,28 @@ FEM_TITLE_REGEX = re.compile(
     re.IGNORECASE
 )
 
+# Standard 15.0 (U-1): Unambiguous English vocative titles (strict vocative position required)
+_EN_MASC_VOC_TITLES = (
+    r"your\s+lordship", r"my\s+lord", r"old\s+man", r"big\s+bro",
+    r"milord", r"mister", r"gramps", r"prince", r"chief", r"boss", r"king", r"sir",
+)
+_EN_FEM_VOC_TITLES = (
+    r"your\s+ladyship", r"my\s+lady", r"big\s+sis",
+    r"madame", r"milady", r"ma'am", r"ma’am", r"madam", r"miss",
+)
+_EN_MASC_VOC_TITLE_RE = re.compile(
+    r"(?<![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])(" + "|".join(_EN_MASC_VOC_TITLES) + r")(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])",
+    re.IGNORECASE,
+)
+_EN_FEM_VOC_TITLE_RE = re.compile(
+    r"(?<![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])(" + "|".join(_EN_FEM_VOC_TITLES) + r")(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])",
+    re.IGNORECASE,
+)
+_EN_VOC_TITLE_BLOCKED_PREFIX_RE = re.compile(
+    r"\b(?:to|a|an|the|this|that|these|those|my|his|her|our|their|of|for|with|by|from|at|about|like|as|than|named|called|is|was|are|were|be|being|been|became|have|has|had|want|need|see|saw|know|knew|love|loved|hate|hated|don't|do|did|will|won't|would|can't|couldn't)\s*$",
+    re.IGNORECASE,
+)
+
 SECOND_PERSON_PRONOUNS_REGEX = re.compile(
     r"\b(?:"
     r"ty|cię|ciebie|tobie|tobą|ci|"
@@ -1104,15 +1126,83 @@ def _extract_character_candidates_from_bible(
 ) -> Dict[str, Dict[str, Any]]:
     """
     Ekstrahuje zarejestrowane postacie z SeriesBible wraz z formami mianownika, wołacza i płcią.
-    Zwraca słownik: {char_name: {"gender": str, "forms": List[str]}}.
+    Standard 15.0 (U-1): Blokuje self-targeting przez pełny zbiór aliasów bieżącego mówcy.
+    Zwraca słownik: {char_name: {"gender": str, "forms": List[str], "vocatives": Set[str]}}.
     """
     if not series_bible:
         return {}
 
     candidates: Dict[str, Dict[str, Any]] = {}
 
+    chars = (
+        series_bible.get_characters_snapshot()
+        if hasattr(series_bible, "get_characters_snapshot")
+        else (getattr(series_bible, "data", {}).get("characters", {}) if hasattr(series_bible, "data") else {})
+    )
+    decls = (
+        series_bible.get_declensions_snapshot()
+        if hasattr(series_bible, "get_declensions_snapshot")
+        else (getattr(series_bible, "data", {}).get("declensions", {}) if hasattr(series_bible, "data") else {})
+    )
+    data = getattr(series_bible, "data", {}) if hasattr(series_bible, "data") else {}
+    hypo = data.get("hypocorisms", {}) if isinstance(data, dict) else {}
+
+    # Standard 15.0 (U-1): Build full alias closure for current_speaker to prevent self-targeting
+    speaker_self_aliases: Set[str] = set()
+    spk_raw = (current_speaker or "").strip()
+    if spk_raw:
+        spk_clean, _ = _normalize_event_actor(spk_raw)
+        for seed in (spk_raw, spk_clean):
+            s_l = seed.strip().lower()
+            if s_l:
+                speaker_self_aliases.add(s_l)
+                speaker_self_aliases.add(normalize_ascii_diacritics(s_l))
+        if hasattr(series_bible, "resolve_canonical_name"):
+            try:
+                can_spk = series_bible.resolve_canonical_name(spk_clean or spk_raw)
+                if can_spk:
+                    c_l = str(can_spk).strip().lower()
+                    speaker_self_aliases.add(c_l)
+                    speaker_self_aliases.add(normalize_ascii_diacritics(c_l))
+            except Exception:
+                pass
+        aliases_idx = getattr(series_bible, "_actor_aliases_index", {})
+        if isinstance(aliases_idx, dict):
+            for seed in list(speaker_self_aliases):
+                mapped = aliases_idx.get(seed)
+                if mapped:
+                    m_l = str(mapped).strip().lower()
+                    speaker_self_aliases.add(m_l)
+                    speaker_self_aliases.add(normalize_ascii_diacritics(m_l))
+        if isinstance(chars, dict):
+            for c_k, c_v in chars.items():
+                if not c_k or "->" in c_k:
+                    continue
+                rec_names = [c_k]
+                if isinstance(c_v, dict):
+                    rec_al = c_v.get("aliases") or []
+                    if isinstance(rec_al, list):
+                        rec_names.extend([str(a) for a in rec_al if a])
+                rec_lows = set()
+                for rn in rec_names:
+                    rn_l = rn.strip().lower()
+                    if rn_l:
+                        rec_lows.add(rn_l)
+                        rec_lows.add(normalize_ascii_diacritics(rn_l))
+                if rec_lows & speaker_self_aliases:
+                    speaker_self_aliases.update(rec_lows)
+
+    def _is_self_candidate(name: str) -> bool:
+        if not spk_raw:
+            return False
+        n_l = name.strip().lower()
+        n_f = normalize_ascii_diacritics(n_l)
+        if n_l in speaker_self_aliases or n_f in speaker_self_aliases:
+            return True
+        return _is_same_character(name, spk_raw, series_bible=series_bible)
+
     def _register_cand(name: str, gender: Optional[str] = None, vocative: Optional[str] = None):
-        if not name or name == current_speaker or "->" in name:
+        if not name or "->" in name or _is_self_candidate(name):
             return
         g = gender
         if not g and hasattr(series_bible, "get_character_gender"):
@@ -1134,24 +1224,25 @@ def _extract_character_candidates_from_bible(
         parts = name.split()
         if len(parts) > 1 and len(parts[0]) >= 2:
             forms.append(parts[0])
-        if vocative and vocative not in forms:
-            forms.append(vocative)
+        voc_set: Set[str] = set()
+        if vocative:
+            if vocative not in forms:
+                forms.append(vocative)
+            v_l = vocative.strip().lower()
+            if v_l and v_l != name.strip().lower() and (not parts or v_l != parts[0].strip().lower()):
+                voc_set.add(v_l)
 
         if name not in candidates:
-            candidates[name] = {"gender": norm_g, "forms": forms}
+            candidates[name] = {"gender": norm_g, "forms": forms, "vocatives": voc_set}
         else:
             if candidates[name]["gender"] in ("UNKNOWN", "NEUTRAL") and norm_g not in ("UNKNOWN", "NEUTRAL"):
                 candidates[name]["gender"] = norm_g
             for f in forms:
                 if f not in candidates[name]["forms"]:
                     candidates[name]["forms"].append(f)
+            candidates[name]["vocatives"].update(voc_set)
 
     # 1. Declensions
-    decls = (
-        series_bible.get_declensions_snapshot()
-        if hasattr(series_bible, "get_declensions_snapshot")
-        else (getattr(series_bible, "data", {}).get("declensions", {}) if hasattr(series_bible, "data") else {})
-    )
     if isinstance(decls, dict):
         for c_name, d_val in decls.items():
             g = d_val.get("gender") if isinstance(d_val, dict) else None
@@ -1159,11 +1250,6 @@ def _extract_character_candidates_from_bible(
             _register_cand(c_name, g, voc)
 
     # 2. Characters
-    chars = (
-        series_bible.get_characters_snapshot()
-        if hasattr(series_bible, "get_characters_snapshot")
-        else (getattr(series_bible, "data", {}).get("characters", {}) if hasattr(series_bible, "data") else {})
-    )
     if isinstance(chars, dict):
         for c_name, c_val in chars.items():
             g = c_val.get("gender") if isinstance(c_val, dict) else None
@@ -1182,10 +1268,10 @@ def _extract_character_candidates_from_bible(
             _register_cand(c_name, g)
 
     # 4. Hypocorisms
-    data = getattr(series_bible, "data", {}) if hasattr(series_bible, "data") else {}
-    hypo = data.get("hypocorisms", {}) if isinstance(data, dict) else {}
     if isinstance(hypo, dict):
         for h_alias, h_canon in hypo.items():
+            if _is_self_candidate(h_canon) or _is_self_candidate(h_alias):
+                continue
             if h_canon in candidates:
                 if h_alias not in candidates[h_canon]["forms"]:
                     candidates[h_canon]["forms"].append(h_alias)
@@ -1197,11 +1283,11 @@ def _extract_character_candidates_from_bible(
     # 5. Character aliases
     if isinstance(chars, dict):
         for c_name, c_val in chars.items():
-            if isinstance(c_val, dict):
+            if isinstance(c_val, dict) and c_name in candidates:
                 aliases = c_val.get("aliases") or []
                 if isinstance(aliases, list):
                     for al in aliases:
-                        if c_name in candidates and al not in candidates[c_name]["forms"]:
+                        if al and not _is_self_candidate(al) and al not in candidates[c_name]["forms"]:
                             candidates[c_name]["forms"].append(al)
 
     return candidates
@@ -1416,16 +1502,55 @@ _3RD_PERSON_PREPOSITIONS_PAT = re.compile(
     rf"\b(?:of|on\s+behalf\s+of|for|from|under|about|with|by|to|worthy\s+of)\s+(?:{_TITLE_PAT}\s*)*$",
     re.IGNORECASE
 )
+# Standard 15.0 (U-1): Full-domain 3rd-person syntactic context filters
+_3RD_PERSON_COORD_NON_INITIAL_PAT = re.compile(
+    rf"\S+\s+(?:and|or|nor|i|oraz|albo|lub)\s+(?:{_TITLE_PAT}\s*)*$",
+    re.IGNORECASE,
+)
+_3RD_PERSON_COMPARATIVE_OR_WITH_PAT = re.compile(
+    rf"\b(?:with|than|like|as|versus|vs\.?|niż|jak)\s+(?:{_TITLE_PAT}\s*)*$",
+    re.IGNORECASE,
+)
+_3RD_PERSON_TRANSITIVE_OBJ_PAT = re.compile(
+    rf"\b(?:ask|asked|tell|told|call|called|meet|met|see|saw|seen|find|found|"
+    rf"help|helped|kill|killed|stop|stopped|save|saved|protect|protected|"
+    rf"promise|promised|trust|trusted|know|knew|love|loved|hate|hated|"
+    rf"beat|defeat|defeated|give|gave|send|sent|bring|brought|take|took|"
+    rf"watch|watched|follow|followed|leave|left|miss|missed|need|needed|"
+    rf"want|wanted|remember|remembered|forget|forgot|believe|believed|"
+    rf"blame|blamed|thank|thanked|forgive|forgave|shoot|shot|shooting|"
+    rf"hit|hurt|catch|caught|arrest|arrested|have|had|get|got)\s+(?:{_TITLE_PAT}\s*)*$",
+    re.IGNORECASE,
+)
+_3RD_PERSON_APPOSITIVE_DET_PAT = re.compile(
+    rf"\b(?:(?:about|regarding|named|called),?\s+|"
+    rf"(?:this|that|the|our|my|his|her|their)\s+(?:(?:boy|girl|man|woman|guy|kid|person|one)\s+)?)"
+    rf"(?:{_TITLE_PAT}\s*)*$",
+    re.IGNORECASE,
+)
 _3RD_PERSON_VERBS_PAT = re.compile(
-    r"^\s*(?:acknowledges|hopes|is|was|has|said|says|thinks|believes|wants|knows|declared|smiled|nodded|agreed|commanded|ruled|reigns|spoke)\b",
+    r"^\s*(?:"
+    r"acknowledges|hopes|is|isn't|isn’t|was|wasn't|wasn’t|aren't|aren’t|weren't|weren’t|"
+    r"has|hasn't|hasn’t|haven't|haven’t|had|hadn't|hadn’t|did|didn't|didn’t|does|doesn't|doesn’t|"
+    r"can|can't|can’t|cannot|could|couldn't|couldn’t|will|won't|won’t|would|wouldn't|wouldn’t|"
+    r"should|shouldn't|shouldn’t|must|may|might|"
+    r"said|says|thinks|believes|wants|wanted|knows|knew|declared|smiled|nodded|agreed|commanded|ruled|reigns|spoke|"
+    r"requested|asked|asks|told|tells|went|goes|came|comes|died|took|takes|gave|gives|made|makes|got|gets|"
+    r"put|left|kept|sent|promised|worked|works|tried|tries|started|stopped|needed|needs|looked|looks|"
+    r"turned|ran|runs|fell|falls|won|wins|lost|loses|fought|saved|killed|called|used|found|saw|heard|felt|"
+    r"became|seemed|seems|appeared|managed|decided|refused|helped|joined|returned|arrived|stayed|"
+    r"lives|lived|loves|loved|hates|hated"
+    r")\b",
     re.IGNORECASE
 )
+_3RD_PERSON_CONTRACTION_PAT = re.compile(r"^(?:['’](?:s|d|ll)\b)", re.IGNORECASE)
 
 
 def _is_third_person_syntactic_context(text: str, candidate_match_start: int, candidate_match_end: int) -> bool:
     """
-    Hotfix 11.1.5 (P2-1 / INC-AVT-027 / E-06): Filtr składniowy 3. osoby.
-    Wykrywa konstrukcje referencyjne 3. osoby (przyimki, dopełniacz saksoński, orzeczenie 3. os.),
+    Hotfix 11.1.5 (P2-1 / INC-AVT-027 / E-06) + Standard 15.0 (U-1): Filtr składniowy 3. osoby.
+    Wykrywa konstrukcje referencyjne 3. osoby (przyimki, koordynację po spójniku, dopełnienie bliższe,
+    dopowiedzenia po określnikach, dopełniacz saksoński / kontrakcje oraz orzeczenie 3. os.),
     które wykluczają interpretację jako bezpośredni zwrot adresatywny.
     """
     prefix = text[:candidate_match_start].rstrip()
@@ -1434,8 +1559,17 @@ def _is_third_person_syntactic_context(text: str, candidate_match_start: int, ca
             return True
         if re.search(rf"\b(?:on\s+behalf\s+of|under|about|worthy\s+of|for|from|by|of|to)\s+(?:{_TITLE_PAT}\s*)*$", prefix, re.IGNORECASE):
             return True
+        if _3RD_PERSON_COORD_NON_INITIAL_PAT.search(prefix) or _3RD_PERSON_COMPARATIVE_OR_WITH_PAT.search(prefix):
+            return True
+        if _3RD_PERSON_TRANSITIVE_OBJ_PAT.search(prefix):
+            return True
+        if _3RD_PERSON_APPOSITIVE_DET_PAT.search(prefix):
+            return True
 
-    suffix = text[candidate_match_end:].lstrip()
+    raw_suffix = text[candidate_match_end:]
+    if raw_suffix and _3RD_PERSON_CONTRACTION_PAT.match(raw_suffix):
+        return True
+    suffix = raw_suffix.lstrip()
     if suffix:
         if suffix.startswith("'s") or suffix.startswith("’s"):
             return True
@@ -1505,6 +1639,91 @@ def _is_deictic_3rd_person_clause(clause: str) -> bool:
     return bool(_DEICTIC_3RD_PERSON_PAT.match(clause))
 
 
+_JP_HONORIFIC_SUFFIX_OPT = (
+    r"(?:-(?:san|kun|chan|sama|senpai|sensei|dono|tan|chi|pyon|shi|"
+    r"niisan|neesan|oniisan|oneesan|niichan|neechan))?"
+)
+_VOC_OPTIONAL_TITLE_PREFIX_RE = re.compile(
+    r"(?:panie|pani|mistrzu|kapitanie|hrabio|książę|lord|lady|captain|master|mr\.|ms\.|miss|dr\.)\s*$",
+    re.IGNORECASE,
+)
+_VOC_CLAUSE_OPEN_DELIM_RE = re.compile(
+    r"(?:,|–|—|\.\.\.|…|!)\s*(?:(?:panie|pani|mistrzu|kapitanie|hrabio|książę|lord|lady|captain|master|mr\.|ms\.|miss|dr\.)\s+)?$",
+    re.IGNORECASE,
+)
+
+
+def _is_real_vocative_position(
+    clean: str,
+    m_start: int,
+    m_end: int,
+    is_distinct_pl_vocative: bool = False,
+) -> Optional[int]:
+    """
+    Standard 15.0 (U-1): Validates whether a candidate match in `clean` occupies a true vocative position.
+    Returns priority rank (2 = strict punctuated vocative boundary, 3 = distinct inflected Polish vocative),
+    or None when the token merely sits free mid-sentence in a non-vocative syntactic slot.
+    """
+    before_s = clean[:m_start].rstrip()
+    after_s = clean[m_end:].lstrip()
+
+    # Strip an optional vocative title directly before the candidate when checking sentence/clause start
+    before_no_title = _VOC_OPTIONAL_TITLE_PREFIX_RE.sub("", before_s).rstrip()
+    at_clause_start = (
+        not before_no_title
+        or before_no_title[-1] in ".?!…–—-"
+        or before_no_title.endswith(('"', "„", "«"))
+    )
+
+    # A) Clause-initial vocative with trailing punctuation (Name, / Name! / Name? / Name: / Name...)
+    #    or standalone call line (^Name[.!?…]*$)
+    if at_clause_start:
+        if not after_s or re.match(r"^(?:,|!|\?|:|\.\.\.|…|[.!?…—–\"'”»]+$)", after_s):
+            return 2
+
+    # B) After comma/dash/ellipsis/exclamation at end of clause/sentence
+    if before_s and _VOC_CLAUSE_OPEN_DELIM_RE.search(before_s):
+        if not after_s or re.match(r"^[,.!?…—–\"'”»]+(?:\s|$)", after_s):
+            return 2
+        # C) Parenthetical vocative enclosed on both sides by comma/dash/ellipsis
+        if re.match(r"^(?:,|–|—|\.\.\.|…|[!?])", after_s):
+            return 2
+
+    # D) Distinct inflected Polish vocative form (different from nominative)
+    if is_distinct_pl_vocative:
+        return 3
+
+    return None
+
+
+def _match_en_vocative_title(clean: str) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Standard 15.0 (U-1): Matches unambiguous English vocative titles strictly in vocative position,
+    rejecting 3rd-person determiner/preposition/verbal contexts.
+    """
+    best: Optional[Tuple[int, str, str]] = None
+    for regex, gender_tag in ((_EN_MASC_VOC_TITLE_RE, "MALE"), (_EN_FEM_VOC_TITLE_RE, "FEMALE")):
+        for m in regex.finditer(clean):
+            ms, me = m.start(1), m.end(1)
+            tok_raw = m.group(1)
+            tok_low = tok_raw.lower()
+            before_s = clean[:ms].rstrip()
+            # Reject preceding determiners/prepositions unless built into 'my lord'/'my lady'/'your lordship/ladyship'
+            if before_s and _EN_VOC_TITLE_BLOCKED_PREFIX_RE.search(before_s):
+                continue
+            if _is_third_person_syntactic_context(clean, ms, me):
+                continue
+            pos_rank = _is_real_vocative_position(clean, ms, me, is_distinct_pl_vocative=False)
+            if pos_rank is None:
+                continue
+            cand_key = (ms, " ".join(w.capitalize() for w in tok_low.split()), gender_tag)
+            if best is None or cand_key[0] < best[0]:
+                best = cand_key
+    if best is not None:
+        return best[1], best[2]
+    return None, None
+
+
 def _detect_event_vocative(
     event_or_text: Any,
     series_bible: Optional[Any] = None,
@@ -1512,11 +1731,14 @@ def _detect_event_vocative(
 ) -> Tuple[Optional[str], Optional[str]]:
     """
     Skanuje pojedynczą linię lub zdarzenie pod kątem obecności wołacza lub zawołania (tytułu lub imienia).
+    Standard 15.0 (U-1): Obsługa sufiksów -san/-kun/-chan/-sama/-senpai/-sensei/-dono, twarde granice
+    wołaczowe, blokada self-targetingu przez aliasy oraz deterministyczny ranking najlepszego dopasowania.
     """
     raw = getattr(event_or_text, "text", str(event_or_text)) if event_or_text is not None else ""
     if not raw:
         return None, None
-    clean = SubtitleDiscourseSanitizer.ASS_TAGS_REGEX.sub("", raw).strip()
+    clean = SubtitleDiscourseSanitizer.ASS_TAGS_REGEX.sub("", raw)
+    clean = clean.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
     if not clean:
         return None, None
 
@@ -1529,9 +1751,14 @@ def _detect_event_vocative(
     if series_bible:
         candidates = _extract_character_candidates_from_bible(series_bible, current_speaker=current_speaker)
         if candidates:
+            scored_matches: List[Tuple[int, int, int, str, str]] = []
             for char_name, cdata in candidates.items():
                 char_gender = cdata["gender"]
                 forms = cdata["forms"]
+                vocatives_set = cdata.get("vocatives", set())
+                target_g = "MALE" if char_gender == "MALE" else (
+                    "FEMALE" if char_gender == "FEMALE" else "NEUTRAL"
+                )
 
                 for cand in forms:
                     if not cand or len(cand) < 2:
@@ -1541,33 +1768,51 @@ def _detect_event_vocative(
                         if series_bible.is_non_character_entity(cand, context=clean):
                             continue
 
-                    # 1a. Wołacz LUB mianownik po wykrzyknikach adresatywnych (Hej, Ej, Ty, Słuchaj)
-                    pat_interj = rf"(?:^|[\s,–—])(?:hej|ej|ty|słuchaj)[,\s]+(?:pana\s+|panie\s+)?{re.escape(cand)}(?:[,.!?…\s–—]|$)"
-                    m_inj = re.search(pat_interj, clean, re.IGNORECASE)
-                    if m_inj and not _is_third_person_syntactic_context(clean, m_inj.start(), m_inj.end()):
-                        target_g = "MALE" if char_gender == "MALE" else (
-                            "FEMALE" if char_gender == "FEMALE" else "NEUTRAL"
-                        )
-                        return char_name, target_g
+                    is_distinct_voc = cand.strip().lower() in vocatives_set
+                    cand_esc = re.escape(cand)
+
+                    # 1a. Wołacz LUB mianownik po wykrzyknikach adresatywnych (Hej, Ej, Ty, Słuchaj, Hey)
+                    pat_interj = (
+                        rf"(?:^|[\s,–—])(?:hej|ej|ty|słuchaj|hey)[,\s]+"
+                        rf"(?:pana\s+|panie\s+|pani\s+)?({cand_esc}{_JP_HONORIFIC_SUFFIX_OPT})"
+                        rf"(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9-])"
+                    )
+                    for m_inj in re.finditer(pat_interj, clean, re.IGNORECASE):
+                        if not _is_third_person_syntactic_context(clean, m_inj.start(1), m_inj.end(1)):
+                            scored_matches.append((0, m_inj.start(1), -(m_inj.end(1) - m_inj.start(1)), char_name, target_g))
 
                     # 1b. Zawołanie w krótkim okrzyku zakończonym '!'
-                    pat_call = rf"(?:^|[\s,–—])(?:(?:hej|ej|ty|słuchaj)[,\s]+)?({re.escape(cand)})\s*!"
-                    m_call = re.search(pat_call, clean, re.IGNORECASE)
-                    if m_call and not _is_prepositional_context(clean, m_call.start(1)) and not _is_third_person_syntactic_context(clean, m_call.start(1), m_call.end(1)):
-                        target_g = "MALE" if char_gender == "MALE" else (
-                            "FEMALE" if char_gender == "FEMALE" else "NEUTRAL"
-                        )
-                        return char_name, target_g
+                    pat_call = (
+                        rf"(?:^|[\s,–—\"'„«])(?:(?:hej|ej|ty|słuchaj|hey)[,\s]+)?"
+                        rf"({cand_esc}{_JP_HONORIFIC_SUFFIX_OPT})\s*!"
+                    )
+                    for m_call in re.finditer(pat_call, clean, re.IGNORECASE):
+                        if (
+                            not _is_prepositional_context(clean, m_call.start(1))
+                            and not _is_third_person_syntactic_context(clean, m_call.start(1), m_call.end(1))
+                        ):
+                            scored_matches.append((1, m_call.start(1), -(m_call.end(1) - m_call.start(1)), char_name, target_g))
 
-                    # 1c. Standardowa granica wołaczowa z interpunkcją lub początkiem/końcem wersu
-                    pat_voc = rf"(?:^|[\s,–—])({re.escape(cand)})(?:[,.!?…\s–—]|$)"
+                    # 1c. Twarda granica wołaczowa (początek klauzuli z interpunkcją / po przecinku na końcu /
+                    #     obustronnie wydzielone przecinkami / wyraźny polski wołacz różny od mianownika)
+                    pat_voc = (
+                        rf"(?<![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9])"
+                        rf"({cand_esc}{_JP_HONORIFIC_SUFFIX_OPT})"
+                        rf"(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9-])"
+                    )
                     for m_voc in re.finditer(pat_voc, clean, re.IGNORECASE):
-                        if _is_prepositional_context(clean, m_voc.start(1)) or _is_third_person_syntactic_context(clean, m_voc.start(1), m_voc.end(1)):
+                        ms, me = m_voc.start(1), m_voc.end(1)
+                        if _is_prepositional_context(clean, ms) or _is_third_person_syntactic_context(clean, ms, me):
                             continue
-                        target_g = "MALE" if char_gender == "MALE" else (
-                            "FEMALE" if char_gender == "FEMALE" else "NEUTRAL"
-                        )
-                        return char_name, target_g
+                        pos_rank = _is_real_vocative_position(clean, ms, me, is_distinct_pl_vocative=is_distinct_voc)
+                        if pos_rank is None:
+                            continue
+                        scored_matches.append((pos_rank, ms, -(me - ms), char_name, target_g))
+
+            if scored_matches:
+                scored_matches.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
+                _, _, _, best_name, best_g = scored_matches[0]
+                return best_name, best_g
 
     # 2. Sprawdzenie męskich tytułów wołaczowych (Vocative-Predicate Lock -> MALE)
     m_masc = MASC_TITLE_REGEX.search(clean)
@@ -1581,6 +1826,11 @@ def _detect_event_vocative(
         title_word = m_fem.group(1).capitalize()
         return title_word, "FEMALE"
 
+    # 3b. Angielskie jednoznaczne tytuły wołaczowe w ścisłej pozycji wołaczowej (Standard 15.0 U-1)
+    en_title_word, en_title_g = _match_en_vocative_title(clean)
+    if en_title_word and en_title_g:
+        return en_title_word, en_title_g
+
     # 4. Sprawdzenie zawołań adresatywnych bez SeriesBible
     m_ai = re.search(
         r"(?:^|[\s,–—])(?:hej|ej|ty|słuchaj)[,\s]+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)(?:[,.!?…\s–—]|$)",
@@ -1590,7 +1840,12 @@ def _detect_event_vocative(
     if m_ai:
         matched_name = m_ai.group(1)
         low = matched_name.lower()
-        if matched_name[0].isupper() and low not in POLISH_COMMON_INTERJECTIONS_STOPLIST and matched_name != current_speaker:
+        if (
+            matched_name[0].isupper()
+            and low not in POLISH_COMMON_INTERJECTIONS_STOPLIST
+            and matched_name != current_speaker
+            and not _is_same_character(matched_name, current_speaker, series_bible=series_bible)
+        ):
             if series_bible and hasattr(series_bible, "get_character_gender"):
                 bg = series_bible.get_character_gender(matched_name)
                 bg_l = (bg or "").lower()
@@ -1605,7 +1860,11 @@ def _detect_event_vocative(
         if _is_prepositional_context(clean, m.start()) or _is_third_person_syntactic_context(clean, m.start(), m.end()):
             continue
         matched_name = m.group(1) or m.group(2) or m.group(3)
-        if matched_name and matched_name != current_speaker:
+        if (
+            matched_name
+            and matched_name != current_speaker
+            and not _is_same_character(matched_name, current_speaker, series_bible=series_bible)
+        ):
             if series_bible and hasattr(series_bible, "is_non_character_entity") and series_bible.is_non_character_entity(matched_name, context=clean):
                 continue
             low = matched_name.lower()
