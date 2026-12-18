@@ -2486,6 +2486,30 @@ _TV_INFORMAL_RE = re.compile(
     r"\b(?:na\s+ty|per\s+ty|po\s+imieniu)\b|\bty\s*(?:\(|/)|/\s*ty\b|\((?:\s*na\s+)?ty\s*\)",
     re.IGNORECASE,
 )
+_TV_REGIME_TAG_RE = re.compile(r"\[reżim:\s*([^\]]+)\]", re.IGNORECASE)
+_TV_INFORMAL_REGIME_RE = re.compile(
+    r"\b(?:POUFNY|KOLEŻEŃSKI|NIEFORMALNY|RODZINNY|BLISKI)\b",
+    re.IGNORECASE,
+)
+_TV_FORMAL_REGIME_RE = re.compile(r"\bFORMALNY\b", re.IGNORECASE)
+_TV_FORMAL_TITLE_BRANCH_RE = re.compile(
+    r"(?:"
+    r"\b(?:generał\w*|general\w*|kapitan\w*|porucznik\w*|sierżan\w*|chorąż\w*|pułkownik\w*|major\w*|"
+    r"naczelnik\w*|radc\w*|trener\w*|doktor\w*|profesor\w*|dyrektor\w*|kierownik\w*|szef\w*|prezes\w*|"
+    r"mistrz\w*|nauczyciel\w*|księżniczk\w*|książę|księci\w*|król\w*|cesarz\w*|lord\w*|lady|hrabi\w*|"
+    r"baron\w*|dziedzic\w*|panicz\w*|panienk\w*|pann\w*|oficjaln\w*|formaln\w*|redaktor\w*|"
+    r"wasz\w+\s+(?:wysokość|mość|miłość|ekscelencj\w*)|sir|madam|master|captain)\b"
+    r"|-(?:san|sama|sensei|senpai|dono)\b"
+    r")",
+    re.IGNORECASE,
+)
+_TV_GENERIC_VOC_TITLE_RE = re.compile(
+    r"^(?:sir|ma'am|ma’am|madam|madame|mister|mr\.?|ms\.?|mrs\.?|miss|my\s+lord|my\s+lady|"
+    r"your\s+(?:lordship|ladyship|highness|majesty|grace|excellency)|"
+    r"panie|pani|panno|panienko|mistrzu|mistrzyni|szefie|kapitanie|generale|profesorze|doktorze|"
+    r"książę|księżniczko|królu|królowo|lordzie|baronie|hrabio|trenerze|naczelniku)$",
+    re.IGNORECASE,
+)
 _ARISTOCRATIC_TITLE_MAP_EN_PL: Dict[str, str] = {
     "lady": "lady",
     "lord": "lord",
@@ -2574,8 +2598,15 @@ def _build_entity_alias_set(raw_name: str, series_bible: Any) -> set:
 def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
     if not rel_desc:
         return None
+    raw_desc = str(rel_desc)
+    # Standard 15.0 (U-5): Extract explicit [reżim: ...] tag BEFORE stripping telemetry brackets [...]
+    m_reg = _TV_REGIME_TAG_RE.search(raw_desc)
+    regime_val = m_reg.group(1).strip() if m_reg else ""
+    has_informal_regime = bool(regime_val and _TV_INFORMAL_REGIME_RE.search(regime_val))
+    has_formal_regime = bool(regime_val and _TV_FORMAL_REGIME_RE.search(regime_val))
+
     # Strip appended telemetry brackets [KOBIETA (Adresat) - W 2. os. lp. 'ty' ...] before T-V analysis
-    base_desc = re.sub(r"\[[^\]]*\]", " ", str(rel_desc)).strip()
+    base_desc = re.sub(r"\[[^\]]*\]", " ", raw_desc).strip()
     base_desc = re.sub(r"\\N", " ", base_desc).strip()
     if not base_desc:
         return None
@@ -2585,6 +2616,10 @@ def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
     if not clean_addr_form:
         return None
 
+    # Standard 15.0 (U-5): Explicit informal regime tag overrides pan/pani heuristics
+    if has_informal_regime:
+        return f"na ty ({clean_addr_form})"
+
     has_explicit_ty_quote = bool(
         re.match(r"^(?:na\s+|per\s+)?ty\b", quoted_form.strip(), re.IGNORECASE)
     ) or bool(_TV_INFORMAL_RE.search(quoted_form))
@@ -2593,6 +2628,22 @@ def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
         return f"na ty ({clean_addr_form})"
 
     if has_modern_pan_pani_in_quote:
+        # Standard 15.0 (U-5): Slash alternative mixing bare name/nickname with pan/pani
+        # without explicit [reżim: FORMALNY] is flexible/mixed — do not enforce rigid pan/pani.
+        if not has_formal_regime:
+            slash_core = re.sub(r"\([^)]*\)", "", quoted_form).strip()
+            if "/" in slash_core:
+                branches = [b.strip() for b in slash_core.split("/") if b.strip()]
+                if len(branches) >= 2:
+                    has_bare_branch = any(
+                        not _TV_MODERN_PAN_PANI_RE.search(b)
+                        and not _TV_TITULAR_VOCATIVE_RE.search(b)
+                        and not _TV_COURT_HONORIFIC_RE.search(b)
+                        and not _TV_FORMAL_TITLE_BRANCH_RE.search(b)
+                        for b in branches
+                    )
+                    if has_bare_branch:
+                        return None
         return f"pan/pani ({clean_addr_form})"
 
     if bool(_TV_TITULAR_VOCATIVE_RE.search(quoted_form)):
@@ -8551,14 +8602,44 @@ class MultimodalTranslator:
 
         # Path 1: Direct confirmed addressee
         if target_actor_name and float(eff_tgt_conf or 0.0) >= 0.90:
+            eff_target_actor = target_actor_name
+            # Standard 15.0 (U-5): Guard against stale target_actor_name when clean_en contains
+            # an explicit named vocative addressing a DIFFERENT character.
+            if clean_en:
+                try:
+                    from scene_discourse import _detect_event_vocative as _sd_detect_voc
+                    voc_actor, _voc_gender = _sd_detect_voc(
+                        clean_en,
+                        series_bible=series_bible,
+                        current_speaker=speaker_name,
+                    )
+                except Exception:
+                    voc_actor = None
+                if voc_actor and not _is_generic_tv_entity(voc_actor):
+                    voc_low = str(voc_actor).strip().lower()
+                    is_generic_voc_title = bool(_TV_GENERIC_VOC_TITLE_RE.fullmatch(voc_low))
+                    is_known_bible_char = False
+                    if series_bible is not None:
+                        _b_chars = getattr(series_bible, "characters", None)
+                        if _b_chars is None and getattr(series_bible, "data", None):
+                            _b_chars = series_bible.data.get("characters", {})
+                        if isinstance(_b_chars, dict):
+                            is_known_bible_char = (
+                                voc_actor in _b_chars
+                                or any(str(k).strip().lower() == voc_low for k in _b_chars.keys())
+                            )
+                    if (is_known_bible_char or not is_generic_voc_title) and not _same_k15_character(
+                        str(voc_actor), str(target_actor_name), series_bible
+                    ):
+                        eff_target_actor = str(voc_actor)
             tv_hint = _resolve_tv_address_form(
                 speaker_name,
-                target_actor_name,
+                eff_target_actor,
                 series_bible,
                 episode_profile=episode_profile,
             )
             if tv_hint:
-                tgt_clean = extract_clean_speaker_name(str(target_actor_name)).strip() or str(target_actor_name).strip()
+                tgt_clean = extract_clean_speaker_name(str(eff_target_actor)).strip() or str(eff_target_actor).strip()
                 sticky_store.setdefault(seq_key, {})[spk_low] = (tgt_clean, tv_hint)
                 sticky_last_ms[spk_low] = (seq_key, tgt_clean, tv_hint, ts_mark)
                 return tgt_clean, tv_hint
