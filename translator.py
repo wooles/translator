@@ -1745,8 +1745,8 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
     if any(k in clean_jp for k in ["ですわ", "ますわ", "ですこと", "ありませんこと", "ますのよ", "かしら", "あそばせ", "わたくし"]) or any(k in rom_lower for k in ["desu wa", "masu wa", "desu koto", "arimasen koto", "masu no yo", "kashira", "asobase", "watakushi"]):
         return "Arystokratyczny / Ojou-sama (elegancka, dystyngowana polszczyzna damy)"
         
-    # 3. Stylizowany rejestr wojowniczki / potoczysty (-aru/-yaru)
-    if any(k in clean_jp for k in ["あるよ", "あるね", "あるな", "やるか", "やるね", "やるよ", "くれ給え", "くれたまえ", "頼んでるある", "はずある", "だけある", "ことある", "何やるか", "いいやる", "いけなやる", "ないやるね", "なおらないやる"]) or any(k in rom_lower for k in ["-aru", " aru yo", " aru ne", " aru na", "yaru ka", "yaru ne", "kuretamae", "tanonderu aru", "hazu aru", "dake aru", "koto aru", "ii yaru", "ikena yaru", "nai yaru ne", "naoranai yaru"]):
+    # 3. Stylizowany rejestr wojowniczki / potoczysty (-aru/-yaru) — Standard 15.1 DOM-1: bez standardowych podciągów
+    if any(k in clean_jp for k in ["頼んでるある", "はずある", "だけある", "ことある", "何やるか", "いいやる", "いけなやる", "ないやるね", "なおらないやる"]) or any(k in rom_lower for k in ["-aru", "tanonderu aru", "hazu aru", "dake aru", "koto aru", "ii yaru", "ikena yaru", "nai yaru ne", "naoranai yaru"]):
         return "Stylizowany rejestr wojowniczki (-aru/-yaru: wyrazista, cięta, potoczysta składnia indywidualna)"
 
     # 4. Code-switching JA+EN
@@ -1786,8 +1786,13 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
     if any(k in clean_jp for k in ["チェスト", "ごわす", "でごわす", "おっどん", "じゃっど", "もす"]) or any(k in rom_lower for k in ["chesto", "gowasu", "oddon", "jaddo", "mosu"]):
         return "Rejestr gwarowy południowo-zachodni (fonetyczne ściągnięcia, twarda archaiczna artykulacja)"
 
-    # 11. Rejestr gwarowy zachodni (-nen, -yaro, honma, akan, seyana, -dosu, oideyasu)
-    if any(k in clean_jp for k in ["ねん", "やろ", "ほんま", "あかん", "せやな", "どす", "おいでやす"]) or any(k in rom_lower for k in ["-nen", "honma", "akan", "seyana", "nande ya", "dosu", "oideyasu"]):
+    # 11. Rejestr gwarowy zachodni (-nen, -yaro, honma, akan, seyana, -dosu, oideyasu) — Standard 15.1 DOM-1: granice klauzuli/słowa
+    west_jp_hit = (
+        any(k in clean_jp for k in ["ほんま", "あかん", "せやな", "おいでやす"])
+        or bool(re.search(r"(?:^|[\s、。！？!\?])(?:どす|ねん|やろ)(?:[。！？!\?\s]|$)", clean_jp))
+    )
+    west_rom_hit = bool(re.search(r"(?:\b(?:honma|akan|seyana|nande\s+ya|dosu|oideyasu)\b|-nen\b)", rom_lower))
+    if west_jp_hit or west_rom_hit:
         return "Rejestr gwarowy zachodni (zadziorna, błyskotliwa ekspresja potoczna)"
 
     # 12. Rejestr gwarowy północny prowincjonalny (-dabe, -daccha, ora, nda, -zura, nashite)
@@ -1798,13 +1803,18 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
     if any(k in clean_jp for k in ["じゃけん", "じゃけえ", "たいぎい", "ぶち"]) or any(k in rom_lower for k in ["jaken", "jakee", "taigii", "buchi"]):
         return "Rejestr szorstki półświatka (bezkompromisowy żargon uliczny)"
 
-    # 14. Rejestr gwarowy południowy (-to?, -bai, -tai, suitoo, batten)
+    # 14. Rejestr gwarowy południowy (-to?, -bai, -tai, suitoo, batten) — Standard 15.1 DOM-1: granice słowa/klauzuli
     desiderative_verbs = ("言いたい", "行きたい", "見たい", "したい", "なりたい", "食べたい", "飲みたい", "聞きたい", "知りたい", "居たい", "いたい")
-    south_dialect_jp = any(k in clean_jp for k in ["ばい", "好いとー", "ばってん", "たいね", "たいな", "だたい", "やたい"])
-    if not south_dialect_jp and "たい" in clean_jp and not any(v in clean_jp for v in desiderative_verbs):
-        if re.search(r"(?:だ|や|の)たい(?:\b|[。！？!\?\s]|$)", clean_jp):
+    clean_jp_no_mitai = re.sub(r"みたい(?:な|ね|に)?", "", clean_jp)
+    south_dialect_jp = (
+        any(k in clean_jp for k in ["ばい", "好いとー", "ばってん", "だたい", "やたい"])
+        or bool(re.search(r"(?:だ|や|の)たい[ねな](?:[。！？!\?\s]|$)", clean_jp_no_mitai))
+    )
+    if not south_dialect_jp and "たい" in clean_jp_no_mitai and not any(v in clean_jp_no_mitai for v in desiderative_verbs):
+        if re.search(r"(?:だ|や|の)たい(?:[。！？!\?\s]|$)", clean_jp_no_mitai):
             south_dialect_jp = True
-    south_dialect_rom = any(k in rom_lower for k in ["-bai", "bai ", "suitoo", "batten", "tai ne", "tai na", "datai"])
+    rom_no_mitai = re.sub(r"\bmitai(?:\s+na|\s+ne|na|ne)?", "", rom_lower)
+    south_dialect_rom = bool(re.search(r"(?:-bai\b|\b(?:bai|suitoo|batten|datai)\b|(?:^|[\s,])(?:da|ya|no)\s*tai\s+(?:ne|na)\b)", rom_no_mitai))
     if south_dialect_jp or south_dialect_rom:
         return "Rejestr gwarowy południowy (śpiewna, bezpośrednia mowa melodyjna)"
 

@@ -884,19 +884,118 @@ class WhisperDisambiguator:
         reg_str = str(register).strip()
         reg_low = reg_str.lower()
 
+        def _clean_actor_lookup(val: Optional[str]) -> str:
+            s = str(val or "").strip()
+            s = re.sub(r"\s*\([^)]*\)", "", s).strip()
+            s = re.sub(r"[/\\](?:i|os|o)$", "", s, flags=re.IGNORECASE).strip()
+            return re.sub(r"\s+", " ", s).strip()
+
+        def _build_bible_alias_groups(bible: Any) -> Tuple[Dict[str, str], Dict[str, Set[str]]]:
+            tok_to_canon: Dict[str, str] = {}
+            canon_aliases: Dict[str, Set[str]] = {}
+            if bible is None:
+                return tok_to_canon, canon_aliases
+            chars_src = None
+            if hasattr(bible, "characters") and isinstance(bible.characters, dict):
+                chars_src = bible.characters
+            elif hasattr(bible, "data") and isinstance(bible.data, dict) and isinstance(bible.data.get("characters"), dict):
+                chars_src = bible.data["characters"]
+            if not chars_src:
+                return tok_to_canon, canon_aliases
+            ambig: Set[str] = set()
+            for ck, cv in chars_src.items():
+                if not ck or "->" in str(ck):
+                    continue
+                c_clean = _clean_actor_lookup(str(ck)).lower()
+                if not c_clean:
+                    continue
+                al_set: Set[str] = {c_clean}
+                if isinstance(cv, dict):
+                    for al in (cv.get("aliases") or []):
+                        al_c = _clean_actor_lookup(str(al)).lower()
+                        if al_c:
+                            al_set.add(al_c)
+                canon_aliases[c_clean] = al_set
+                for al_c in al_set:
+                    prev = tok_to_canon.get(al_c)
+                    if prev is not None and prev != c_clean:
+                        ambig.add(al_c)
+                    else:
+                        tok_to_canon[al_c] = c_clean
+            for a in ambig:
+                tok_to_canon.pop(a, None)
+            return tok_to_canon, canon_aliases
+
+        def _dossier_field(obj: Any, key: str) -> str:
+            if isinstance(obj, dict):
+                return str(obj.get(key) or "")
+            return str(getattr(obj, key, "") or "")
+
+        spk_clean_lk = _clean_actor_lookup(speaker_name).lower()
+        tok_to_canon, canon_aliases = _build_bible_alias_groups(series_bible)
+        spk_alias_set: Set[str] = {spk_clean_lk} if spk_clean_lk else set()
+        if speaker_name and str(speaker_name).strip():
+            spk_alias_set.add(str(speaker_name).strip().lower())
+        if spk_clean_lk in tok_to_canon:
+            c_key = tok_to_canon[spk_clean_lk]
+            spk_alias_set.update(canon_aliases.get(c_key, set()))
+
         dossiers = kwargs.get("character_dossiers")
         if not character_dossier and dossiers and isinstance(dossiers, list):
+            # 1) Exact normalized match
             for d in dossiers:
-                d_name = getattr(d, "name", None) or (d.get("name") if isinstance(d, dict) else None)
-                if d_name and speaker_name and str(d_name).lower() == str(speaker_name).lower():
+                d_name_raw = _dossier_field(d, "name")
+                d_clean = _clean_actor_lookup(d_name_raw).lower()
+                if d_clean and spk_clean_lk and (d_clean == spk_clean_lk or d_name_raw.strip().lower() == str(speaker_name or "").strip().lower()):
                     character_dossier = d
                     break
-            if not character_dossier and len(dossiers) == 1:
+            # 2) SeriesBible alias-set equivalence
+            if not character_dossier and spk_alias_set:
+                for d in dossiers:
+                    d_clean = _clean_actor_lookup(_dossier_field(d, "name")).lower()
+                    if not d_clean:
+                        continue
+                    d_aliases = {d_clean}
+                    if d_clean in tok_to_canon:
+                        d_aliases.update(canon_aliases.get(tok_to_canon[d_clean], set()))
+                    if d_aliases & spk_alias_set:
+                        character_dossier = d
+                        break
+            # 3) Unique full-name token match (no other dossier shares the token)
+            if not character_dossier and spk_clean_lk and " " not in spk_clean_lk and len(spk_clean_lk) >= 2:
+                token_hits = []
+                for d in dossiers:
+                    d_clean = _clean_actor_lookup(_dossier_field(d, "name")).lower()
+                    d_tokens = [t for t in re.split(r"[\s_\-]+", d_clean) if t]
+                    if spk_clean_lk in d_tokens:
+                        token_hits.append(d)
+                if len(token_hits) == 1:
+                    character_dossier = token_hits[0]
+            if not character_dossier and len(dossiers) == 1 and not spk_clean_lk:
                 character_dossier = dossiers[0]
 
         reg_dict = kwargs.get("character_registry")
         if not character_registry_entry and reg_dict and isinstance(reg_dict, dict) and speaker_name:
-            character_registry_entry = reg_dict.get(speaker_name)
+            if speaker_name in reg_dict:
+                character_registry_entry = reg_dict.get(speaker_name)
+            else:
+                for rk, rv in reg_dict.items():
+                    if "->" in str(rk):
+                        continue
+                    rk_clean = _clean_actor_lookup(str(rk)).lower()
+                    if rk_clean and rk_clean in spk_alias_set:
+                        character_registry_entry = rv
+                        break
+                if not character_registry_entry and spk_clean_lk and " " not in spk_clean_lk and len(spk_clean_lk) >= 2:
+                    rk_hits = []
+                    for rk, rv in reg_dict.items():
+                        if "->" in str(rk):
+                            continue
+                        rk_tokens = [t for t in re.split(r"[\s_\-]+", _clean_actor_lookup(str(rk)).lower()) if t]
+                        if spk_clean_lk in rk_tokens:
+                            rk_hits.append(rv)
+                    if len(rk_hits) == 1:
+                        character_registry_entry = rk_hits[0]
 
         spk_gender = None
         spk_age_class = None
@@ -918,9 +1017,10 @@ class WhisperDisambiguator:
                 spk_dialect = getattr(character_dossier, "dialect_category", "") or ""
                 spk_desc = getattr(character_dossier, "age_and_role", "") or ""
 
-        if not spk_gender and character_registry_entry:
+        if character_registry_entry:
             if isinstance(character_registry_entry, dict):
-                spk_gender = character_registry_entry.get("gender")
+                if not spk_gender:
+                    spk_gender = character_registry_entry.get("gender")
                 spk_age_class = spk_age_class or character_registry_entry.get("age_class")
                 spk_desc = spk_desc or character_registry_entry.get("description", "")
                 spk_speech_style = spk_speech_style or character_registry_entry.get("speech_style_pl", "")
@@ -928,19 +1028,35 @@ class WhisperDisambiguator:
             else:
                 spk_desc = spk_desc or str(character_registry_entry)
 
-        if not spk_gender and series_bible and speaker_name:
+        if (not spk_gender or str(spk_gender).upper() in ("UNKNOWN", "NONE", "")) and series_bible and speaker_name:
             if hasattr(series_bible, "get_character_gender"):
                 spk_gender = series_bible.get_character_gender(speaker_name)
+                if (not spk_gender or str(spk_gender).upper() in ("UNKNOWN", "NONE", "")) and spk_clean_lk and spk_clean_lk != speaker_name.lower():
+                    spk_gender = series_bible.get_character_gender(_clean_actor_lookup(speaker_name))
             if hasattr(series_bible, "get_character_age_class") and not spk_age_class:
                 spk_age_class = series_bible.get_character_age_class(speaker_name)
 
         gen_norm = str(spk_gender or "").upper()
-        is_male = gen_norm in ("MALE", "MASCULINE") or any(w in spk_desc.lower() for w in ["mężczyzna", "chłopak", "boy", "male"])
-        is_female = gen_norm in ("FEMALE", "FEMININE") or any(w in spk_desc.lower() for w in ["kobieta", "dziewczyna", "girl", "female"])
+        spk_desc_low = str(spk_desc or "").lower()
+        if gen_norm in ("MALE", "MASCULINE"):
+            is_male, is_female = True, False
+        elif gen_norm in ("FEMALE", "FEMININE"):
+            is_male, is_female = False, True
+        else:
+            is_male = bool(re.search(r"\b(?:mężczyzna|mezczyzna|chłopak|chlopak|boy|male)\b", spk_desc_low))
+            is_female = bool(re.search(r"\b(?:kobieta|dziewczyna|girl|female)\b", spk_desc_low))
+            if is_male and is_female:
+                is_male, is_female = False, False
         age_str = str(spk_age_class or "").upper()
-        is_elderly = "ELDERLY" in age_str or any(w in spk_desc.lower() for w in ["staruszek", "starzec", "senior", "elderly"])
+        is_elderly = "ELDERLY" in age_str or any(w in spk_desc_low for w in ["staruszek", "starzec", "senior", "elderly"])
 
-        # Standard 15.0b-3 (RC-OFF-4): Disjoint genre/era & character-profile consistency matrix
+        # Standard 15.1 (DOM-1, STEP 0): Hard gender compatibility barrier BEFORE all other rules
+        if is_female and any(k in reg_low for k in ("rodzaj męski", "rodzaj meski", "chłopięcy", "chlopiecy", "młodzieńczy / chłopięcy", "mlodzienczy / chlopiecy")):
+            return None
+        if is_male and any(k in reg_low for k in ("rodzaj żeński", "rodzaj zenski", "dziewczęcy", "dziewczecy", "wojowniczki", "damy", "ojou-sama", "arystokratyczny / ojou")):
+            return None
+
+        # Standard 15.0b-3 (RC-OFF-4) / 15.1 (DOM-1): Disjoint genre/era & character-profile consistency matrix
         combined_style_notes = f"{spk_speech_style} {spk_dialect} {spk_desc}".lower()
         era_context_str = f"{setting_era or ''} {combined_style_notes}".lower()
         is_hist_court_or_fantasy = bool(
@@ -971,10 +1087,33 @@ class WhisperDisambiguator:
             if is_elderly or "SENIOR" in age_str:
                 return None
 
-        # 2. Szorstki żołnierski / Bojowy
+        # 1b. Stylizowany rejestr wojowniczki (-aru/-yaru): strictly female + explicit profile or JP marker
+        if "wojowniczki" in reg_low or "-aru/-yaru" in reg_low:
+            if not is_female:
+                return None
+            has_war_idiolect_prof = bool(
+                re.search(
+                    r"(?:-aru|-yaru|idiolekt|wojownicz|ekspresyjn\w*\s+styliz|archaizow\w*\s+końcówk|potoczyst\w*\s+składni)",
+                    combined_style_notes,
+                    re.IGNORECASE,
+                )
+            )
+            has_war_idiolect_jp = bool(
+                re.search(
+                    r"(?:頼んでるある|はずある|だけある|ことある|何やるか|いいやる|いけなやる|ないやるね|なおらないやる|"
+                    r"(?:だ|です|する|ない|る)(?:ある|アル)(?:[。！？!\?\s]|$))",
+                    audio_jp or "",
+                )
+            )
+            if not (has_war_idiolect_prof or has_war_idiolect_jp):
+                return None
+
+        # 2. Szorstki żołnierski / Bojowy (opt-in in non-combat contexts)
         if any(k in reg_low for k in ["żołnierski", "zolnierski", "bojowy", "szorstki"]):
             is_courtly_or_high = any(w in combined_style_notes for w in [
-                "dworski", "arystokrat", "wysoki", "formaln", "urzędow", "szlacheck", "eleganck", "noble", "court", "formal"
+                "dworski", "arystokrat", "wysoki", "formaln", "urzędow", "szlacheck", "eleganck",
+                "noble", "court", "formal", "cywil", "służ", "sluz", "eunuch", "cesarz", "król", "krol",
+                "książ", "ksiaz", "małżonk", "malzonk", "władc", "wladc", "uczni", "uczen", "nauczyciel",
             ])
             has_battle_cry = any(w in str(prosody_tags).lower() for w in [
                 "krzyk bojowy", "silne wzburzenie", "wzburzenie emocjonalne", "krzyk", "shout", "battle cry", "high arousal"
@@ -982,16 +1121,18 @@ class WhisperDisambiguator:
             has_military_or_delinquent_profile = bool(
                 re.search(
                     r"(?:żołnier|zolnier|wojsk|wojown|najemni|delinkw|gang|yakuza|szorstk|bojow|"
-                    r"soldier|fighter|delinquent|rough)",
+                    r"rycerz|gladiator|bandyt|pirat|ochroniarz|soldier|warrior|mercenary|knight|"
+                    r"fighter|delinquent|rough)",
                     combined_style_notes,
                     re.IGNORECASE,
                 )
             )
-            if is_courtly_or_high and not has_battle_cry:
-                return None
-            if is_modern_school_or_sol and not has_military_or_delinquent_profile and not has_battle_cry:
-                return None
-            if is_female and not any(w in combined_style_notes for w in ["żołnier", "wojownicz", "szorstk", "chłopczyc", "delinkwent", "tomboy", "rough"]) and not has_battle_cry:
+            if not has_battle_cry and not has_military_or_delinquent_profile:
+                if is_courtly_or_high or is_modern_school_or_sol or is_hist_court_or_fantasy:
+                    return None
+                if is_female:
+                    return None
+            if is_female and not any(w in combined_style_notes for w in ["żołnier", "wojownicz", "szorstk", "chłopczyc", "delinkwent", "tomboy", "rough", "soldier", "warrior"]) and not has_battle_cry:
                 return None
 
         # 3. Feudalny poddańczy / Wasal
@@ -1042,15 +1183,23 @@ class WhisperDisambiguator:
             if not (has_aristocratic_profile or (is_hist_court_or_fantasy and is_female and not has_street_or_vulgar)):
                 return None
 
-        # 4. Rejestr gwarowy południowy / zachodni
-        if re.search(r"gwarowy\s*(południowy|poludniowy|zachodni)", reg_low):
-            dialect_cat_low = str(spk_dialect or "").lower()
-            has_standard_polish = any(w in dialect_cat_low for w in [
-                "standardowa polszczyzna literacka", "polszczyzna literacka", "archaizowana polszczyzna dworska", "polszczyzna dworska"
-            ])
-            audio_jp_low = (audio_jp or "").lower()
-            has_idiolect = any(k in audio_jp_low for k in ["douja", "noja", "どうじゃ", "のじゃ"]) or any(w in dialect_cat_low for w in ["południow", "zachodni", "kansai"])
-            if has_standard_polish and not has_idiolect:
+        # 4. Wszystkie 7 rejestrów gwarowych / półświatka (Standard 15.1 DOM-1: bezpieczny opt-in)
+        if re.search(r"gwarowy|półświatka|polswiatka", reg_low):
+            dialect_cat_low = str(spk_dialect or "").strip().lower()
+            is_no_dialect = (not dialect_cat_low) or any(w in dialect_cat_low for w in (
+                "brak", "none", "standard", "polszczyzna literacka", "dworska"
+            ))
+            audio_jp_raw = audio_jp or ""
+            audio_jp_low = audio_jp_raw.lower()
+            strong_dialect_markers_jp = (
+                "ほんま", "あかん", "ばってん", "めんそーれ", "なんくるないさ",
+                "でごわす", "おいでやす", "じゃけん", "たいぎい", "なまら",
+                "しばれる", "したっけ", "だっちゃ", "どうじゃ", "のじゃ",
+            )
+            has_strong_marker = any(m in audio_jp_raw for m in strong_dialect_markers_jp) or any(
+                m in audio_jp_low for m in ("douja", "noja")
+            )
+            if is_no_dialect and not has_strong_marker:
                 return None
 
         return reg_str
