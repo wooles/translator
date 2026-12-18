@@ -4934,21 +4934,36 @@ def _has_full_outer_balanced_parens(txt: str) -> bool:
     return depth == 0
 
 
+def _has_full_outer_balanced_brackets(txt: str) -> bool:
+    """Returns True if txt is wrapped in one balanced [...] pair spanning the whole string."""
+    if not txt or len(txt) < 2 or not (txt.startswith("[") and txt.endswith("]")):
+        return False
+    depth = 0
+    for idx_c, ch in enumerate(txt):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0 and idx_c < len(txt) - 1:
+                return False
+            if depth < 0:
+                return False
+    return depth == 0
+
+
 def _strip_spurious_positioned_sign_parens(pl_text: str, orig_en: str, ts_prefix: str) -> str:
     """
-    Strips one outer balanced (...) wrapper accidentally added around positioned (\\pos/\\move)
-    on-screen signs when the original English sign was not wrapped in outer parentheses.
+    Strips one outer balanced (...) or [...] wrapper accidentally added around positioned (\\pos/\\move)
+    on-screen signs when the original English sign was not wrapped in that outer wrapper.
     """
     if not pl_text or not isinstance(pl_text, str):
         return pl_text
     prefix_str = re.sub(r"^(?:\{\s*\})+", "", str(ts_prefix or ""))
     if is_ass_vector_drawing(prefix_str) or is_ass_vector_drawing(pl_text) or is_ass_vector_drawing(orig_en):
         return pl_text
-    if not re.search(r"\\(?:pos|move)\s*\(", prefix_str):
+    if not (re.search(r"\\(?:pos|move)\s*\(", prefix_str) or re.search(r"\\(?:pos|move)\s*\(", pl_text)):
         return pl_text
     en_plain = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
-    if _has_full_outer_balanced_parens(en_plain):
-        return pl_text
     m_lead = re.match(r"^((?:\{[^}]*\}|\s)*)", pl_text)
     lead_tags = m_lead.group(1) if m_lead else ""
     rest = pl_text[len(lead_tags):]
@@ -4956,8 +4971,12 @@ def _strip_spurious_positioned_sign_parens(pl_text: str, orig_en: str, ts_prefix
     tail_tags = m_tail.group(1) if m_tail else ""
     core = rest[:len(rest) - len(tail_tags)] if tail_tags else rest
     core_s = core.strip()
-    if _has_full_outer_balanced_parens(core_s):
+    if _has_full_outer_balanced_parens(core_s) and not _has_full_outer_balanced_parens(en_plain):
         inner = core_s[1:-1].strip()
+        return f"{lead_tags}{inner}{tail_tags}"
+    m_brk = re.fullmatch(r"\[([^\[\]]+)\]", core_s)
+    if m_brk and not _has_full_outer_balanced_brackets(en_plain):
+        inner = m_brk.group(1).strip()
         return f"{lead_tags}{inner}{tail_tags}"
     return pl_text
 

@@ -634,3 +634,379 @@ def test_15_0_gemini_helium_resolver_pricing_and_e1_gate(tmp_path: Path):
     assert e1_res["status"] == "RED"
     assert any(f.get("code") == "FLASH_FALLBACK" for f in e1_res.get("red_flags", []))
 
+
+@pytest.mark.unit
+def test_15_0a_f2_exception_preserves_f1_translations_zero_loss():
+    import re
+    from types import SimpleNamespace
+    from avt_linter import AVTLinter
+    from rules import get_focused_rules_for_batch
+    from translator import (
+        ContextCacheDiscountError,
+        MultimodalTranslator,
+        _prepare_long_sign_f2_items,
+        _sanitize_items_for_focused_rules,
+    )
+    from verifier import DialogueVerifier
+
+    # 1. Long sign with duration_s=None after _prepare_long_sign_f2_items must NOT crash get_focused_rules_for_batch
+    long_sign_item = {
+        "id": 1,
+        "orig_idx": 10,
+        "en": "When you stare long enough at a quiet harbor, the harbor eventually stares right back.",
+        "pl": "Kiedy długo wpatrujesz się w cichy port, port w końcu zaczyna patrzeć prosto na ciebie.",
+        "is_sign": True,
+        "duration_s": 2.4,
+        "cps": 35.0,
+    }
+    prepared = _prepare_long_sign_f2_items([long_sign_item])
+    assert prepared[0]["duration_s"] is None  # Contract preserved for test_b1_5
+    sanitized_for_rules = _sanitize_items_for_focused_rules(prepared)
+    rules_out = get_focused_rules_for_batch(sanitized_for_rules, max_rules=3)
+    assert isinstance(rules_out, str)
+
+    # 2. DialogueVerifier aborts immediately on local programming errors (TypeError/KeyError) without 25x retry spin-lock
+    call_counter = {"count": 0}
+
+    class _ExplodingClient:
+        class _Models:
+            @staticmethod
+            def generate_content(**kwargs):
+                call_counter["count"] += 1
+                raise TypeError("simulated local programming bug")
+
+        models = _Models()
+
+    dv = DialogueVerifier.__new__(DialogueVerifier)
+    dv.client = _ExplodingClient()
+    dv.client_pool = None
+    dv.model = "gemini-4-helium"
+    dv.thinking_budget = 0
+    dv.system_prompt = "sys"
+    dv._episode_knowledge_cached = False
+    dv._thread_local = SimpleNamespace()
+    with pytest.raises(TypeError, match="simulated local programming bug"):
+        dv.verify_batch(
+            batch_items=[
+                {
+                    "id": 1,
+                    "en": "Notice board at the main hall entrance for all visiting scholars.",
+                    "pl": "Tablica ogłoszeń przy wejściu do głównej sali dla wszystkich gości.",
+                    "is_sign": True,
+                    # Intentionally omit visual_type and set duration_s=None to verify prompt builder resilience
+                    "duration_s": None,
+                }
+            ]
+        )
+    assert call_counter["count"] == 1
+
+    # 3. _process_phase2_only preserves 100% of completed F1 translations when verify_batch throws non-fatal error
+    recorded_events = []
+
+    class _FakeRecorder:
+        def record_event(self, stage, payload, batch_id=None, line_id=None, message=""):
+            recorded_events.append((stage, payload, batch_id, message))
+
+        def log_line_evolution(self, **kwargs):
+            pass
+
+    class _BrokenVerifier:
+        model = "gemini-4-helium"
+        system_prompt = "lean"
+        thinking_budget = 0
+        last_prompt = ""
+        _thread_local = SimpleNamespace(last_batch_token_usage={})
+
+        def __init__(self, exc_to_raise):
+            self.exc_to_raise = exc_to_raise
+
+        def verify_batch(self, **kwargs):
+            raise self.exc_to_raise
+
+    ev_sign = pysubs2.SSAEvent(start=1000, end=4500, style="Default", name="text", text=long_sign_item["en"])
+    ev_dlg = pysubs2.SSAEvent(start=5000, end=7000, style="Default", name="Aurelian", text="Let's head inside now.")
+
+    tr = MultimodalTranslator.__new__(MultimodalTranslator)
+    tr.enable_verifier = True
+    tr.verifier = _BrokenVerifier(RuntimeError("transient verifier failure"))
+    tr.model = "gemini-4-helium"
+    tr.model_phase2 = "gemini-4-helium"
+    tr.concurrent_batches = 1
+    tr.keep_honorifics = False
+    tr.character_registry = {}
+    tr.series_bible = None
+    tr.linter = AVTLinter()
+    tr.flight_recorder = _FakeRecorder()
+    tr._enter_f2_retry_observer = lambda _idx: (None, None)
+    tr._exit_f2_retry_observer = lambda _p, _t: None
+    tr._audit_batch_context_cache = lambda **kwargs: None
+
+    pass1_items = [
+        {
+            "id": 1,
+            "orig_idx": 10,
+            "en": long_sign_item["en"],
+            "pl": long_sign_item["pl"],
+            "is_sign": True,
+            "visual_type": "Napis",
+            "duration_s": 3.5,
+            "start_ms": 1000,
+            "end_ms": 4500,
+            "style": "Default",
+            "event": ev_sign,
+        },
+        {
+            "id": 2,
+            "orig_idx": 11,
+            "en": "Let's head inside now.",
+            "pl": "Chodźmy teraz do środka.",
+            "is_sign": False,
+            "duration_s": 2.0,
+            "start_ms": 5000,
+            "end_ms": 7000,
+            "style": "Default",
+            "speaker": "Aurelian",
+            "speaker_name": "Aurelian",
+            "event": ev_dlg,
+        },
+    ]
+    phase1_data = {
+        "b_idx": 3,
+        "pass1_items": pass1_items,
+        "untranslated_in_batch": [(10, ev_sign, ev_sign.text, ""), (11, ev_dlg, ev_dlg.text, "")],
+        "total_batches": 6,
+        "total_lines": 100,
+    }
+    _b_idx, batch_res, _batch_regs, _refined_out, _p1_out, _scene_d, _cot = tr._process_phase2_only(phase1_data)
+    assert re.sub(r"\s+", " ", batch_res[10].replace(r"\N", " ").replace("\n", " ")).strip() == long_sign_item["pl"]
+    assert batch_res[11] == "Chodźmy teraz do środka."
+    assert any(st == "phase2_error" and pl.get("fallback") == "f1_preserved" for st, pl, _, _ in recorded_events)
+
+    # 4. Consolidated F2 path also falls back cleanly to {} (preserving F1) on non-fatal error
+    cons_mapped = tr._execute_consolidated_phase2_group(
+        {
+            "consolidated_idx": 0,
+            "verifier_items": list(pass1_items),
+            "id_map": {1: (3, 1), 2: (3, 2)},
+        }
+    )
+    assert cons_mapped == {}
+
+    # 5. Hard governance/billing errors MUST still propagate (never swallowed)
+    tr.verifier = _BrokenVerifier(ContextCacheDiscountError("cache halt"))
+    with pytest.raises(ContextCacheDiscountError):
+        tr._process_phase2_only(phase1_data)
+
+    tr.verifier = _BrokenVerifier(RuntimeError("Your prepayment credits are depleted."))
+    with pytest.raises(RuntimeError, match="prepayment"):
+        tr._process_phase2_only(phase1_data)
+
+
+@pytest.mark.unit
+def test_15_0a_linter_preserves_vector_clip_and_strips_positioned_sign_brackets():
+    from avt_linter import EpisodeQualityGate
+    from translator import _strip_spurious_positioned_sign_parens
+
+    vec_clip_line = r"{\pos(420,180)\clip(m 549 17 l 540 168 358 185 336 17)\fnArial Black}Tablica ogłoszeń"
+    linted = EpisodeQualityGate.normalize_ass_tags_and_sign_layout(vec_clip_line, is_sign=True)
+    assert r"\clip(m 549 17 l 540 168 358 185 336 17)" in linted
+    assert r"\fnArial Black" in linted
+    assert r"\pos(420,180)" in linted
+
+    iclip_t_line = r"{\iclip(2, m 10 10 l 20 20 30 10)\t(0, 400, \fscx120)}Komunikat"
+    linted_it = EpisodeQualityGate.normalize_ass_tags_and_sign_layout(iclip_t_line, is_sign=True)
+    assert r"\iclip(2, m 10 10 l 20 20 30 10)" in linted_it
+    assert r"\t(0, 400," in linted_it
+
+    # Invalid template pseudotags with spaces must STILL be removed
+    pseudo_line = r"{BLUE TEXT HEADER}Ogłoszenie"
+    linted_pseudo = EpisodeQualityGate.normalize_ass_tags_and_sign_layout(pseudo_line, is_sign=True)
+    assert "BLUE TEXT HEADER" not in linted_pseudo
+    assert "Ogłoszenie" in linted_pseudo
+
+    # Spurious outer [...] on positioned (\pos/\move) sign stripped when EN has no [...]
+    assert (
+        _strip_spurious_positioned_sign_parens(
+            r"[Rozkład jazdy pociągów]",
+            orig_en="Train Departure Schedule",
+            ts_prefix=r"{\pos(300,120)\clip(m 0 0 l 100 0 100 50 0 50)}",
+        )
+        == "Rozkład jazdy pociągów"
+    )
+    assert (
+        _strip_spurious_positioned_sign_parens(
+            r"{\move(10,20,30,40)}[Strefa zamknięta]",
+            orig_en="Restricted Zone",
+            ts_prefix="",
+        )
+        == r"{\move(10,20,30,40)}Strefa zamknięta"
+    )
+    # Preserved when EN itself is wrapped in [...]
+    assert (
+        _strip_spurious_positioned_sign_parens(
+            r"[Uwaga techniczna]",
+            orig_en="[Technical Notice]",
+            ts_prefix=r"{\pos(300,120)}",
+        )
+        == "[Uwaga techniczna]"
+    )
+    # Preserved when sign is NOT positioned (\pos/\move absent)
+    assert (
+        _strip_spurious_positioned_sign_parens(
+            r"[Szyld bez pozycji]",
+            orig_en="Unpositioned Sign",
+            ts_prefix=r"{\an8}",
+        )
+        == "[Szyld bez pozycji]"
+    )
+    # Preserved for multiple separate bracket groups
+    assert (
+        _strip_spurious_positioned_sign_parens(
+            r"[A] [B]",
+            orig_en="A B",
+            ts_prefix=r"{\pos(300,120)}",
+        )
+        == "[A] [B]"
+    )
+
+
+@pytest.mark.unit
+def test_15_0a_e1_gate_catches_untranslated_long_sign(tmp_path: Path):
+    import audit_e1_gate as e1_gate
+
+    en_subs = pysubs2.SSAFile()
+    en_subs.events = [
+        pysubs2.SSAEvent(
+            start=1000,
+            end=5000,
+            style="Signs",
+            name="text",
+            text=r"When You Stare into a Quiet Harbor,\Nthe Quiet Harbor Stares Back into You",
+        ),
+        pysubs2.SSAEvent(
+            start=6000,
+            end=9000,
+            style="Signs",
+            name="text",
+            text="Annual Autumn Exhibition at the Municipal Hall",
+        ),
+        pysubs2.SSAEvent(
+            start=10000,
+            end=12000,
+            style="Signs",
+            name="text",
+            text="EXIT DOOR",
+        ),
+        pysubs2.SSAEvent(
+            start=13000,
+            end=16000,
+            style="OP",
+            name="OP Lyrics",
+            text="Running through the open sky until the morning comes",
+        ),
+        pysubs2.SSAEvent(
+            start=17000,
+            end=20000,
+            style="Credits",
+            name="Credits",
+            text="Director of Photography and Sound Design Studio",
+        ),
+    ]
+
+    pl_subs = pysubs2.SSAFile()
+    pl_subs.events = [
+        # Untranslated long English sign (spaces vs \N) -> MUST trigger RED UNTRANSLATED_SIGN
+        pysubs2.SSAEvent(
+            start=1000,
+            end=5000,
+            style="Signs",
+            name="text",
+            text=r"{\an8}When You Stare into a Quiet Harbor, the Quiet Harbor Stares Back into You",
+        ),
+        # Properly translated Polish sign -> clean
+        pysubs2.SSAEvent(
+            start=6000,
+            end=9000,
+            style="Signs",
+            name="text",
+            text="Doroczna Wystawa Jesienna w Ratuszu Miejskim",
+        ),
+        # Short 2-word sign (< 4 words) -> clean
+        pysubs2.SSAEvent(
+            start=10000,
+            end=12000,
+            style="Signs",
+            name="text",
+            text="EXIT DOOR",
+        ),
+        # OP song line intentionally untouched -> clean
+        pysubs2.SSAEvent(
+            start=13000,
+            end=16000,
+            style="OP",
+            name="OP Lyrics",
+            text="Running through the open sky until the morning comes",
+        ),
+        # Credits/staff line intentionally untouched -> clean
+        pysubs2.SSAEvent(
+            start=17000,
+            end=20000,
+            style="Credits",
+            name="Credits",
+            text="Director of Photography and Sound Design Studio",
+        ),
+    ]
+
+    en_p = tmp_path / "ep_sign.en.ass"
+    pl_p = tmp_path / "ep_sign.ass"
+    ev_p = tmp_path / "ep_sign_events.jsonl"
+    en_subs.save(str(en_p))
+    pl_subs.save(str(pl_p))
+    ev_records = [
+        {"stage": "cli_init", "payload": {"paths": {"subs_file": str(en_p)}, "models": {"f1": "gemini-4-helium"}}},
+        {
+            "stage": "line_evolution",
+            "line_id": 0,
+            "payload": {
+                "line_id": 0,
+                "start_ms": 1000,
+                "is_sign": True,
+                "is_song": False,
+                "en_text": en_subs.events[0].text,
+                "linter_pl": pl_subs.events[0].text,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 1,
+            "payload": {
+                "line_id": 1,
+                "start_ms": 6000,
+                "is_sign": True,
+                "is_song": False,
+                "en_text": en_subs.events[1].text,
+                "linter_pl": pl_subs.events[1].text,
+            },
+        },
+        {
+            "stage": "line_evolution",
+            "line_id": 2,
+            "payload": {
+                "line_id": 2,
+                "start_ms": 10000,
+                "is_sign": True,
+                "is_song": False,
+                "en_text": en_subs.events[2].text,
+                "linter_pl": pl_subs.events[2].text,
+            },
+        },
+    ]
+    ev_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in ev_records) + "\n", encoding="utf-8")
+
+    res = e1_gate.evaluate_episode_e1(ev_p, pl_p, en_p)
+    assert res["status"] == "RED"
+    untr_flags = [f for f in res.get("red_flags", []) if f.get("code") == "UNTRANSLATED_SIGN"]
+    assert len(untr_flags) == 1
+    assert untr_flags[0]["ass_idx"] == 1
+
+

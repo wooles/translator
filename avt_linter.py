@@ -6579,7 +6579,7 @@ class EpisodeQualityGate:
             )
             for rt in raw_tokens:
                 rt_clean = rt.strip()
-                if rt_clean.lower().startswith("fn"):
+                if rt_clean.lower().startswith(("fn", "clip(", "iclip(", "t(")):
                     valid_tokens.append("\\" + rt_clean)
                     continue
                 m_cmd = re.match(r"^([a-zA-Z0-9]+)", rt_clean)
