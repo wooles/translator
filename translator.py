@@ -7515,7 +7515,8 @@ class MultimodalTranslator:
             )
             episode_profile.dramatic_sequences = EpisodeProfiler.reconcile_prepass_with_p0(
                 episode_profile.dramatic_sequences,
-                series_bible=getattr(self, "series_bible", None)
+                series_bible=getattr(self, "series_bible", None),
+                events=[ev for _, ev in norm_entries],
             )
             def _parse_time_range_to_ms(tr_str: str) -> Optional[Tuple[int, int]]:
                 if not tr_str or ("-" not in tr_str and "–" not in tr_str):
@@ -10125,11 +10126,24 @@ class MultimodalTranslator:
                                         lines.append(cp_tag)
                                     matched_cp_tokens_f1.update(cp_all_4 | _tokens_min4(orig_var))
                     if getattr(episode_profile, "danger_lines_prescan", None):
+                        from profiler import is_profiler_gender_alert_contradicting_bible
                         for dl in episode_profile.danger_lines_prescan:
                             if dl.english_phrase and dl.english_phrase.lower() in clean_text.lower():
                                 if matched_cp_tokens_f1 and (_tokens_min4(dl.english_phrase) & matched_cp_tokens_f1):
                                     continue
                                 guide = getattr(dl, "contextual_guidance", "")
+                                if is_profiler_gender_alert_contradicting_bible(
+                                    getattr(dl, "contextual_trap", ""),
+                                    guide,
+                                    character_registry=getattr(self, "character_registry", None),
+                                    series_bible=getattr(self, "series_bible", None),
+                                ):
+                                    logger.warning(
+                                        "[Profiler Guard RC-OFF-1 F1] Pominięto sprzeczny z P0 alert genderowy: %s | %s",
+                                        str(getattr(dl, "contextual_trap", ""))[:120],
+                                        str(guide)[:120],
+                                    )
+                                    continue
                                 lines.append(f"  [TELEMETRIA: pułapka_kontekstowa: {dl.contextual_trap} | wskazówka: {guide}]")
                                 break
                     if getattr(episode_profile, "puns_and_wordplays", None):
@@ -11765,11 +11779,24 @@ class MultimodalTranslator:
                                     notes = f"{notes} {cp_tag}".strip()
                                 matched_cp_tokens_f2.update(cp_all_4 | _tokens_min4(orig_var))
                 if getattr(episode_profile, "danger_lines_prescan", None):
+                    from profiler import is_profiler_gender_alert_contradicting_bible
                     for dl in episode_profile.danger_lines_prescan:
                         if dl.english_phrase and dl.english_phrase.lower() in clean_en.lower():
                             if matched_cp_tokens_f2 and (_tokens_min4(dl.english_phrase) & matched_cp_tokens_f2):
                                 continue
                             guide = getattr(dl, "contextual_guidance", "")
+                            if is_profiler_gender_alert_contradicting_bible(
+                                getattr(dl, "contextual_trap", ""),
+                                guide,
+                                character_registry=getattr(self, "character_registry", None),
+                                series_bible=getattr(self, "series_bible", None),
+                            ):
+                                logger.warning(
+                                    "[Profiler Guard RC-OFF-1 F2] Pominięto sprzeczny z P0 alert genderowy: %s | %s",
+                                    str(getattr(dl, "contextual_trap", ""))[:120],
+                                    str(guide)[:120],
+                                )
+                                continue
                             trap_tag = f"[TELEMETRIA: pułapka_profilera: {dl.contextual_trap} | wskazówka: {guide}]"
                             notes = f"{notes} {trap_tag}".strip()
                             break
@@ -15045,7 +15072,12 @@ class MultimodalTranslator:
         if episode_profile and raw_entries:
             try:
                 from profiler import resolve_profile_alerts_to_events
-                self.profile_line_alerts = resolve_profile_alerts_to_events(episode_profile, raw_entries)
+                self.profile_line_alerts = resolve_profile_alerts_to_events(
+                    episode_profile,
+                    raw_entries,
+                    series_bible=getattr(self, "series_bible", None),
+                    character_registry=getattr(self, "character_registry", None),
+                )
                 if self.profile_line_alerts:
                     print(f"  [Pre-pass Line Resolver]: Dopięto wytyczne Profilera do {len(self.profile_line_alerts)} kwestii na osi czasu.")
             except Exception as e_res:

@@ -795,13 +795,14 @@ class EpisodeProfiler:
         for amb in ambiguous_tokens:
             mention_token_to_canon.pop(amb, None)
 
-        if not mention_token_to_canon:
-            return dramatic_sequences
-
         sorted_tokens = sorted(mention_token_to_canon.keys(), key=len, reverse=True)
-        mention_re = re.compile(
-            r"(?<!\w)(" + "|".join(re.escape(t) for t in sorted_tokens) + r")(?!\w)",
-            re.IGNORECASE,
+        mention_re = (
+            re.compile(
+                r"(?<!\w)(" + "|".join(re.escape(t) for t in sorted_tokens) + r")(?!\w)",
+                re.IGNORECASE,
+            )
+            if sorted_tokens
+            else None
         )
         skip_styles = (
             "sign", "title", "caption", "typeset", "credit", "staff",
@@ -833,10 +834,46 @@ class EpisodeProfiler:
                 return s_v, e_v
             return None
 
+        def _resolve_verified_speaker_entry(actor_name: str) -> Tuple[Optional[str], Optional[str]]:
+            act_s = extract_clean_speaker_name(str(actor_name or "")).strip()
+            if not act_s or is_generic_actor_or_category(act_s):
+                return None, None
+            act_low = act_s.lower()
+            mapped = mention_token_to_canon.get(act_low)
+            if mapped and mapped.lower() in canon_gender:
+                return mapped, canon_gender[mapped.lower()]
+            rec_obj = None
+            if hasattr(series_bible, "resolve_character_record"):
+                rec_obj = series_bible.resolve_character_record(act_s)
+            if rec_obj is None and hasattr(series_bible, "get_character"):
+                rec_obj = series_bible.get_character(act_s)
+            if rec_obj is None and isinstance(chars_map, dict):
+                rec_obj = chars_map.get(act_s) or next(
+                    (v for k, v in chars_map.items() if str(k).strip().lower() == act_low),
+                    None,
+                )
+            if rec_obj is None:
+                return None, None
+            g_v = str((rec_obj.get("gender") if isinstance(rec_obj, dict) else getattr(rec_obj, "gender", None)) or "").strip().upper()
+            if g_v not in ("MALE", "FEMALE"):
+                return None, None
+            has_v_rec = bool(rec_obj.get("has_verified_gender", False) if isinstance(rec_obj, dict) else getattr(rec_obj, "has_verified_gender", False))
+            prio_rec = str((rec_obj.get("priority") if isinstance(rec_obj, dict) else getattr(rec_obj, "priority", "")) or "").strip().upper()
+            try:
+                conf_rec = float((rec_obj.get("confidence", 0.0) if isinstance(rec_obj, dict) else getattr(rec_obj, "confidence", 0.0)) or 0.0)
+            except (TypeError, ValueError):
+                conf_rec = 0.0
+            if not (has_v_rec or prio_rec in ("P0", "P1") or conf_rec >= 0.90):
+                return None, None
+            canon_n = str((rec_obj.get("name") if isinstance(rec_obj, dict) else getattr(rec_obj, "name", None)) or act_s).strip() or act_s
+            return canon_n, g_v
+
         parsed_events: List[Tuple[int, int, str, str, bool]] = []
         for item in events:
             ev = item[1] if isinstance(item, (tuple, list)) and len(item) >= 2 else item
             if ev is None or getattr(ev, "is_comment", False):
+                continue
+            if getattr(ev, "is_sign", False) or getattr(ev, "is_song", False):
                 continue
             st_low = str(getattr(ev, "style", "") or "").strip().lower()
             if any(k in st_low for k in skip_styles) or st_low in ("op", "ed"):
@@ -893,6 +930,9 @@ class EpisodeProfiler:
             vocal_in_window: Set[str] = set()
             mentioned_canons: List[str] = []
             seen_mentioned: Set[str] = set()
+            window_verified_male_speakers: List[str] = []
+            window_verified_female_speakers: List[str] = []
+            seen_win_spks: Set[str] = set()
 
             for ev_s, ev_e, clean_act, clean_en, is_mono in parsed_events:
                 if (not is_mono) and clean_act and (ev_e >= seq_s - grace_ms) and (ev_s <= seq_e):
@@ -903,14 +943,20 @@ class EpisodeProfiler:
                         vocal_in_window.update(canon_aliases_lower.get(mapped_act.lower(), set()))
 
                 if seq_s <= ev_s <= seq_e:
-                    for m_tok in mention_re.finditer(clean_en):
-                        canon_hit = mention_token_to_canon.get(m_tok.group(1).lower())
-                        if canon_hit and canon_hit.lower() not in seen_mentioned:
-                            seen_mentioned.add(canon_hit.lower())
-                            mentioned_canons.append(canon_hit)
-
-            if not mentioned_canons:
-                continue
+                    if clean_act:
+                        spk_canon, spk_g = _resolve_verified_speaker_entry(clean_act)
+                        if spk_canon and spk_g in ("MALE", "FEMALE") and spk_canon.lower() not in seen_win_spks:
+                            seen_win_spks.add(spk_canon.lower())
+                            if spk_g == "MALE":
+                                window_verified_male_speakers.append(spk_canon)
+                            else:
+                                window_verified_female_speakers.append(spk_canon)
+                    if mention_re is not None:
+                        for m_tok in mention_re.finditer(clean_en):
+                            canon_hit = mention_token_to_canon.get(m_tok.group(1).lower())
+                            if canon_hit and canon_hit.lower() not in seen_mentioned:
+                                seen_mentioned.add(canon_hit.lower())
+                                mentioned_canons.append(canon_hit)
 
             seq_is_fem_only = bool(
                 seq.get("female_only_scene", False)
@@ -922,7 +968,38 @@ class EpisodeProfiler:
                 if isinstance(seq, dict)
                 else getattr(seq, "male_only_scene", False)
             )
+
+            # Standard 15.0b-1 (RC-OFF-2): Validate female_only_scene / male_only_scene against actual dialogue speakers in [seq_s, seq_e]
             added_any = False
+            if window_verified_male_speakers:
+                if seq_is_fem_only:
+                    seq_is_fem_only = False
+                    if isinstance(seq, dict):
+                        seq["female_only_scene"] = False
+                    else:
+                        setattr(seq, "female_only_scene", False)
+                for m_spk in window_verified_male_speakers:
+                    m_low = m_spk.lower()
+                    m_aliases = canon_aliases_lower.get(m_low, {m_low})
+                    if not (present_lower & m_aliases):
+                        chars_present.append(m_spk)
+                        present_lower.update(m_aliases)
+                        added_any = True
+            if window_verified_female_speakers:
+                if seq_is_male_only:
+                    seq_is_male_only = False
+                    if isinstance(seq, dict):
+                        seq["male_only_scene"] = False
+                    else:
+                        setattr(seq, "male_only_scene", False)
+                for f_spk in window_verified_female_speakers:
+                    f_low = f_spk.lower()
+                    f_aliases = canon_aliases_lower.get(f_low, {f_low})
+                    if not (present_lower & f_aliases):
+                        chars_present.append(f_spk)
+                        present_lower.update(f_aliases)
+                        added_any = True
+
             for canon_hit in mentioned_canons:
                 c_low = canon_hit.lower()
                 c_aliases = canon_aliases_lower.get(c_low, {c_low})
@@ -950,7 +1027,8 @@ class EpisodeProfiler:
     @staticmethod
     def reconcile_prepass_with_p0(
         dramatic_sequences: List[Any],
-        series_bible: Optional[Any] = None
+        series_bible: Optional[Any] = None,
+        events: Optional[List[Any]] = None,
     ) -> List[Any]:
         """
         Uzgadnia statystyki obsady sekwencji dramaturgicznych pre-passu z rekordami P0 z SeriesBible (Operacja 2B.9, R3.2):
@@ -958,10 +1036,84 @@ class EpisodeProfiler:
         - Nadrzędny priorytet: p0_gender z SeriesBible (has_verified_gender: true lub priority P0/P1) ma pierwszeństwo
           wobec estymacji akustycznej F0.
         - Estymacja F0 służy wyłącznie jako fallback dla postaci spoza P0 (gender UNKNOWN / brak w SeriesBible).
-        - Wymusza spójne flagi female_only_scene / male_only_scene.
+        - Wymusza spójne flagi female_only_scene / male_only_scene oraz (RC-OFF-2) weryfikuje je względem rzeczywistych
+          mówców dialogowych występujących w oknie czasowym sekwencji.
         """
         if not dramatic_sequences or not series_bible:
             return dramatic_sequences or []
+
+        from series_memory import extract_clean_speaker_name, is_generic_actor_or_category
+
+        def _parse_seq_window_ms(tr_str: str) -> Optional[Tuple[int, int]]:
+            if not tr_str or ("-" not in tr_str and "–" not in tr_str):
+                return None
+            parts = re.split(r"[-–]", tr_str)
+            if len(parts) != 2:
+                return None
+            def _to_ms(tp: str) -> Optional[int]:
+                sp = tp.strip().split(":")
+                try:
+                    if len(sp) == 2:
+                        return int(float(sp[0])) * 60000 + int(float(sp[1])) * 1000
+                    if len(sp) == 3:
+                        return int(float(sp[0])) * 3600000 + int(float(sp[1])) * 60000 + int(float(sp[2])) * 1000
+                except (TypeError, ValueError):
+                    return None
+                return None
+            s_v = _to_ms(parts[0])
+            e_v = _to_ms(parts[1])
+            return (s_v, e_v) if (s_v is not None and e_v is not None and e_v >= s_v) else None
+
+        def _lookup_verified_p0_gender(name_str: str) -> Optional[str]:
+            ch_clean = extract_clean_speaker_name(str(name_str or "")).strip()
+            if not ch_clean or is_generic_actor_or_category(ch_clean):
+                return None
+            ch_entry = None
+            if hasattr(series_bible, "get_character"):
+                ch_entry = series_bible.get_character(ch_clean)
+            if ch_entry is None and hasattr(series_bible, "resolve_character_record"):
+                ch_entry = series_bible.resolve_character_record(ch_clean)
+            if ch_entry is None and hasattr(series_bible, "characters") and isinstance(series_bible.characters, dict):
+                ch_entry = series_bible.characters.get(ch_clean) or next(
+                    (v for k, v in series_bible.characters.items() if str(k).strip().lower() == ch_clean.lower()),
+                    None,
+                )
+            if not ch_entry:
+                return None
+            g = getattr(ch_entry, "gender", None) or (ch_entry.get("gender") if isinstance(ch_entry, dict) else None)
+            prio = getattr(ch_entry, "priority", None) or (ch_entry.get("priority") if isinstance(ch_entry, dict) else None)
+            has_v = getattr(ch_entry, "has_verified_gender", False) if hasattr(ch_entry, "has_verified_gender") else (ch_entry.get("has_verified_gender", False) if isinstance(ch_entry, dict) else False)
+            try:
+                conf_v = float((ch_entry.get("confidence", 0.0) if isinstance(ch_entry, dict) else getattr(ch_entry, "confidence", 0.0)) or 0.0)
+            except (TypeError, ValueError):
+                conf_v = 0.0
+            if g in ("MALE", "FEMALE") and (has_v or prio in ("P0", "P1") or conf_v >= 0.90):
+                return g
+            return None
+
+        window_dialogue_events: List[Tuple[int, str]] = []
+        if events:
+            skip_styles = (
+                "sign", "title", "caption", "typeset", "credit", "staff",
+                "karaoke", "romaji", "lyric", "song",
+            )
+            vec_re = re.compile(r"\{[^}]*\\p[1-9]\d*(?=[\\}])")
+            for item in events:
+                ev = item[1] if isinstance(item, (tuple, list)) and len(item) >= 2 else item
+                if ev is None or getattr(ev, "is_comment", False):
+                    continue
+                if getattr(ev, "is_sign", False) or getattr(ev, "is_song", False):
+                    continue
+                st_low = str(getattr(ev, "style", "") or "").strip().lower()
+                if any(k in st_low for k in skip_styles) or st_low in ("op", "ed"):
+                    continue
+                raw_txt = str(getattr(ev, "text", "") or "")
+                if vec_re.search(raw_txt) or "♪" in raw_txt or "♫" in raw_txt:
+                    continue
+                raw_act = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+                clean_act = extract_clean_speaker_name(raw_act).strip() if raw_act else ""
+                if clean_act and not is_generic_actor_or_category(clean_act):
+                    window_dialogue_events.append((int(getattr(ev, "start", 0) or 0), clean_act))
 
         reconciled = []
         for seq in dramatic_sequences:
@@ -977,30 +1129,42 @@ class EpisodeProfiler:
                 ch_clean = str(ch_name or "").strip()
                 if not ch_clean:
                     continue
-                ch_entry = None
-                if hasattr(series_bible, "get_character"):
-                    ch_entry = series_bible.get_character(ch_clean)
-                if ch_entry is None and hasattr(series_bible, "resolve_character_record"):
-                    ch_entry = series_bible.resolve_character_record(ch_clean)
-                if ch_entry is None and hasattr(series_bible, "characters") and isinstance(series_bible.characters, dict):
-                    ch_entry = series_bible.characters.get(ch_clean)
-
-                resolved_verified = False
-                if ch_entry:
-                    g = getattr(ch_entry, "gender", None) or (ch_entry.get("gender") if isinstance(ch_entry, dict) else None)
-                    prio = getattr(ch_entry, "priority", None) or (ch_entry.get("priority") if isinstance(ch_entry, dict) else None)
-                    has_v = getattr(ch_entry, "has_verified_gender", False) if hasattr(ch_entry, "has_verified_gender") else (ch_entry.get("has_verified_gender", False) if isinstance(ch_entry, dict) else False)
-                    if g in ("MALE", "FEMALE") and (has_v or prio in ("P0", "P1")):
-                        verified_genders.append(g)
-                        resolved_verified = True
-                if not resolved_verified:
+                resolved_g = _lookup_verified_p0_gender(ch_clean)
+                if resolved_g in ("MALE", "FEMALE"):
+                    verified_genders.append(resolved_g)
+                else:
                     unverified_count += 1
 
-            if verified_genders or unverified_count > 0:
+            win_has_male = False
+            win_has_female = False
+            if window_dialogue_events:
+                tr_val = seq.get("time_range", "") if isinstance(seq, dict) else getattr(seq, "time_range", "")
+                rng = _parse_seq_window_ms(str(tr_val or ""))
+                if rng is not None:
+                    w_s, w_e = rng
+                    for ev_start, ev_act in window_dialogue_events:
+                        if w_s <= ev_start <= w_e:
+                            wg = _lookup_verified_p0_gender(ev_act)
+                            if wg == "MALE":
+                                win_has_male = True
+                            elif wg == "FEMALE":
+                                win_has_female = True
+
+            if verified_genders or unverified_count > 0 or win_has_male or win_has_female:
                 fem_count = sum(1 for g in verified_genders if g == "FEMALE")
                 male_count = sum(1 for g in verified_genders if g == "MALE")
-                new_fem_only = (fem_count > 0 and male_count == 0 and unverified_count == 0)
-                new_male_only = (male_count > 0 and fem_count == 0 and unverified_count == 0)
+                cur_fem_only = bool(seq.get("female_only_scene", False) if isinstance(seq, dict) else getattr(seq, "female_only_scene", False))
+                cur_male_only = bool(seq.get("male_only_scene", False) if isinstance(seq, dict) else getattr(seq, "male_only_scene", False))
+                if verified_genders or unverified_count > 0:
+                    new_fem_only = (fem_count > 0 and male_count == 0 and unverified_count == 0)
+                    new_male_only = (male_count > 0 and fem_count == 0 and unverified_count == 0)
+                else:
+                    new_fem_only = cur_fem_only
+                    new_male_only = cur_male_only
+                if win_has_male:
+                    new_fem_only = False
+                if win_has_female:
+                    new_male_only = False
                 if is_model:
                     setattr(seq, "female_only_scene", new_fem_only)
                     setattr(seq, "male_only_scene", new_male_only)
@@ -1285,10 +1449,182 @@ def _extract_text_and_times_from_event(event_item: Any) -> Tuple[int, int, str]:
     return 0, 0, ""
 
 
+_PROFILER_FEM_ONLY_GUIDANCE_RE = re.compile(
+    r"\b(?:kobiet\w*|żeńsk\w*|niemęskoosobow\w*|dziewczyn\w*)\b",
+    re.IGNORECASE,
+)
+_PROFILER_MASC_ONLY_GUIDANCE_RE = re.compile(
+    r"\b(?:mężczyzn\w*|męskoosobow\w*|męsk(?:i|ie|ich|im|ą|a)?)\b",
+    re.IGNORECASE,
+)
+_PROFILER_NIEMESK_MASK_RE = re.compile(r"\bniemęsk\w*\b", re.IGNORECASE)
+
+
+def is_profiler_gender_alert_contradicting_bible(
+    trap_text: Optional[str],
+    guidance_text: Optional[str],
+    character_registry: Optional[Any] = None,
+    series_bible: Optional[Any] = None,
+) -> bool:
+    """
+    Standard 15.0b-1 (RC-OFF-1, Z1-pure): Detects profiler danger_lines_prescan gender
+    guidance that contradicts verified P0/high-confidence gender records in series_bible
+    or character_registry.
+    """
+    guidance_str = str(guidance_text or "").strip()
+    if not guidance_str:
+        return False
+    guidance_no_niemesk = _PROFILER_NIEMESK_MASK_RE.sub(" ", guidance_str)
+    has_fem_sig = bool(_PROFILER_FEM_ONLY_GUIDANCE_RE.search(guidance_str))
+    has_masc_sig = bool(_PROFILER_MASC_ONLY_GUIDANCE_RE.search(guidance_no_niemesk))
+    if not (has_fem_sig ^ has_masc_sig):
+        return False
+
+    if series_bible is None and not character_registry:
+        return False
+
+    from series_memory import (
+        extract_clean_speaker_name,
+        is_generic_actor_or_category,
+        is_poisoned_single_word_alias,
+        _extract_age_variant_base,
+        _is_possessive_kinship_label,
+    )
+
+    token_to_genders: Dict[str, Set[str]] = {}
+
+    def _register_verified_tokens(raw_name: str, gender_val: str, extra_aliases: Optional[List[Any]] = None) -> None:
+        cands: List[str] = []
+        base_clean = extract_clean_speaker_name(str(raw_name or "")).strip()
+        if base_clean:
+            cands.append(base_clean)
+        raw_s = str(raw_name or "").strip()
+        if raw_s and raw_s not in cands:
+            cands.append(raw_s)
+        for al in (extra_aliases or []):
+            al_s = extract_clean_speaker_name(str(al or "")).strip()
+            if al_s:
+                cands.append(al_s)
+        for tok in cands:
+            if len(tok) < 4:
+                continue
+            if is_generic_actor_or_category(tok):
+                continue
+            if _extract_age_variant_base(tok) is not None or _is_possessive_kinship_label(tok):
+                continue
+            if len(tok.split()) == 1 and is_poisoned_single_word_alias(tok):
+                continue
+            t_low = tok.lower()
+            token_to_genders.setdefault(t_low, set()).add(gender_val)
+            t_fold = normalize_ascii_diacritics(t_low)
+            if t_fold and len(t_fold) >= 4:
+                token_to_genders.setdefault(t_fold, set()).add(gender_val)
+
+    def _extract_verified_record(rec: Any) -> Tuple[Optional[str], List[Any]]:
+        if isinstance(rec, dict) or hasattr(rec, "gender"):
+            cat_raw = (
+                (rec.get("category") or rec.get("entity_category"))
+                if isinstance(rec, dict)
+                else (getattr(rec, "category", None) or getattr(rec, "entity_category", None))
+            )
+            if cat_raw is not None:
+                cat_s = str(getattr(cat_raw, "value", cat_raw) or "").strip().upper()
+                if cat_s and cat_s != "ANTHROPONYM":
+                    return None, []
+            g_raw = (rec.get("gender") if isinstance(rec, dict) else getattr(rec, "gender", None)) or ""
+            g_up = str(g_raw).strip().upper()
+            if g_up not in ("MALE", "FEMALE"):
+                return None, []
+            has_v = bool(rec.get("has_verified_gender", False) if isinstance(rec, dict) else getattr(rec, "has_verified_gender", False))
+            conf_raw = rec.get("confidence") if isinstance(rec, dict) else getattr(rec, "confidence", None)
+            try:
+                conf_v = float(conf_raw) if conf_raw is not None else 0.0
+            except (TypeError, ValueError):
+                conf_v = 0.0
+            prio = str((rec.get("priority") if isinstance(rec, dict) else getattr(rec, "priority", "")) or "").strip().upper()
+            is_verified = has_v or (conf_v >= 0.90) or (prio == "P0" and conf_raw is None)
+            if not is_verified:
+                return None, []
+            aliases = (rec.get("aliases") if isinstance(rec, dict) else getattr(rec, "aliases", None)) or []
+            return g_up, list(aliases)
+        if isinstance(rec, str):
+            r_low = rec.strip().lower()
+            if r_low in ("male", "masculine", "mężczyzna", "mezczyzna"):
+                return "MALE", []
+            if r_low in ("female", "feminine", "kobieta"):
+                return "FEMALE", []
+            is_m = bool(re.search(r"\b(?:male|masculine|mężczyzna|mezczyzna)\b", r_low))
+            is_f = bool(re.search(r"\b(?:female|feminine|kobieta)\b", r_low))
+            if is_m and not is_f:
+                return "MALE", []
+            if is_f and not is_m:
+                return "FEMALE", []
+        return None, []
+
+    if series_bible is not None:
+        chars_map = getattr(series_bible, "characters", None)
+        if not isinstance(chars_map, dict):
+            sb_data = getattr(series_bible, "data", None)
+            chars_map = sb_data.get("characters", {}) if isinstance(sb_data, dict) else {}
+        decls_map = getattr(series_bible, "declensions", None)
+        if not isinstance(decls_map, dict):
+            sb_data = getattr(series_bible, "data", None)
+            decls_map = sb_data.get("declensions", {}) if isinstance(sb_data, dict) else {}
+        if isinstance(chars_map, dict):
+            for raw_k, rec in chars_map.items():
+                if not raw_k or "->" in str(raw_k):
+                    continue
+                g_up, aliases = _extract_verified_record(rec)
+                if not g_up:
+                    continue
+                extra = list(aliases)
+                if isinstance(decls_map, dict):
+                    d_rec = decls_map.get(raw_k) or decls_map.get(extract_clean_speaker_name(str(raw_k)).strip())
+                    if isinstance(d_rec, dict):
+                        for dv in d_rec.values():
+                            if isinstance(dv, str) and len(dv.strip()) >= 4:
+                                extra.append(dv.strip())
+                _register_verified_tokens(str(raw_k), g_up, extra)
+
+    if isinstance(character_registry, dict):
+        for raw_k, rec in character_registry.items():
+            if not raw_k or "->" in str(raw_k):
+                continue
+            g_up, aliases = _extract_verified_record(rec)
+            if g_up:
+                _register_verified_tokens(str(raw_k), g_up, aliases)
+
+    unambig_tokens = {
+        tok: next(iter(gs))
+        for tok, gs in token_to_genders.items()
+        if len(gs) == 1
+    }
+    if not unambig_tokens:
+        return False
+
+    combined_text = f"{trap_text or ''} {guidance_str}".strip()
+    combined_folded = normalize_ascii_diacritics(combined_text)
+    detected_genders: Set[str] = set()
+    for tok, g_val in unambig_tokens.items():
+        pat = re.compile(rf"\b{re.escape(tok)}\b", re.IGNORECASE)
+        if pat.search(combined_text) or (combined_folded != combined_text and pat.search(combined_folded)):
+            detected_genders.add(g_val)
+
+    if not detected_genders:
+        return False
+    if has_fem_sig and not has_masc_sig:
+        return "MALE" in detected_genders
+    if has_masc_sig and not has_fem_sig:
+        return ("FEMALE" in detected_genders) and ("MALE" not in detected_genders)
+    return False
+
+
 def resolve_profile_alerts_to_events(
     profile: EpisodeProfile,
     subs_events: List[Any],
-    max_time_window_ms: int = 15000
+    max_time_window_ms: int = 15000,
+    series_bible: Optional[Any] = None,
+    character_registry: Optional[Any] = None,
 ) -> Dict[int, List[str]]:
     """
     Deterministic Pre-pass Line Resolver.
@@ -1347,10 +1683,22 @@ def resolve_profile_alerts_to_events(
                             resolved_alerts[idx].append(tag)
                         frozen_cp_line_tokens.setdefault(idx, set()).update(cp_all_min4 | var_min4)
 
-    # 2. Resolve danger_lines_prescan (tłumione, gdy pokrywa się z zamrożoną kwestią-wizytówką)
+    # 2. Resolve danger_lines_prescan (tłumione, gdy pokrywa się z zamrożoną kwestią-wizytówką lub przeczy P0 SeriesBible)
     if getattr(profile, "danger_lines_prescan", None):
         for dl in profile.danger_lines_prescan:
             if not dl.english_phrase:
+                continue
+            if (series_bible is not None or character_registry is not None) and is_profiler_gender_alert_contradicting_bible(
+                getattr(dl, "contextual_trap", ""),
+                getattr(dl, "contextual_guidance", ""),
+                character_registry=character_registry,
+                series_bible=series_bible,
+            ):
+                logger.warning(
+                    "[Profiler Guard RC-OFF-1] Stłumiono sprzeczny z P0 alert genderowy: trap=%r | guidance=%r",
+                    str(getattr(dl, "contextual_trap", ""))[:120],
+                    str(getattr(dl, "contextual_guidance", ""))[:120],
+                )
                 continue
             target_ms = parse_approx_time_ms(dl.approx_time)
             phrase_tokens = _tokenize(dl.english_phrase)
