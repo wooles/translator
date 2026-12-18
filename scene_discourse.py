@@ -1132,85 +1132,189 @@ def _extract_character_candidates_from_bible(
     if not series_bible:
         return {}
 
-    candidates: Dict[str, Dict[str, Any]] = {}
-
-    chars = (
-        series_bible.get_characters_snapshot()
-        if hasattr(series_bible, "get_characters_snapshot")
-        else (getattr(series_bible, "data", {}).get("characters", {}) if hasattr(series_bible, "data") else {})
-    )
-    decls = (
-        series_bible.get_declensions_snapshot()
-        if hasattr(series_bible, "get_declensions_snapshot")
-        else (getattr(series_bible, "data", {}).get("declensions", {}) if hasattr(series_bible, "data") else {})
-    )
+    # Standard 15.0 (U-8): Cache unfiltered bible candidates per bible signature so repeated
+    # _detect_event_vocative calls do O(N) self-filter instead of rebuilding snapshots each line.
     data = getattr(series_bible, "data", {}) if hasattr(series_bible, "data") else {}
+    chars_raw = data.get("characters", {}) if isinstance(data, dict) else {}
+    decls_raw = data.get("declensions", {}) if isinstance(data, dict) else {}
     hypo = data.get("hypocorisms", {}) if isinstance(data, dict) else {}
+    identities_raw = getattr(series_bible, "character_identities", None)
+    if not identities_raw and isinstance(data, dict):
+        identities_raw = data.get("character_identities", {})
+    _cand_sig = (
+        len(chars_raw) if isinstance(chars_raw, dict) else 0,
+        len(decls_raw) if isinstance(decls_raw, dict) else 0,
+        len(hypo) if isinstance(hypo, dict) else 0,
+        len(identities_raw) if isinstance(identities_raw, dict) else 0,
+    )
+    _cand_cache = getattr(series_bible, "_sd_bible_cands_cache", None)
+    if isinstance(_cand_cache, dict) and _cand_cache.get("__sig__") == _cand_sig:
+        base_candidates = _cand_cache["cands"]
+        chars = chars_raw
+        all_char_keys_low = _cand_cache["all_char_keys_low"]
+    else:
+        chars = (
+            series_bible.get_characters_snapshot()
+            if hasattr(series_bible, "get_characters_snapshot")
+            else chars_raw
+        )
+        decls = (
+            series_bible.get_declensions_snapshot()
+            if hasattr(series_bible, "get_declensions_snapshot")
+            else decls_raw
+        )
+        base_candidates: Dict[str, Dict[str, Any]] = {}
+
+        def _register_base_cand(name: str, gender: Optional[str] = None, vocative: Optional[str] = None):
+            if not name or "->" in name or "&" in name or "/" in name:
+                return
+            g = gender
+            if not g and isinstance(chars, dict):
+                ch_rec = chars.get(name)
+                if isinstance(ch_rec, dict):
+                    g = ch_rec.get("gender")
+            if not g and name not in base_candidates and hasattr(series_bible, "get_character_gender"):
+                g = series_bible.get_character_gender(name)
+            if not g and name not in base_candidates and hasattr(series_bible, "get_character_identity"):
+                ident = series_bible.get_character_identity(name)
+                if ident:
+                    tg = getattr(ident, "true_gender", "")
+                    g = "MALE" if tg == "MASCULINE" else ("FEMALE" if tg == "FEMININE" else None)
+
+            g_l = (g or "").lower()
+            norm_g = "MALE" if g_l in ("male", "masculine", "mężczyzna") else (
+                "FEMALE" if g_l in ("female", "feminine", "kobieta") else (
+                    "NEUTRAL" if g_l in ("neutral", "bezpłciowy") else "UNKNOWN"
+                )
+            )
+
+            forms = [name]
+            parts = name.split()
+            if len(parts) > 1 and len(parts[0]) >= 2:
+                forms.append(parts[0])
+            voc_set: Set[str] = set()
+            if vocative:
+                if vocative not in forms:
+                    forms.append(vocative)
+                v_l = vocative.strip().lower()
+                if v_l and v_l != name.strip().lower() and (not parts or v_l != parts[0].strip().lower()):
+                    voc_set.add(v_l)
+
+            if name not in base_candidates:
+                base_candidates[name] = {"gender": norm_g, "forms": forms, "vocatives": voc_set}
+            else:
+                if base_candidates[name]["gender"] in ("UNKNOWN", "NEUTRAL") and norm_g not in ("UNKNOWN", "NEUTRAL"):
+                    base_candidates[name]["gender"] = norm_g
+                for f in forms:
+                    if f not in base_candidates[name]["forms"]:
+                        base_candidates[name]["forms"].append(f)
+                base_candidates[name]["vocatives"].update(voc_set)
+
+        if isinstance(decls, dict):
+            for c_name, d_val in decls.items():
+                g = d_val.get("gender") if isinstance(d_val, dict) else None
+                voc = (d_val.get("W") or d_val.get("vocative")) if isinstance(d_val, dict) else None
+                _register_base_cand(c_name, g, voc)
+        if isinstance(chars, dict):
+            for c_name, c_val in chars.items():
+                g = c_val.get("gender") if isinstance(c_val, dict) else None
+                _register_base_cand(c_name, g)
+        if isinstance(identities_raw, dict):
+            for c_name, c_val in identities_raw.items():
+                tg = getattr(c_val, "true_gender", "") if hasattr(c_val, "true_gender") else (
+                    c_val.get("true_gender") if isinstance(c_val, dict) else None
+                )
+                g = "MALE" if tg == "MASCULINE" else ("FEMALE" if tg == "FEMININE" else None)
+                _register_base_cand(c_name, g)
+        if isinstance(hypo, dict):
+            for h_alias, h_canon in hypo.items():
+                if not h_canon or not h_alias:
+                    continue
+                if h_canon not in base_candidates:
+                    _register_base_cand(h_canon)
+                if h_canon in base_candidates and h_alias not in base_candidates[h_canon]["forms"]:
+                    base_candidates[h_canon]["forms"].append(h_alias)
+        if isinstance(chars, dict):
+            for c_name, c_val in chars.items():
+                if isinstance(c_val, dict) and c_name in base_candidates:
+                    aliases = c_val.get("aliases") or []
+                    if isinstance(aliases, list):
+                        for al in aliases:
+                            if al and al not in base_candidates[c_name]["forms"]:
+                                base_candidates[c_name]["forms"].append(al)
+
+        all_char_keys_low: Set[str] = set()
+        if isinstance(chars, dict):
+            for ck in chars.keys():
+                if ck and "->" not in ck:
+                    ck_l = ck.strip().lower()
+                    all_char_keys_low.add(ck_l)
+                    all_char_keys_low.add(normalize_ascii_diacritics(ck_l))
+        try:
+            setattr(series_bible, "_sd_bible_cands_cache", {
+                "__sig__": _cand_sig,
+                "cands": base_candidates,
+                "all_char_keys_low": all_char_keys_low,
+            })
+        except Exception:
+            pass
+
+    spk_raw = (current_speaker or "").strip()
+    if not spk_raw:
+        return base_candidates
 
     # Standard 15.0 (U-1): Build full alias closure for current_speaker to prevent self-targeting
     speaker_self_aliases: Set[str] = set()
-    spk_raw = (current_speaker or "").strip()
-    if spk_raw:
-        spk_clean, _ = _normalize_event_actor(spk_raw)
-        for seed in (spk_raw, spk_clean):
-            s_l = seed.strip().lower()
-            if s_l:
-                speaker_self_aliases.add(s_l)
-                speaker_self_aliases.add(normalize_ascii_diacritics(s_l))
-        if hasattr(series_bible, "resolve_canonical_name"):
-            try:
-                can_spk = series_bible.resolve_canonical_name(spk_clean or spk_raw)
-                if can_spk:
-                    c_l = str(can_spk).strip().lower()
-                    speaker_self_aliases.add(c_l)
-                    speaker_self_aliases.add(normalize_ascii_diacritics(c_l))
-            except Exception:
-                pass
-        aliases_idx = getattr(series_bible, "_actor_aliases_index", {})
-        if isinstance(aliases_idx, dict):
-            for seed in list(speaker_self_aliases):
-                mapped = aliases_idx.get(seed)
-                if mapped:
-                    m_l = str(mapped).strip().lower()
-                    speaker_self_aliases.add(m_l)
-                    speaker_self_aliases.add(normalize_ascii_diacritics(m_l))
-        if isinstance(chars, dict):
-            for c_k, c_v in chars.items():
-                if not c_k or "->" in c_k:
-                    continue
-                rec_names = [c_k]
-                if isinstance(c_v, dict):
-                    rec_al = c_v.get("aliases") or []
-                    if isinstance(rec_al, list):
-                        rec_names.extend([str(a) for a in rec_al if a])
-                rec_lows = set()
-                for rn in rec_names:
-                    rn_l = rn.strip().lower()
-                    if rn_l:
-                        rec_lows.add(rn_l)
-                        rec_lows.add(normalize_ascii_diacritics(rn_l))
-                if rec_lows & speaker_self_aliases:
-                    speaker_self_aliases.update(rec_lows)
+    spk_clean, _ = _normalize_event_actor(spk_raw)
+    for seed in (spk_raw, spk_clean):
+        s_l = seed.strip().lower()
+        if s_l:
+            speaker_self_aliases.add(s_l)
+            speaker_self_aliases.add(normalize_ascii_diacritics(s_l))
+    if hasattr(series_bible, "resolve_canonical_name"):
+        try:
+            can_spk = series_bible.resolve_canonical_name(spk_clean or spk_raw)
+            if can_spk:
+                c_l = str(can_spk).strip().lower()
+                speaker_self_aliases.add(c_l)
+                speaker_self_aliases.add(normalize_ascii_diacritics(c_l))
+        except Exception:
+            pass
+    aliases_idx = getattr(series_bible, "_actor_aliases_index", {})
+    if isinstance(aliases_idx, dict):
+        for seed in list(speaker_self_aliases):
+            mapped = aliases_idx.get(seed)
+            if mapped:
+                m_l = str(mapped).strip().lower()
+                speaker_self_aliases.add(m_l)
+                speaker_self_aliases.add(normalize_ascii_diacritics(m_l))
+    if isinstance(chars, dict):
+        for c_k, c_v in chars.items():
+            if not c_k or "->" in c_k:
+                continue
+            rec_names = [c_k]
+            if isinstance(c_v, dict):
+                rec_al = c_v.get("aliases") or []
+                if isinstance(rec_al, list):
+                    rec_names.extend([str(a) for a in rec_al if a])
+            rec_lows = set()
+            for rn in rec_names:
+                rn_l = rn.strip().lower()
+                if rn_l:
+                    rec_lows.add(rn_l)
+                    rec_lows.add(normalize_ascii_diacritics(rn_l))
+            if rec_lows & speaker_self_aliases:
+                speaker_self_aliases.update(rec_lows)
 
     spk_first_tok = ""
     spk_first_tok_fold = ""
-    if spk_raw:
-        spk_toks = [t for t in re.split(r"[\s\-_]+", (spk_clean or spk_raw).lower()) if len(t) >= 2 and t not in _GENERIC_ROLE_TITLES]
-        if spk_toks:
-            spk_first_tok = spk_toks[0]
-            spk_first_tok_fold = normalize_ascii_diacritics(spk_first_tok)
-    all_char_keys_low: Set[str] = set()
-    if isinstance(chars, dict):
-        for ck in chars.keys():
-            if ck and "->" not in ck:
-                ck_l = ck.strip().lower()
-                all_char_keys_low.add(ck_l)
-                all_char_keys_low.add(normalize_ascii_diacritics(ck_l))
+    spk_toks = [t for t in re.split(r"[\s\-_]+", (spk_clean or spk_raw).lower()) if len(t) >= 2 and t not in _GENERIC_ROLE_TITLES]
+    if spk_toks:
+        spk_first_tok = spk_toks[0]
+        spk_first_tok_fold = normalize_ascii_diacritics(spk_first_tok)
     spk_in_chars = bool(speaker_self_aliases & all_char_keys_low)
 
     def _is_self_candidate(name: str) -> bool:
-        if not spk_raw:
-            return False
         n_clean, _ = _normalize_event_actor(name)
         n_l = (n_clean or name).strip().lower()
         n_f = normalize_ascii_diacritics(n_l)
@@ -1218,7 +1322,6 @@ def _extract_character_candidates_from_bible(
             return True
         if name.strip().lower() in speaker_self_aliases:
             return True
-        # Match _is_same_character first-token fallback only when not two distinct character keys in bible
         if spk_first_tok and not (spk_in_chars and (n_l in all_char_keys_low or n_f in all_char_keys_low)):
             n_toks = [t for t in re.split(r"[\s\-_]+", n_l) if len(t) >= 2 and t not in _GENERIC_ROLE_TITLES]
             if n_toks:
@@ -1226,99 +1329,17 @@ def _extract_character_candidates_from_bible(
                     return True
         return False
 
-    def _register_cand(name: str, gender: Optional[str] = None, vocative: Optional[str] = None):
-        if not name or "->" in name or _is_self_candidate(name):
-            return
-        g = gender
-        if not g and isinstance(chars, dict):
-            ch_rec = chars.get(name)
-            if isinstance(ch_rec, dict):
-                g = ch_rec.get("gender")
-        if not g and name not in candidates and hasattr(series_bible, "get_character_gender"):
-            g = series_bible.get_character_gender(name)
-        if not g and name not in candidates and hasattr(series_bible, "get_character_identity"):
-            ident = series_bible.get_character_identity(name)
-            if ident:
-                tg = getattr(ident, "true_gender", "")
-                g = "MALE" if tg == "MASCULINE" else ("FEMALE" if tg == "FEMININE" else None)
-
-        g_l = (g or "").lower()
-        norm_g = "MALE" if g_l in ("male", "masculine", "mężczyzna") else (
-            "FEMALE" if g_l in ("female", "feminine", "kobieta") else (
-                "NEUTRAL" if g_l in ("neutral", "bezpłciowy") else "UNKNOWN"
-            )
-        )
-
-        forms = [name]
-        parts = name.split()
-        if len(parts) > 1 and len(parts[0]) >= 2:
-            forms.append(parts[0])
-        voc_set: Set[str] = set()
-        if vocative:
-            if vocative not in forms:
-                forms.append(vocative)
-            v_l = vocative.strip().lower()
-            if v_l and v_l != name.strip().lower() and (not parts or v_l != parts[0].strip().lower()):
-                voc_set.add(v_l)
-
-        if name not in candidates:
-            candidates[name] = {"gender": norm_g, "forms": forms, "vocatives": voc_set}
-        else:
-            if candidates[name]["gender"] in ("UNKNOWN", "NEUTRAL") and norm_g not in ("UNKNOWN", "NEUTRAL"):
-                candidates[name]["gender"] = norm_g
-            for f in forms:
-                if f not in candidates[name]["forms"]:
-                    candidates[name]["forms"].append(f)
-            candidates[name]["vocatives"].update(voc_set)
-
-    # 1. Declensions
-    if isinstance(decls, dict):
-        for c_name, d_val in decls.items():
-            g = d_val.get("gender") if isinstance(d_val, dict) else None
-            voc = (d_val.get("W") or d_val.get("vocative")) if isinstance(d_val, dict) else None
-            _register_cand(c_name, g, voc)
-
-    # 2. Characters
-    if isinstance(chars, dict):
-        for c_name, c_val in chars.items():
-            g = c_val.get("gender") if isinstance(c_val, dict) else None
-            _register_cand(c_name, g)
-
-    # 3. Character identities
-    identities = getattr(series_bible, "character_identities", {})
-    if not identities and hasattr(series_bible, "data"):
-        identities = series_bible.data.get("character_identities", {})
-    if isinstance(identities, dict):
-        for c_name, c_val in identities.items():
-            tg = getattr(c_val, "true_gender", "") if hasattr(c_val, "true_gender") else (
-                c_val.get("true_gender") if isinstance(c_val, dict) else None
-            )
-            g = "MALE" if tg == "MASCULINE" else ("FEMALE" if tg == "FEMININE" else None)
-            _register_cand(c_name, g)
-
-    # 4. Hypocorisms
-    if isinstance(hypo, dict):
-        for h_alias, h_canon in hypo.items():
-            if _is_self_candidate(h_canon) or _is_self_candidate(h_alias):
-                continue
-            if h_canon in candidates:
-                if h_alias not in candidates[h_canon]["forms"]:
-                    candidates[h_canon]["forms"].append(h_alias)
-            else:
-                _register_cand(h_canon)
-                if h_canon in candidates and h_alias not in candidates[h_canon]["forms"]:
-                    candidates[h_canon]["forms"].append(h_alias)
-
-    # 5. Character aliases
-    if isinstance(chars, dict):
-        for c_name, c_val in chars.items():
-            if isinstance(c_val, dict) and c_name in candidates:
-                aliases = c_val.get("aliases") or []
-                if isinstance(aliases, list):
-                    for al in aliases:
-                        if al and not _is_self_candidate(al) and al not in candidates[c_name]["forms"]:
-                            candidates[c_name]["forms"].append(al)
-
+    candidates: Dict[str, Dict[str, Any]] = {}
+    for c_name, c_data in base_candidates.items():
+        if _is_self_candidate(c_name):
+            continue
+        filt_forms = [f for f in c_data["forms"] if not _is_self_candidate(f)]
+        if filt_forms:
+            candidates[c_name] = {
+                "gender": c_data["gender"],
+                "forms": filt_forms,
+                "vocatives": c_data["vocatives"],
+            }
     return candidates
 
 
@@ -1433,6 +1454,38 @@ def _is_same_character(
     if s1.lower() == s2.lower():
         return True
 
+    _sc_cache = None
+    _sc_key = (s1, s2)
+    if series_bible is not None:
+        _b_data = getattr(series_bible, "data", None)
+        _b_chars = _b_data.get("characters", {}) if isinstance(_b_data, dict) else {}
+        _b_aliases = getattr(series_bible, "_actor_aliases_index", {})
+        _sc_sig = (
+            len(_b_chars) if isinstance(_b_chars, dict) else 0,
+            len(_b_aliases) if isinstance(_b_aliases, dict) else 0,
+        )
+        _sc_cache = getattr(series_bible, "_sd_same_char_cache", None)
+        if not isinstance(_sc_cache, dict) or _sc_cache.get("__sig__") != _sc_sig:
+            _sc_cache = {"__sig__": _sc_sig}
+            try:
+                setattr(series_bible, "_sd_same_char_cache", _sc_cache)
+            except Exception:
+                _sc_cache = None
+        if _sc_cache is not None and _sc_key in _sc_cache:
+            return _sc_cache[_sc_key]
+
+    res = _is_same_character_uncached(s1, s2, series_bible=series_bible)
+    if _sc_cache is not None:
+        _sc_cache[_sc_key] = res
+        _sc_cache[(s2, s1)] = res
+    return res
+
+
+def _is_same_character_uncached(
+    s1: str,
+    s2: str,
+    series_bible: Optional[Any] = None
+) -> bool:
     c1, _ = _normalize_event_actor(s1)
     c2, _ = _normalize_event_actor(s2)
     c1 = (c1 or s1).strip().lower()
@@ -1547,7 +1600,7 @@ _3RD_PERSON_TRANSITIVE_OBJ_PAT = re.compile(
     rf"beat|defeat|defeated|give|gave|send|sent|bring|brought|take|took|"
     rf"watch|watched|follow|followed|leave|left|miss|missed|need|needed|"
     rf"want|wanted|remember|remembered|forget|forgot|believe|believed|"
-    rf"blame|blamed|thank|thanked|forgive|forgave|shoot|shot|shooting|"
+    rf"blame|blamed|thank|thanked|forgive|forgave|shoot|shot|shooting|stalk|stalked|stalking|"
     rf"hit|hurt|catch|caught|arrest|arrested|have|had|get|got)\s+(?:{_TITLE_PAT}\s*)*$",
     re.IGNORECASE,
 )
@@ -1555,6 +1608,12 @@ _3RD_PERSON_APPOSITIVE_DET_PAT = re.compile(
     rf"\b(?:(?:about|regarding|named|called),?\s+|"
     rf"(?:this|that|the|our|my|his|her|their)\s+(?:(?:boy|girl|man|woman|guy|kid|person|one)\s+)?)"
     rf"(?:{_TITLE_PAT}\s*)*$",
+    re.IGNORECASE,
+)
+_3RD_PERSON_COPULA_INTRO_PAT = re.compile(
+    rf"\b(?:i['’]m|i\s+am|my\s+name\s+is|call\s+me|they\s+call\s+me|"
+    rf"he['’]s|she['’]s|it['’]s|that['’]s|this\s+is|"
+    rf"jestem|nazywam\s+się|mówią\s+mi|to\s+jest)\s+(?:{_TITLE_PAT}\s*)*$",
     re.IGNORECASE,
 )
 _3RD_PERSON_VERBS_PAT = re.compile(
@@ -1582,17 +1641,20 @@ def _is_third_person_syntactic_context(text: str, candidate_match_start: int, ca
     dopowiedzenia po określnikach, dopełniacz saksoński / kontrakcje oraz orzeczenie 3. os.),
     które wykluczają interpretację jako bezpośredni zwrot adresatywny.
     """
-    prefix = text[:candidate_match_start].rstrip()
+    raw_prefix = text[:candidate_match_start]
+    prefix = raw_prefix.rstrip()
     if prefix:
-        if _PREPOSITION_BEFORE_CAND_PAT.search(prefix) or _3RD_PERSON_PREPOSITIONS_PAT.search(prefix):
+        if _PREPOSITION_BEFORE_CAND_PAT.search(prefix) or _3RD_PERSON_PREPOSITIONS_PAT.search(raw_prefix):
             return True
-        if re.search(rf"\b(?:on\s+behalf\s+of|under|about|worthy\s+of|for|from|by|of|to)\s+(?:{_TITLE_PAT}\s*)*$", prefix, re.IGNORECASE):
+        if re.search(rf"\b(?:on\s+behalf\s+of|under|about|worthy\s+of|for|from|by|of|to)\s+(?:{_TITLE_PAT}\s*)*$", raw_prefix, re.IGNORECASE):
             return True
-        if _3RD_PERSON_COORD_NON_INITIAL_PAT.search(prefix) or _3RD_PERSON_COMPARATIVE_OR_WITH_PAT.search(prefix):
+        if _3RD_PERSON_COORD_NON_INITIAL_PAT.search(raw_prefix) or _3RD_PERSON_COMPARATIVE_OR_WITH_PAT.search(raw_prefix):
             return True
-        if _3RD_PERSON_TRANSITIVE_OBJ_PAT.search(prefix):
+        if _3RD_PERSON_TRANSITIVE_OBJ_PAT.search(raw_prefix):
             return True
-        if _3RD_PERSON_APPOSITIVE_DET_PAT.search(prefix):
+        if _3RD_PERSON_APPOSITIVE_DET_PAT.search(raw_prefix):
+            return True
+        if _3RD_PERSON_COPULA_INTRO_PAT.search(raw_prefix):
             return True
 
     raw_suffix = text[candidate_match_end:]
@@ -1704,10 +1766,10 @@ def _is_real_vocative_position(
         or before_no_title.endswith(('"', "„", "«"))
     )
 
-    # A) Clause-initial vocative with trailing punctuation (Name, / Name! / Name? / Name: / Name...)
+    # A) Clause-initial vocative with trailing punctuation (Name, / Name! / Name? / Name: / Name... / Name. Next)
     #    or standalone call line (^Name[.!?…]*$)
     if at_clause_start:
-        if not after_s or re.match(r"^(?:,|!|\?|:|\.\.\.|…|[.!?…—–\"'”»]+$)", after_s):
+        if not after_s or re.match(r"^(?:,|!|\?|:|\.\.\.|…|\.(?:\s|$)|[.!?…—–\"'”»]+$)", after_s):
             return 2
 
     # B) After comma/dash/ellipsis/exclamation at end of clause/sentence
@@ -1844,8 +1906,10 @@ def _detect_event_vocative(
 
             if scored_matches:
                 scored_matches.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
-                _, _, _, best_name, best_g = scored_matches[0]
-                return best_name, best_g
+                for _, _, _, best_name, best_g in scored_matches:
+                    if current_speaker and _is_same_character(best_name, current_speaker, series_bible=series_bible):
+                        continue
+                    return best_name, best_g
 
     # 2. Sprawdzenie męskich tytułów wołaczowych (Vocative-Predicate Lock -> MALE)
     m_masc = MASC_TITLE_REGEX.search(clean)
@@ -1901,7 +1965,7 @@ def _detect_event_vocative(
             if series_bible and hasattr(series_bible, "is_non_character_entity") and series_bible.is_non_character_entity(matched_name, context=clean):
                 continue
             low = matched_name.lower()
-            if low in POLISH_COMMON_INTERJECTIONS_STOPLIST:
+            if low in POLISH_COMMON_INTERJECTIONS_STOPLIST or low in _EN_VOCATIVE_FALLBACK_STOPLIST:
                 continue
             if series_bible and hasattr(series_bible, "get_character_gender"):
                 bg = series_bible.get_character_gender(matched_name)
@@ -1925,6 +1989,25 @@ def _detect_event_vocative(
                 return base, None
 
     return None, None
+
+
+_EN_VOCATIVE_FALLBACK_STOPLIST: Set[str] = {
+    "also", "so", "no", "yes", "yeah", "nope", "hello", "goodbye", "well", "still",
+    "then", "now", "next", "soon", "just", "even", "only", "once", "here", "there",
+    "sure", "fine", "true", "right", "maybe", "really", "actually", "anyway",
+    "however", "therefore", "otherwise", "meanwhile", "besides", "indeed", "perhaps",
+    "though", "although", "finally", "suddenly", "honestly", "seriously", "obviously",
+    "apparently", "certainly", "definitely", "basically", "literally", "unfortunately",
+    "fortunately", "please", "sorry", "excuse", "thank", "thanks", "wait", "look",
+    "listen", "come", "stop", "hey", "oh", "ah", "uh", "um", "hm", "hmm", "whoa",
+    "wow", "alright", "okay", "ok", "who", "what", "why", "how", "when", "where",
+    "first", "second", "third", "last", "yet", "plus", "but", "and", "or", "for",
+    "nor", "because", "since", "while", "if", "unless", "until", "after", "before",
+    "man", "boy", "girl", "bro", "dude", "folks", "guys", "everyone", "everybody",
+    "someone", "anyone", "nobody", "nothing", "something", "everything", "too", "you",
+    "auto", "zero", "solo", "echo", "halo", "hero", "info", "memo", "photo", "radio",
+    "video", "audio", "studio", "combo", "tempo", "motto", "torso", "cargo", "bingo",
+}
 
 
 def _detect_turn_vocative(
@@ -2181,116 +2264,144 @@ def _resolve_character_canonical_and_gender(
             if hasattr(series_bible, "get_characters_snapshot")
             else (data.get("characters", {}) if isinstance(data, dict) else {})
         )
-
-        # 1. Hypocorisms lookup
-        hypo = data.get("hypocorisms", {}) if isinstance(data, dict) else {}
-        if isinstance(hypo, dict):
-            t_low = target_name.lower()
-            for h_k, h_v in hypo.items():
-                if h_k.lower() == t_low:
-                    if h_v not in candidates:
-                        candidates.insert(0, h_v)
-
-        # 2. Canonical resolution via method
-        if hasattr(series_bible, "resolve_canonical_name"):
+        identities_meta = getattr(series_bible, "character_identities", None)
+        if not identities_meta and isinstance(data, dict):
+            identities_meta = data.get("character_identities", {})
+        aliases_idx_meta = getattr(series_bible, "_actor_aliases_index", {})
+        _cache_sig = (
+            len(chars) if isinstance(chars, dict) else 0,
+            len(identities_meta) if isinstance(identities_meta, dict) else 0,
+            len(aliases_idx_meta) if isinstance(aliases_idx_meta, dict) else 0,
+        )
+        _sd_cache = getattr(series_bible, "_sd_resolve_char_cache", None)
+        if not isinstance(_sd_cache, dict) or _sd_cache.get("__sig__") != _cache_sig:
+            _sd_cache = {"__sig__": _cache_sig}
             try:
-                canon = series_bible.resolve_canonical_name(target_name)
-                if canon and canon not in candidates:
-                    candidates.insert(0, canon)
+                setattr(series_bible, "_sd_resolve_char_cache", _sd_cache)
             except Exception:
-                pass
-            if t_tokens:
+                _sd_cache = None
+        _cache_key = (target_name, name)
+        if _sd_cache is not None and _cache_key in _sd_cache:
+            cached_res = _sd_cache[_cache_key]
+            if cached_res is not None:
+                return cached_res
+        else:
+            def _store_and_ret(res_tuple: Optional[Tuple[str, Optional[str], float]]):
+                if _sd_cache is not None:
+                    _sd_cache[_cache_key] = res_tuple
+                return res_tuple
+
+            # 1. Hypocorisms lookup
+            hypo = data.get("hypocorisms", {}) if isinstance(data, dict) else {}
+            if isinstance(hypo, dict):
+                t_low = target_name.lower()
+                for h_k, h_v in hypo.items():
+                    if h_k.lower() == t_low:
+                        if h_v not in candidates:
+                            candidates.insert(0, h_v)
+
+            # 2. Canonical resolution via method
+            if hasattr(series_bible, "resolve_canonical_name"):
                 try:
-                    canon_tok = series_bible.resolve_canonical_name(t_tokens[0])
-                    if canon_tok and canon_tok not in candidates:
-                        candidates.append(canon_tok)
+                    canon = series_bible.resolve_canonical_name(target_name)
+                    if canon and canon not in candidates:
+                        candidates.insert(0, canon)
                 except Exception:
                     pass
+                if t_tokens:
+                    try:
+                        canon_tok = series_bible.resolve_canonical_name(t_tokens[0])
+                        if canon_tok and canon_tok not in candidates:
+                            candidates.append(canon_tok)
+                    except Exception:
+                        pass
 
-        # 3. Fast direct alias matching via _actor_aliases_index
-        aliases_idx = getattr(series_bible, "_actor_aliases_index", {})
-        if isinstance(aliases_idx, dict) and aliases_idx:
-            for cand_cand in [target_name.lower(), t_folded.lower()] + ([t_tokens[0].lower()] if t_tokens else []):
-                matched = aliases_idx.get(cand_cand)
-                if matched and matched not in candidates:
-                    candidates.insert(0, matched)
+            # 3. Fast direct alias matching via _actor_aliases_index
+            aliases_idx = getattr(series_bible, "_actor_aliases_index", {})
+            if isinstance(aliases_idx, dict) and aliases_idx:
+                for cand_cand in [target_name.lower(), t_folded.lower()] + ([t_tokens[0].lower()] if t_tokens else []):
+                    matched = aliases_idx.get(cand_cand)
+                    if matched and matched not in candidates:
+                        candidates.insert(0, matched)
 
-        # 4. Aliases in characters snapshot
-        if isinstance(chars, dict):
-            t_low = target_name.lower()
-            f_low = t_folded.lower()
-            first_low = t_tokens[0].lower() if t_tokens else ""
-            for c_k, c_v in chars.items():
-                if c_k.lower() in (t_low, f_low, first_low):
-                    if c_k not in candidates:
-                        candidates.insert(0, c_k)
-                if isinstance(c_v, dict):
-                    aliases = c_v.get("aliases") or []
-                    if isinstance(aliases, list):
-                        for a in aliases:
-                            a_str = str(a).lower().strip()
-                            a_fold = normalize_ascii_diacritics(a_str).lower().strip()
-                            if a_str in (t_low, f_low, first_low) or a_fold in (t_low, f_low, first_low):
-                                if c_k not in candidates:
-                                    candidates.insert(0, c_k)
-                                break
-                    c_tokens = [t for t in re.split(r"[\s\-_]+", c_k) if len(t) >= 2 and t.lower() not in _GENERIC_ROLE_TITLES]
-                    if c_tokens and first_low and c_tokens[0].lower() == first_low:
-                        if c_k not in candidates:
-                            candidates.append(c_k)
-
-        # 5. Character identities direct lookup
-        identities = getattr(series_bible, "character_identities", {})
-        if not identities and isinstance(data, dict):
-            identities = data.get("character_identities", {})
-        if isinstance(identities, dict):
-            t_low = target_name.lower()
-            for id_k in identities.keys():
-                if id_k.lower() == t_low and id_k not in candidates:
-                    candidates.insert(0, id_k)
-
-        # Check identities, characters, and get_character_gender for each candidate
-        for cand in candidates:
-            if hasattr(series_bible, "get_character_identity"):
-                try:
-                    ident = series_bible.get_character_identity(cand)
-                    if ident:
-                        tg = getattr(ident, "true_gender", "")
-                        if tg in ("MASCULINE", "MALE"):
-                            return getattr(ident, "canonical_id", cand) or cand, "MALE", 1.0
-                        elif tg in ("FEMININE", "FEMALE"):
-                            return getattr(ident, "canonical_id", cand) or cand, "FEMALE", 1.0
-                except Exception:
-                    pass
-
+            # 4. Aliases in characters snapshot
             if isinstance(chars, dict):
-                c_val = chars.get(cand)
-                if not c_val:
-                    for k, v in chars.items():
-                        if k.lower() == cand.lower():
-                            c_val = v
-                            break
-                if isinstance(c_val, dict):
-                    g = c_val.get("gender")
-                    conf = float(c_val.get("confidence", 1.0))
-                    verified = bool(c_val.get("has_verified_gender", False))
-                    effective_conf = 1.0 if verified else conf
-                    g_l = (g or "").lower()
-                    if g_l in ("male", "mężczyzna", "masculine"):
-                        return cand, "MALE", effective_conf
-                    elif g_l in ("female", "kobieta", "feminine"):
-                        return cand, "FEMALE", effective_conf
+                t_low = target_name.lower()
+                f_low = t_folded.lower()
+                first_low = t_tokens[0].lower() if t_tokens else ""
+                for c_k, c_v in chars.items():
+                    if c_k.lower() in (t_low, f_low, first_low):
+                        if c_k not in candidates:
+                            candidates.insert(0, c_k)
+                    if isinstance(c_v, dict):
+                        aliases = c_v.get("aliases") or []
+                        if isinstance(aliases, list):
+                            for a in aliases:
+                                a_str = str(a).lower().strip()
+                                a_fold = normalize_ascii_diacritics(a_str).lower().strip()
+                                if a_str in (t_low, f_low, first_low) or a_fold in (t_low, f_low, first_low):
+                                    if c_k not in candidates:
+                                        candidates.insert(0, c_k)
+                                    break
+                        c_tokens = [t for t in re.split(r"[\s\-_]+", c_k) if len(t) >= 2 and t.lower() not in _GENERIC_ROLE_TITLES]
+                        if c_tokens and first_low and c_tokens[0].lower() == first_low:
+                            if c_k not in candidates:
+                                candidates.append(c_k)
 
-            if hasattr(series_bible, "get_character_gender"):
-                try:
-                    bg = series_bible.get_character_gender(cand)
-                    bg_l = (bg or "").lower()
-                    if bg_l in ("male", "mężczyzna", "masculine"):
-                        return cand, "MALE", 1.0
-                    elif bg_l in ("female", "kobieta", "feminine"):
-                        return cand, "FEMALE", 1.0
-                except Exception:
-                    pass
+            # 5. Character identities direct lookup
+            identities = getattr(series_bible, "character_identities", {})
+            if not identities and isinstance(data, dict):
+                identities = data.get("character_identities", {})
+            if isinstance(identities, dict):
+                t_low = target_name.lower()
+                for id_k in identities.keys():
+                    if id_k.lower() == t_low and id_k not in candidates:
+                        candidates.insert(0, id_k)
+
+            # Check identities, characters, and get_character_gender for each candidate
+            for cand in candidates:
+                if hasattr(series_bible, "get_character_identity"):
+                    try:
+                        ident = series_bible.get_character_identity(cand)
+                        if ident:
+                            tg = getattr(ident, "true_gender", "")
+                            if tg in ("MASCULINE", "MALE"):
+                                return _store_and_ret((getattr(ident, "canonical_id", cand) or cand, "MALE", 1.0))
+                            elif tg in ("FEMININE", "FEMALE"):
+                                return _store_and_ret((getattr(ident, "canonical_id", cand) or cand, "FEMALE", 1.0))
+                    except Exception:
+                        pass
+
+                if isinstance(chars, dict):
+                    c_val = chars.get(cand)
+                    if not c_val:
+                        for k, v in chars.items():
+                            if k.lower() == cand.lower():
+                                c_val = v
+                                break
+                    if isinstance(c_val, dict):
+                        g = c_val.get("gender")
+                        conf = float(c_val.get("confidence", 1.0))
+                        verified = bool(c_val.get("has_verified_gender", False))
+                        effective_conf = 1.0 if verified else conf
+                        g_l = (g or "").lower()
+                        if g_l in ("male", "mężczyzna", "masculine"):
+                            return _store_and_ret((cand, "MALE", effective_conf))
+                        elif g_l in ("female", "kobieta", "feminine"):
+                            return _store_and_ret((cand, "FEMALE", effective_conf))
+
+                if hasattr(series_bible, "get_character_gender"):
+                    try:
+                        bg = series_bible.get_character_gender(cand)
+                        bg_l = (bg or "").lower()
+                        if bg_l in ("male", "mężczyzna", "masculine"):
+                            return _store_and_ret((cand, "MALE", 1.0))
+                        elif bg_l in ("female", "kobieta", "feminine"):
+                            return _store_and_ret((cand, "FEMALE", 1.0))
+                    except Exception:
+                        pass
+
+            _store_and_ret(None)
 
     # Weryfikacja bezpośredniej morfologii 1. osoby mówcy w bieżącej scenie / kontekście
     if context_item:

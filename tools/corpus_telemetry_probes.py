@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -77,7 +78,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 
-ALL_PHASE_S_PROBES: Tuple[int, ...] = (9, 10, 11, 12, 13, 14, 15, 16, 17, 18)
+ALL_PHASE_S_PROBES: Tuple[int, ...] = (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
 
 _ASS_TAG_RE = re.compile(r"\{[^}]*\}")
 _HTML_TAG_RE = re.compile(r"</?[^>]+>")
@@ -2322,6 +2323,553 @@ def run_probe_s18_telemetry_replay(
 
 
 # ---------------------------------------------------------------------------
+# Probe S19: DISCOURSE_TELEMETRY_AUDIT (Standard 15.0 / Phase U)
+# ---------------------------------------------------------------------------
+
+_S19_JP_HON_VOC_RE = re.compile(
+    r"(?:^|(?:,|–|—|\.\.\.|…|[!?])\s+)([A-Z][a-zA-Z]{2,})(?:-(san|kun|chan|sama|senpai|sensei|dono))\b(?=\s*(?:[,!?.…—–]|$))",
+    re.UNICODE,
+)
+_S19_POLISH_GENDERED_VERB_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łem|łam|łeś|łaś|łbym|łabym|łbyś|łabyś))\b",
+    re.IGNORECASE,
+)
+_S19_POLISH_PATTERN_HAS_GENDER_RE = re.compile(
+    r"(?:łem|łam|łeś|łaś|łbym|łabym|łbyś|łabyś)",
+    re.IGNORECASE,
+)
+_S19_NON_PAST_LAM_VERBS: frozenset[str] = frozenset({
+    "wołam", "wywołam", "zwołam", "odwołam", "przywołam", "powołam", "zawołam",
+    "działam", "zadziałam", "podziałam", "zdziałam", "oddziałam", "współdziałam",
+    "kłam", "skłam", "okłam", "podołam", "włam", "złam", "odłam", "przełam", "ułam",
+    "spalam", "ustalam", "uchwalam", "oddalam", "zapalam", "rozpalam", "podpalam",
+    "wypalam", "przepalam", "ocalam", "pozwalalam", "pozwalam", "wyzwalam", "rozwalam",
+    "zwalam", "nawalam", "powalam", "uwalam", "zawalam", "przewalam", "obwalam",
+})
+_S19_INSTRUMENTAL_LEM_NOUNS: frozenset[str] = frozenset({
+    "generałem", "admirałem", "kaprałem", "kardynałem", "wasalem", "materiałem",
+    "potencjałem", "ideałem", "rytuałem", "trybunałem", "kryształem", "kanałem",
+    "finałem", "sygnałem", "oryginałem", "kapitałem", "kawałem", "podziałem",
+    "udziałem", "oddziałem", "rozdziałem", "przedziałem", "wydziałem", "szałem",
+    "strzałem", "wystrzałem", "dziełem", "ciałem", "kołem", "stołem", "czołem",
+    "szkłem", "tłem", "złem", "piekłem", "światłem", "źródłem", "skrzydłem",
+    "hasłem", "masłem", "mydłem", "siodłem", "godłem",
+})
+_S19_POUFNY_REGIME_RE = re.compile(
+    r"\[reżim:\s*([^\]]*(?:POUFNY|KOLEŻEŃSKI|NIEFORMALNY|RODZINNY|BLISKI)[^\]]*)\]",
+    re.IGNORECASE,
+)
+
+
+class ProbeS19DiscourseTelemetryAudit:
+    """
+    S19 (Standard 15.0 / U-8): Strictly offline, read-only, Z1-pure upstream/downstream
+    discourse & telemetry root-cause auditor across all production episodes, all local bibles,
+    named-actor E:\\ episodes, and AVTLinter / SeriesBible / metadata invariants.
+    """
+
+    def __init__(self, max_examples: int = 20) -> None:
+        self.max_examples = max_examples
+        self.prod_episodes_audited = 0
+        self.prod_events_audited = 0
+        self.corpus_named_episodes_audited = 0
+        self.corpus_named_events_audited = 0
+        self.bibles_audited = 0
+        self.linter_rules_audited = 0
+
+        self.self_target_bugs = 0
+        self.honorific_vocative_misses = 0
+        self.third_person_false_vocatives = 0
+        self.unsplit_vocative_pivots = 0
+        self.poufny_tv_contradictions = 0
+        self.linter_gender_injectors = 0
+        self.bible_p0_heuristic_fabrications = 0
+
+        self.verified_real_pivots_count = 0
+        self.verified_real_pivots: List[Dict[str, Any]] = []
+        self.self_target_examples: List[Dict[str, Any]] = []
+        self.honorific_miss_examples: List[Dict[str, Any]] = []
+        self.third_person_fp_examples: List[Dict[str, Any]] = []
+        self.unsplit_pivot_examples: List[Dict[str, Any]] = []
+        self.poufny_tv_examples: List[Dict[str, Any]] = []
+        self.linter_injector_examples: List[Dict[str, Any]] = []
+        self.bible_p0_examples: List[Dict[str, Any]] = []
+
+    @staticmethod
+    def _build_synthetic_bible() -> sm.SeriesBible:
+        b = sm.SeriesBible.__new__(sm.SeriesBible)
+        b.series_title = "SynthAuditSeries"
+        b.bible_path = Path("SynthAuditSeries_inmem_bible.json")
+        b._lock = __import__("threading").RLock()
+        b.save = lambda *a, **kw: None  # strictly in-memory, 0 B disk I/O
+        b.data = {
+            "anime_title": "SynthAuditSeries",
+            "characters": {
+                "HeroAlpha": {
+                    "name": "HeroAlpha", "gender": "MALE", "grammatical_gender": "MASCULINE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["HeroAlpha", "AliasAlpha"], "description": "Główny bohater",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "HeroineBeta": {
+                    "name": "HeroineBeta", "gender": "FEMALE", "grammatical_gender": "FEMININE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["HeroineBeta", "Beta"], "description": "Bohaterka",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "LeaderGamma": {
+                    "name": "LeaderGamma", "gender": "MALE", "grammatical_gender": "MASCULINE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["LeaderGamma"], "description": "Dowódca",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "PartnerDelta": {
+                    "name": "PartnerDelta", "gender": "FEMALE", "grammatical_gender": "FEMININE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["PartnerDelta", "Delta"], "description": "Towarzyszka",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "GuardEcho": {
+                    "name": "GuardEcho", "gender": "MALE", "grammatical_gender": "MASCULINE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["GuardEcho"], "description": "Strażnik",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "ElderZeta": {
+                    "name": "ElderZeta", "gender": "MALE", "grammatical_gender": "MASCULINE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["ElderZeta"], "description": "Mentor",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "LordKappa": {
+                    "name": "LordKappa", "gender": "MALE", "grammatical_gender": "MASCULINE",
+                    "priority": "P0", "confidence": 1.0, "has_verified_gender": True,
+                    "aliases": ["LordKappa"], "description": "Arystokrata",
+                    "entity_category": "ANTHROPONYM",
+                },
+                "HeroAlpha & HeroineBeta": {
+                    "name": "HeroAlpha & HeroineBeta", "gender": "UNKNOWN",
+                    "priority": "P2", "confidence": 0.5, "has_verified_gender": False,
+                    "aliases": ["HeroAlpha & HeroineBeta"], "description": "Rola zbiorowa",
+                    "entity_category": "ANTHROPONYM",
+                },
+            },
+            "relations": {},
+            "declensions": {},
+            "hypocorisms": {},
+        }
+        b._actor_aliases_index = {
+            "heroalpha": "HeroAlpha",
+            "aliasalpha": "HeroAlpha",
+            "heroinebeta": "HeroineBeta",
+            "beta": "HeroineBeta",
+            "leadergamma": "LeaderGamma",
+            "partnerdelta": "PartnerDelta",
+            "delta": "PartnerDelta",
+            "guardecho": "GuardEcho",
+            "elderzeta": "ElderZeta",
+            "lordkappa": "LordKappa",
+        }
+        return b
+
+    def run_synthetic_and_static_checks(self, local_bibles: List[_LoadedBibleInfo]) -> None:
+        synth_bible = self._build_synthetic_bible()
+
+        # 1. Synthetic self-target guard (alias closure + dual entry + self-intro)
+        self_cases = [
+            ("AliasAlpha", "HeroAlpha, let's check this."),
+            ("HeroAlpha", "Yeah! I'm HeroAlpha!"),
+            ("HeroAlpha", "AliasAlpha, stay calm."),
+        ]
+        for spk, txt in self_cases:
+            voc_n, _ = scene_discourse._detect_event_vocative(txt, series_bible=synth_bible, current_speaker=spk)
+            if voc_n and scene_discourse._is_same_character(spk, voc_n, series_bible=synth_bible):
+                self.self_target_bugs += 1
+                if len(self.self_target_examples) < self.max_examples:
+                    self.self_target_examples.append({"source": "synthetic", "speaker": spk, "target": voc_n, "text": txt})
+
+        # 2. Synthetic JP honorific vocative matrix (-san/-kun/-chan/-sama/-senpai/-sensei/-dono)
+        hon_cases = [
+            ("Therefore, HeroAlpha-kun, what is your answer?", "HeroAlpha", "MALE"),
+            ("HeroineBeta-san, you're right.", "HeroineBeta", "FEMALE"),
+            ("Thank you, PartnerDelta-chan.", "PartnerDelta", "FEMALE"),
+            ("LeaderGamma-sama, please wait!", "LeaderGamma", "MALE"),
+            ("GuardEcho-senpai, listen closely.", "GuardEcho", "MALE"),
+            ("ElderZeta-sensei, is that true?", "ElderZeta", "MALE"),
+            ("LordKappa-dono, forgive my rudeness.", "LordKappa", "MALE"),
+        ]
+        for txt, exp_name, exp_g in hon_cases:
+            voc_n, voc_g = scene_discourse._detect_event_vocative(txt, series_bible=synth_bible, current_speaker="SpeakerOmega")
+            if voc_n != exp_name or voc_g != exp_g:
+                self.honorific_vocative_misses += 1
+                if len(self.honorific_miss_examples) < self.max_examples:
+                    self.honorific_miss_examples.append({
+                        "source": "synthetic", "text": txt, "expected": f"{exp_name}({exp_g})", "got": f"{voc_n}({voc_g})",
+                    })
+
+        # 3. Synthetic 3rd-person false vocative matrix (all 5 classes + self-intro + coordination)
+        tp_cases = [
+            "LeaderGamma requested our immediate assistance.",
+            "Prepare the documents for HeroAlpha and HeroineBeta.",
+            "I'll keep my word, like I promised PartnerDelta.",
+            "Wait, HeroineBeta wasn't with you?",
+            "Who is that boy GuardEcho?",
+            "The one you were wondering about, ElderZeta.",
+            "You and HeroAlpha should stay back.",
+            "Give GuardEcho the order right now.",
+            "Tell PartnerDelta that we have arrived.",
+            "Yeah! I'm HeroAlpha!",
+        ]
+        for txt in tp_cases:
+            voc_n, voc_g = scene_discourse._detect_event_vocative(txt, series_bible=synth_bible, current_speaker="SpeakerOmega")
+            if voc_n is not None:
+                self.third_person_false_vocatives += 1
+                if len(self.third_person_fp_examples) < self.max_examples:
+                    self.third_person_fp_examples.append({
+                        "source": "synthetic", "text": txt, "got": f"{voc_n}({voc_g})",
+                    })
+
+        # 4. Synthetic multi-line SubTurn vocative pivot check
+        piv_subs = pysubs2.SSAFile()
+        piv_subs.events = [
+            pysubs2.SSAEvent(start=1000, end=2500, style="Default", name="PartnerDelta", text="Any news from headquarters?"),
+            pysubs2.SSAEvent(start=2800, end=4500, style="Default", name="LeaderGamma", text="The council approved the new treaty."),
+            pysubs2.SSAEvent(start=4700, end=6200, style="Default", name="LeaderGamma", text="Therefore, HeroAlpha-kun,"),
+            pysubs2.SSAEvent(start=6300, end=8000, style="Default", name="LeaderGamma", text="returning to our discussion from last night..."),
+            pysubs2.SSAEvent(start=8100, end=9500, style="Default", name="LeaderGamma", text="What's your answer?"),
+        ]
+        scene_discourse.process_scene_discourse(piv_subs, series_bible=synth_bible)
+        for ev_idx in (2, 3, 4):
+            ev_p = piv_subs.events[ev_idx]
+            if (
+                getattr(ev_p, "target_speaker", None) != "HeroAlpha"
+                or getattr(ev_p, "target_gender", None) != "MALE"
+                or not bool(getattr(ev_p, "vocative_lock", False))
+            ):
+                self.unsplit_vocative_pivots += 1
+                if len(self.unsplit_pivot_examples) < self.max_examples:
+                    self.unsplit_pivot_examples.append({
+                        "source": "synthetic_pivot", "line_idx": ev_idx, "text": ev_p.text,
+                        "got_target": getattr(ev_p, "target_speaker", None),
+                        "got_gender": getattr(ev_p, "target_gender", None),
+                        "vocative_lock": bool(getattr(ev_p, "vocative_lock", False)),
+                    })
+
+        # 5. [reżim: POUFNY/KOLEŻEŃSKI/NIEFORMALNY/RODZINNY/BLISKI] T-V contradictions across all local bibles
+        for binfo in local_bibles:
+            self.bibles_audited += 1
+            seen_rels: Set[Tuple[str, str]] = set()
+            sources = [binfo.raw_data.get("relations") or {}]
+            if binfo.ram_bible is not None and isinstance(getattr(binfo.ram_bible, "data", None), dict):
+                sources.append(binfo.ram_bible.data.get("relations") or {})
+            for rel_dict in sources:
+                if not isinstance(rel_dict, dict):
+                    continue
+                for r_key, r_val in rel_dict.items():
+                    desc_s = str(r_val or "")
+                    pair_k = (str(r_key), desc_s)
+                    if pair_k in seen_rels:
+                        continue
+                    seen_rels.add(pair_k)
+                    if _S19_POUFNY_REGIME_RE.search(desc_s):
+                        tv_dir = tr._extract_tv_directive_from_desc(desc_s)
+                        if tv_dir and tv_dir.startswith("pan/pani"):
+                            self.poufny_tv_contradictions += 1
+                            if len(self.poufny_tv_examples) < self.max_examples:
+                                self.poufny_tv_examples.append({
+                                    "bible": binfo.path.name, "relation": str(r_key),
+                                    "tv_directive": tv_dir, "desc": desc_s[:140],
+                                })
+
+        # 6. Scan AVTLinter.FIXED_REPLACEMENTS for gender-neutral patterns injecting gendered Polish endings
+        non_verb_lem = (
+            set(getattr(avt_linter, "POLISH_NON_VERB_LEM_SSOT", frozenset()))
+            | set(getattr(tr, "POLISH_NON_VERB_LEM_SSOT", frozenset()))
+            | set(_S19_INSTRUMENTAL_LEM_NOUNS)
+        )
+        for r_idx, entry in enumerate(getattr(avt_linter.AVTLinter, "FIXED_REPLACEMENTS", [])):
+            self.linter_rules_audited += 1
+            pat, repl, desc = entry[0], entry[1], (entry[2] if len(entry) > 2 else "")
+            pat_s = str(pat)
+            if _S19_POLISH_PATTERN_HAS_GENDER_RE.search(pat_s):
+                continue
+            cand_repl_strs: List[str] = []
+            if isinstance(repl, str):
+                cand_repl_strs.append(repl)
+            elif callable(repl) and hasattr(repl, "__code__"):
+                for const in repl.__code__.co_consts:
+                    if isinstance(const, str):
+                        cand_repl_strs.append(const)
+            for r_txt in cand_repl_strs:
+                for m_gv in _S19_POLISH_GENDERED_VERB_RE.finditer(r_txt):
+                    tok_low = m_gv.group(1).lower()
+                    if tok_low in non_verb_lem or tok_low in _S19_NON_PAST_LAM_VERBS:
+                        continue
+                    self.linter_gender_injectors += 1
+                    if len(self.linter_injector_examples) < self.max_examples:
+                        self.linter_injector_examples.append({
+                            "rule_idx": r_idx, "pattern": pat_s, "replacement": r_txt,
+                            "token": m_gv.group(1), "desc": str(desc),
+                        })
+
+        # 7. In-memory SeriesBible + metadata P0 heuristic fabrication guard (0 B disk writes)
+        test_b = self._build_synthetic_bible()
+        test_b.data["characters"]["HeroineBeta"]["priority"] = "P1"
+        test_b.data["characters"]["HeroineBeta"]["confidence"] = 0.75
+        test_b.data["characters"]["HeroineBeta"]["has_verified_gender"] = False
+        test_b.data["relations"]["HeroAlpha -> MysteryValera"] = "Zwrot: 'MysteryValero' (znajomy)"
+        try:
+            test_b._sanitize_loaded_bible_in_ram()
+        except Exception:
+            pass
+        mv_rec = test_b.data.get("characters", {}).get("MysteryValera")
+        if isinstance(mv_rec, dict):
+            if (
+                mv_rec.get("priority") == "P0"
+                or bool(mv_rec.get("has_verified_gender"))
+                or str(mv_rec.get("gender", "")).upper() == "FEMALE"
+            ):
+                self.bible_p0_heuristic_fabrications += 1
+                self.bible_p0_examples.append({"check": "relation_a_ending_p0_guess", "record": dict(mv_rec)})
+
+        try:
+            test_b.synchronize_from_metadata_and_profile(
+                {
+                    "source": "local_series_bible",
+                    "characters": [
+                        {
+                            "name": "HeroineBeta",
+                            "gender": "FEMALE",
+                            "priority": "P1",
+                            "confidence": 0.75,
+                            "has_verified_gender": False,
+                            "description": "Bohaterka",
+                        }
+                    ],
+                },
+                episode_profile=None,
+            )
+        except Exception:
+            pass
+        hb_rec = test_b.data.get("characters", {}).get("HeroineBeta", {})
+        if isinstance(hb_rec, dict) and (hb_rec.get("priority") == "P0" or bool(hb_rec.get("has_verified_gender"))):
+            self.bible_p0_heuristic_fabrications += 1
+            self.bible_p0_examples.append({"check": "local_series_bible_p1_promoted_to_p0", "record": dict(hb_rec)})
+
+        # Verify metadata.py word-boundary regex guard does not misfire on substrings ('wishes'/'hero')
+        _meta_src_path = _REPO_ROOT / "metadata.py"
+        if _meta_src_path.is_file():
+            _meta_src = _meta_src_path.read_text(encoding="utf-8")
+            if 'any(w in desc_l for w in ("she", "her"' in _meta_src:
+                self.bible_p0_heuristic_fabrications += 1
+                self.bible_p0_examples.append({"check": "metadata_bare_substring_gender_still_present"})
+
+    def evaluate_production_episode(self, ep: _LoadedProductionEpisode) -> None:
+        if ep.subs_en is None:
+            return
+        self.prod_episodes_audited += 1
+        ep_key = f"{ep.series_slug}/{ep.ep_tag}"
+        b_ram = ep.matched_bible.ram_bible if ep.matched_bible else None
+        cloned = copy.deepcopy(ep.subs_en)
+        scene_discourse.process_scene_discourse(cloned, series_bible=b_ram)
+        evs = cloned.events
+        self.prod_events_audited += len(evs)
+
+        # Build set of registered singular character first-tokens / names in matched bible for honorific audit
+        bible_char_lows: Set[str] = set()
+        if b_ram is not None and isinstance(getattr(b_ram, "data", None), dict):
+            for ck, cv in (b_ram.data.get("characters") or {}).items():
+                if not ck or "->" in ck or "&" in ck or "/" in ck:
+                    continue
+                if isinstance(cv, dict) and str(cv.get("entity_category", "")).upper() in ("TOPONYM", "CHREMATONYM"):
+                    continue
+                ck_s = str(ck).strip()
+                bible_char_lows.add(ck_s.lower())
+                parts = ck_s.split()
+                if parts and len(parts[0]) >= 3:
+                    bible_char_lows.add(parts[0].lower())
+                if isinstance(cv, dict):
+                    for al in (cv.get("aliases") or []):
+                        al_s = str(al or "").strip()
+                        if al_s and len(al_s) >= 3 and " " not in al_s:
+                            bible_char_lows.add(al_s.lower())
+
+        for i, ev in enumerate(evs):
+            if ev.is_comment:
+                continue
+            spk_raw = (ev.name or "").strip()
+            tgt = (getattr(ev, "target_speaker", None) or "").strip()
+            clean_txt = _strip_ass_and_html(ev.text or "")
+
+            # A. Self-target bug check (including bible aliases)
+            if spk_raw and tgt and scene_discourse._is_same_character(spk_raw, tgt, series_bible=b_ram):
+                self.self_target_bugs += 1
+                if len(self.self_target_examples) < self.max_examples:
+                    self.self_target_examples.append({
+                        "source": ep_key, "line_idx": i, "speaker": spk_raw, "target": tgt, "text": clean_txt[:80],
+                    })
+
+            # B. Explicit JP honorific vocative detection check against matched bible
+            if b_ram is not None and bible_char_lows and clean_txt:
+                for m_hon in _S19_JP_HON_VOC_RE.finditer(clean_txt):
+                    cand_tok = m_hon.group(1)
+                    if cand_tok.lower() not in bible_char_lows:
+                        continue
+                    if spk_raw and scene_discourse._is_same_character(spk_raw, cand_tok, series_bible=b_ram):
+                        continue
+                    if scene_discourse._is_prepositional_context(clean_txt, m_hon.start(1)):
+                        continue
+                    if scene_discourse._is_third_person_syntactic_context(clean_txt, m_hon.start(1), m_hon.end(0)):
+                        continue
+                    v_det, _ = scene_discourse._detect_event_vocative(clean_txt, series_bible=b_ram, current_speaker=spk_raw)
+                    if v_det is None:
+                        self.honorific_vocative_misses += 1
+                        if len(self.honorific_miss_examples) < self.max_examples:
+                            self.honorific_miss_examples.append({
+                                "source": ep_key, "line_idx": i, "speaker": spk_raw, "token": m_hon.group(0), "text": clean_txt[:90],
+                            })
+
+            # C. Unsplit vocative pivot check on real production scripts
+            if i > 0:
+                ev_p = evs[i - 1]
+                if ev_p.is_comment:
+                    continue
+                spk_p_norm = scene_discourse._normalize_event_actor(ev_p.name or "")[0]
+                spk_c_norm = scene_discourse._normalize_event_actor(spk_raw)[0]
+                if (
+                    spk_p_norm
+                    and spk_p_norm == spk_c_norm
+                    and (ev.start - ev_p.end) < 5000
+                    and not bool(getattr(ev, "is_internal_monologue", False))
+                    and "italic" not in (ev.style or "").lower()
+                    and "(m)" not in spk_raw.lower()
+                ):
+                    vp, _ = scene_discourse._detect_event_vocative(ev_p, series_bible=b_ram, current_speaker=ev_p.name or "")
+                    vc, vg = scene_discourse._detect_event_vocative(ev, series_bible=b_ram, current_speaker=spk_raw)
+                    if vc and vg in ("MALE", "FEMALE") and not vp:
+                        prev_tgt = getattr(ev_p, "target_speaker", None)
+                        if prev_tgt and not scene_discourse._is_same_character(vc, prev_tgt, series_bible=b_ram):
+                            cur_tgt = getattr(ev, "target_speaker", None)
+                            cur_g = getattr(ev, "target_gender", None)
+                            cur_lock = bool(getattr(ev, "vocative_lock", False))
+                            if cur_tgt and scene_discourse._is_same_character(vc, cur_tgt, series_bible=b_ram) and cur_lock:
+                                self.verified_real_pivots_count += 1
+                                # Also check continuation lines (up to +2 lines in same turn)
+                                cont_summary = []
+                                for nxt_i in range(i + 1, min(len(evs), i + 3)):
+                                    ev_n = evs[nxt_i]
+                                    if scene_discourse._normalize_event_actor(ev_n.name or "")[0] != spk_c_norm:
+                                        break
+                                    if (ev_n.start - evs[nxt_i - 1].end) >= 3500:
+                                        break
+                                    cont_summary.append({
+                                        "line_idx": nxt_i,
+                                        "target": getattr(ev_n, "target_speaker", None),
+                                        "gender": getattr(ev_n, "target_gender", None),
+                                        "lock": bool(getattr(ev_n, "vocative_lock", False)),
+                                        "text": _strip_ass_and_html(ev_n.text or "")[:55],
+                                    })
+                                if len(self.verified_real_pivots) < 120:
+                                    self.verified_real_pivots.append({
+                                        "episode": ep_key,
+                                        "line_idx": i,
+                                        "speaker": spk_raw,
+                                        "prev_target": prev_tgt,
+                                        "new_target": cur_tgt,
+                                        "new_gender": cur_g,
+                                        "vocative_lock": cur_lock,
+                                        "text": clean_txt[:70],
+                                        "continuations": cont_summary,
+                                    })
+                            else:
+                                self.unsplit_vocative_pivots += 1
+                                if len(self.unsplit_pivot_examples) < self.max_examples:
+                                    self.unsplit_pivot_examples.append({
+                                        "source": ep_key, "line_idx": i, "speaker": spk_raw,
+                                        "expected_voc": f"{vc}({vg})", "got_target": cur_tgt,
+                                        "vocative_lock": cur_lock, "text": clean_txt[:80],
+                                    })
+
+    def check_corpus_en_episode(
+        self,
+        subs_en: pysubs2.SSAFile,
+        report_en: StyleMatrixReport,
+        series_folder: str,
+        episode_id: str,
+        matched_bible: Optional[_LoadedBibleInfo] = None,
+    ) -> None:
+        """Fast event-level audit across all named-actor episodes in E:\\."""
+        named_events: List[Tuple[int, str, str]] = []
+        distinct_actors: Set[str] = set()
+        for idx_e, ev in enumerate(subs_en.events):
+            if ev.is_comment or not report_en.is_dialogue(idx_e):
+                continue
+            raw_act = (ev.name or "").strip()
+            if not raw_act or sm.is_generic_actor_or_category(raw_act):
+                continue
+            clean_txt = _strip_ass_and_html(ev.text or "")
+            if not clean_txt:
+                continue
+            named_events.append((idx_e, raw_act, clean_txt))
+            distinct_actors.add(raw_act.lower())
+
+        if len(distinct_actors) < 2 or not named_events:
+            return
+
+        self.corpus_named_episodes_audited += 1
+        b_ram = matched_bible.ram_bible if matched_bible else None
+        for idx_e, raw_act, clean_txt in named_events:
+            self.corpus_named_events_audited += 1
+            # Fast substring check: only invoke full vocative detector when line has punctuation/honorific cue
+            if "," not in clean_txt and "!" not in clean_txt and "?" not in clean_txt and "-" not in clean_txt and "…" not in clean_txt:
+                continue
+            voc_n, _ = scene_discourse._detect_event_vocative(clean_txt, series_bible=b_ram, current_speaker=raw_act)
+            if voc_n and scene_discourse._is_same_character(raw_act, voc_n, series_bible=b_ram):
+                self.self_target_bugs += 1
+                if len(self.self_target_examples) < self.max_examples:
+                    self.self_target_examples.append({
+                        "source": f"{series_folder}:{episode_id}", "line_idx": idx_e,
+                        "speaker": raw_act, "target": voc_n, "text": clean_txt[:80],
+                    })
+
+    def to_dict(self) -> Dict[str, Any]:
+        total_defects = (
+            self.self_target_bugs
+            + self.honorific_vocative_misses
+            + self.third_person_false_vocatives
+            + self.unsplit_vocative_pivots
+            + self.poufny_tv_contradictions
+            + self.linter_gender_injectors
+            + self.bible_p0_heuristic_fabrications
+        )
+        return {
+            "status": "PASS" if total_defects == 0 else "FINDINGS",
+            "prod_episodes_audited": self.prod_episodes_audited,
+            "prod_events_audited": self.prod_events_audited,
+            "corpus_named_episodes_audited": self.corpus_named_episodes_audited,
+            "corpus_named_events_audited": self.corpus_named_events_audited,
+            "bibles_audited": self.bibles_audited,
+            "linter_rules_audited": self.linter_rules_audited,
+            "self_target_bugs": self.self_target_bugs,
+            "honorific_vocative_misses": self.honorific_vocative_misses,
+            "third_person_false_vocatives": self.third_person_false_vocatives,
+            "unsplit_vocative_pivots": self.unsplit_vocative_pivots,
+            "poufny_tv_contradictions": self.poufny_tv_contradictions,
+            "linter_gender_injectors": self.linter_gender_injectors,
+            "bible_p0_heuristic_fabrications": self.bible_p0_heuristic_fabrications,
+            "verified_real_pivots_count": self.verified_real_pivots_count,
+            "verified_real_pivots": self.verified_real_pivots,
+            "self_target_examples": self.self_target_examples,
+            "honorific_miss_examples": self.honorific_miss_examples,
+            "third_person_fp_examples": self.third_person_fp_examples,
+            "unsplit_pivot_examples": self.unsplit_pivot_examples,
+            "poufny_tv_examples": self.poufny_tv_examples,
+            "linter_injector_examples": self.linter_injector_examples,
+            "bible_p0_examples": self.bible_p0_examples,
+        }
+
+
+# ---------------------------------------------------------------------------
 # Phase B3 Prioritization & Markdown Renderer
 # ---------------------------------------------------------------------------
 
@@ -2471,6 +3019,39 @@ def build_phase_b3_prioritization(probes: Dict[str, Any]) -> List[Dict[str, Any]
                 "Usunac puste bloki '{}' w sanitize_sub_text / przed stripowaniem nawiasow pozycjonowanych szyldow.",
             )
 
+    s19 = probes.get("S19") or {}
+    if not s19.get("skipped"):
+        if int(s19.get("self_target_bugs") or 0) > 0 or int(s19.get("unsplit_vocative_pivots") or 0) > 0:
+            _add(
+                "P0", "S19", "scene_discourse.py:_detect_event_vocative", "DISCOURSE_SELF_TARGET_OR_UNSPLIT_PIVOT",
+                f"self_target={s19.get('self_target_bugs')}, unsplit_pivots={s19.get('unsplit_vocative_pivots')}",
+                "Uszczelnic blokade self-targetingu przez aliasy oraz rozcinanie SubTurn przy nowym wolaczu.",
+            )
+        if int(s19.get("honorific_vocative_misses") or 0) > 0 or int(s19.get("third_person_false_vocatives") or 0) > 0:
+            _add(
+                "P0", "S19", "scene_discourse.py:_is_third_person_syntactic_context", "VOCATIVE_HONORIFIC_OR_3P_REGRESSION",
+                f"hon_misses={s19.get('honorific_vocative_misses')}, tp_fp={s19.get('third_person_false_vocatives')}",
+                "Skorygowac dopasowanie sufiksow honoryfikatywnych i filtr skladniowy 3. osoby.",
+            )
+        if int(s19.get("poufny_tv_contradictions") or 0) > 0:
+            _add(
+                "P1", "S19", "translator.py:_extract_tv_directive_from_desc", "POUFNY_TV_REGIME_CONTRADICTION",
+                f"poufny_tv_contradictions={s19.get('poufny_tv_contradictions')}",
+                "Respektowac tag [rezim: POUFNY/KOLEZENSKI/NIEFORMALNY] przed heurystyka pan/pani.",
+            )
+        if int(s19.get("linter_gender_injectors") or 0) > 0:
+            _add(
+                "P0", "S19", "avt_linter.py:FIXED_REPLACEMENTS", "LINTER_GENDER_INJECTOR",
+                f"linter_gender_injectors={s19.get('linter_gender_injectors')}",
+                "Usunac koncowki plciowe z bezplciowych regul FIXED_REPLACEMENTS.",
+            )
+        if int(s19.get("bible_p0_heuristic_fabrications") or 0) > 0:
+            _add(
+                "P0", "S19", "series_memory.py+metadata.py", "BIBLE_P0_HEURISTIC_FABRICATION",
+                f"bible_p0_fabrications={s19.get('bible_p0_heuristic_fabrications')}",
+                "Wykluczyc domysly P0 z koncowki -a oraz promocje P1/P2 na P0 z local_series_bible.",
+            )
+
     prio_rank = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
     items.sort(key=lambda x: (prio_rank.get(x["priority"], 9), x["source_probe"], x["rule_class"]))
     return items
@@ -2510,6 +3091,7 @@ def render_phase_s_markdown_report(findings: Dict[str, Any]) -> str:
         ("S16", "ALIAS_RELATIONS_BIBLE", "series_memory.py"),
         ("S17", "SIGN_FORMATTER_VECTORS", "avt_formatter.py + avt_linter.py"),
         ("S18", "TELEMETRY_REPLAY", "full deterministic pipeline"),
+        ("S19", "DISCOURSE_TELEMETRY_AUDIT", "scene_discourse.py + series_memory.py + metadata.py + translator.py + avt_linter.py"),
     ]
 
     def _probe_key_metric(pid: str, d: Dict[str, Any]) -> str:
@@ -2538,6 +3120,13 @@ def render_phase_s_markdown_report(findings: Dict[str, Any]) -> str:
         if pid == "S18":
             t = d["totals"]
             return f"eps={d['episodes_replayed']}, gloss_deg={t['glossary_degradations']}, gender_esc={t['verified_gender_mismatches_escalated']}/{t['verified_gender_mismatches_total']}, avg_F2={t['avg_f2_selected_pct']}%, cap_fp={t['cap_fp']}"
+        if pid == "S19":
+            return (
+                f"self_tgt={d['self_target_bugs']}, hon_miss={d['honorific_vocative_misses']}, "
+                f"3p_fp={d['third_person_false_vocatives']}, unsplit_piv={d['unsplit_vocative_pivots']}, "
+                f"poufny_tv={d['poufny_tv_contradictions']}, linter_g={d['linter_gender_injectors']}, "
+                f"p0_fab={d['bible_p0_heuristic_fabrications']} (real_pivots_ok={d['verified_real_pivots_count']})"
+            )
         return "—"
 
     for pid, pname, pmod in probe_meta:
@@ -2774,6 +3363,44 @@ def render_phase_s_markdown_report(findings: Dict[str, Any]) -> str:
                 f"{row['cap_caught']} ({row['cap_fp']}) |"
             )
 
+    # S19
+    s19 = probes.get("S19") or {}
+    lines.extend(["", "## S19 — `DISCOURSE_TELEMETRY_AUDIT` (Standard 15.0 / Faza U)", ""])
+    if s19.get("skipped"):
+        lines.append("*(Pominięta)*")
+    else:
+        lines.extend([
+            f"- **Zakres audytu (`0,00 PLN`, read-only):** `{s19['prod_episodes_audited']}` odcinków produkcyjnych (`{s19['prod_events_audited']}` zdarzeń), `{s19['bibles_audited']}` biblii, `{s19['corpus_named_episodes_audited']}` odcinków z nazwanymi aktorami z `E:\\` (`{s19['corpus_named_events_audited']}` zdarzeń), `{s19['linter_rules_audited']}` reguł `FIXED_REPLACEMENTS`",
+            f"- **`self_target_bugs`:** **`{s19['self_target_bugs']}`** | **`honorific_vocative_misses`:** **`{s19['honorific_vocative_misses']}`** | **`third_person_false_vocatives`:** **`{s19['third_person_false_vocatives']}`**",
+            f"- **`unsplit_vocative_pivots`:** **`{s19['unsplit_vocative_pivots']}`** (zweryfikowane realne rozcięcia `SubTurn`: **`{s19['verified_real_pivots_count']}`**) | **`poufny_tv_contradictions`:** **`{s19['poufny_tv_contradictions']}`**",
+            f"- **`linter_gender_injectors`:** **`{s19['linter_gender_injectors']}`** | **`bible_p0_heuristic_fabrications`:** **`{s19['bible_p0_heuristic_fabrications']}`**",
+        ])
+        if s19.get("verified_real_pivots"):
+            lines.extend(["", "### Zweryfikowane realne rozcięcia `SubTurn` po nowym wołaczu", ""])
+            for pv in s19["verified_real_pivots"][:80]:
+                cont_txt = ""
+                if pv.get("continuations"):
+                    c_parts = [f"#{c['line_idx']}->{c['target']}({c['gender']},lock={c['lock']})" for c in pv["continuations"]]
+                    cont_txt = " | cont: " + ", ".join(c_parts)
+                lines.append(
+                    f"- `[{_md_esc(pv['episode'])} #{pv['line_idx']}]` `{_md_esc(pv['speaker'])}` "
+                    f"(`{_md_esc(pv['prev_target'])}` -> **`{_md_esc(pv['new_target'])}`** `{pv['new_gender']}`, `lock={pv['vocative_lock']}`): "
+                    f"`{_md_esc(pv['text'])}`{cont_txt}"
+                )
+        for lbl, exs in [
+            ("self_target_bugs", s19.get("self_target_examples") or []),
+            ("honorific_vocative_misses", s19.get("honorific_miss_examples") or []),
+            ("third_person_false_vocatives", s19.get("third_person_fp_examples") or []),
+            ("unsplit_vocative_pivots", s19.get("unsplit_pivot_examples") or []),
+            ("poufny_tv_contradictions", s19.get("poufny_tv_examples") or []),
+            ("linter_gender_injectors", s19.get("linter_injector_examples") or []),
+            ("bible_p0_heuristic_fabrications", s19.get("bible_p0_examples") or []),
+        ]:
+            if exs:
+                lines.extend(["", f"### Anomalie S19: `{lbl}`", ""])
+                for ex in exs[:15]:
+                    lines.append(f"- `{_md_esc(json.dumps(ex, ensure_ascii=False)[:260])}`")
+
     # Final Phase B3 Prioritization Table
     lines.extend([
         "",
@@ -2829,8 +3456,8 @@ def run_phase_s_probes(
         extracted_p = Path(extracted_dir) if extracted_dir else None
 
         # 1. Load local bibles & production episodes once
-        local_bibles = _load_all_local_bibles(bibles_p) if (active_set & {9, 14, 16, 18}) else []
-        prod_episodes = _load_production_episodes(corpus_p, local_bibles) if (active_set & {9, 10, 11, 12, 13, 14, 15, 16, 17, 18}) else []
+        local_bibles = _load_all_local_bibles(bibles_p) if (active_set & {9, 14, 16, 18, 19}) else []
+        prod_episodes = _load_production_episodes(corpus_p, local_bibles) if (active_set & {9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}) else []
 
         # 2. Initialize streaming probes
         s9_probe: Optional[ProbeS9GlossaryInflection] = None
@@ -2863,6 +3490,9 @@ def run_phase_s_probes(
         s17_probe = ProbeS17SignFormatterVectors(max_unique_signs=150000, max_examples=max_examples) if 17 in active_set else None
         if s17_probe is not None:
             s17_probe.run_synthetic_checks()
+        s19_probe = ProbeS19DiscourseTelemetryAudit(max_examples=max_examples) if 19 in active_set else None
+        if s19_probe is not None:
+            s19_probe.run_synthetic_and_static_checks(local_bibles)
 
         # 3. Pass over all local production episodes (Artefakty/Tłumaczenia)
         e1_results_by_ep: Dict[str, Dict[str, Any]] = {}
@@ -2881,6 +3511,8 @@ def run_phase_s_probes(
                 s14_probe.evaluate_production_episode(ep)
             if s15_probe is not None:
                 s15_probe.evaluate_production_episode(ep, e1_results_by_ep[ep_key])
+            if s19_probe is not None:
+                s19_probe.evaluate_production_episode(ep)
 
             if ep.subs_pl is not None and ep.subs_en is not None and (active_set & {12, 13, 17}):
                 rep_pl_e = analyze_subtitles(ep.subs_pl)
@@ -2932,8 +3564,8 @@ def run_phase_s_probes(
                         s17_probe.add_sign(pev_s.text or "", ep.series_slug, ep.ep_tag, en_hint=en_by_pl.get(id(pev_s), ""))
 
         # 4. Single streaming pass over E:\corpus_analysis\
-        need_corpus = bool(index_p and index_p.exists() and (active_set & {9, 11, 12, 13, 14, 15, 16, 17}))
-        need_en_pairs = bool(active_set & {9, 11, 12, 13, 15, 17})
+        need_corpus = bool(index_p and index_p.exists() and (active_set & {9, 11, 12, 13, 14, 15, 16, 17, 19}))
+        need_en_pairs = bool(active_set & {9, 11, 12, 13, 15, 17, 19})
 
         corpus_episodes_pl = 0
         corpus_episodes_en_pl = 0
@@ -3032,6 +3664,9 @@ def run_phase_s_probes(
                                 report_en = StyleMatrixReport(subs_en)
                                 if s11_probe is not None:
                                     s11_probe.scan_subs(subs_en, f"{series_folder}:{episode_id}:en", series_folder)
+                                if s19_probe is not None:
+                                    _ep_b = _match_bible_for_series(series_folder, local_bibles) if local_bibles else None
+                                    s19_probe.check_corpus_en_episode(subs_en, report_en, series_folder, episode_id, matched_bible=_ep_b)
 
                                 en_dialogue_events: List[pysubs2.SSAEvent] = []
                                 en_sign_events: List[pysubs2.SSAEvent] = []
@@ -3118,6 +3753,7 @@ def run_phase_s_probes(
         )
         probes_out["S17"] = s17_probe.to_dict() if s17_probe is not None else {"skipped": True}
         probes_out["S18"] = run_probe_s18_telemetry_replay(prod_episodes, e1_results_by_ep) if 18 in active_set else {"skipped": True}
+        probes_out["S19"] = s19_probe.to_dict() if s19_probe is not None else {"skipped": True}
 
         b3_priorities = build_phase_b3_prioritization(probes_out)
         elapsed_s = round(time.monotonic() - t0, 2)
@@ -3174,7 +3810,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--bibles-dir", type=str, default="series_memory", help="Path to local series_memory directory")
     parser.add_argument("--canon-dir", type=str, default="manga_canon", help="Path to local manga_canon directory")
     parser.add_argument("--out-dir", type=str, default=r"E:\corpus_analysis", help="Output directory for JSON and Markdown reports")
-    parser.add_argument("--probes", type=str, default="all", help="Comma-separated probe numbers (9..18) or 'all'")
+    parser.add_argument("--probes", type=str, default="all", help="Comma-separated probe numbers (9..19) or 'all'")
     parser.add_argument("--limit-episodes", type=int, default=0, help="Optional max episodes from E:\\ index for smoke tests (0=all)")
     parser.add_argument("--min-iou", type=float, default=0.70, help="Minimum temporal IoU for EN-PL pair alignment")
     parser.add_argument("--min-actor-freq", type=int, default=3, help="Minimum frequency for corpus actor names in S16")

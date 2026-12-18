@@ -28,6 +28,15 @@ def reset_anilist_circuit_breaker() -> None:
     _ANILIST_CONSECUTIVE_FAILURES = 0
     ExternalGenderResolver.reset_circuit_breaker()
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=8192)
+def _normalize_ascii_diacritics_cached(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
+
+
 def normalize_ascii_diacritics(text: str) -> str:
     """
     Normalizuje znaki diakrytyczne (dwustronna normalizacja Unicode NFKD ASCII-folding):
@@ -35,8 +44,7 @@ def normalize_ascii_diacritics(text: str) -> str:
     """
     if not text or not isinstance(text, str):
         return ""
-    nfkd = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in nfkd if not unicodedata.combining(c))
+    return _normalize_ascii_diacritics_cached(text)
 
 
 normalize_diacritics = normalize_ascii_diacritics

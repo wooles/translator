@@ -2657,14 +2657,11 @@ def is_sign_entity(name: str) -> bool:
         return True
     return False
 
-def extract_clean_speaker_name(name: str) -> str:
-    """
-    Sanitizes ASS speaker names by stripping style overrides, parenthetical notes,
-    and leading/trailing mode indicators (e.g. 'FF/NameA', 'NameA/Internal', '(Flashback)').
-    """
-    if not name:
-        return ""
-    raw_str = str(name)
+from functools import lru_cache as _sm_lru_cache
+
+
+@_sm_lru_cache(maxsize=8192)
+def _extract_clean_speaker_name_cached(raw_str: str) -> str:
     # Handle ASS mode prefix/suffix around '/' or '\' (Standard 14.x-0i B6)
     if "/" in raw_str or "\\" in raw_str:
         parts = [p.strip() for p in re.split(r"[\\\/]", raw_str)]
@@ -2680,6 +2677,16 @@ def extract_clean_speaker_name(name: str) -> str:
     clean = re.sub(r"[\(\[].*?[\)\]]", "", clean)
     clean = re.sub(r"[\(\[].*$", "", clean).strip()
     return clean
+
+
+def extract_clean_speaker_name(name: str) -> str:
+    """
+    Sanitizes ASS speaker names by stripping style overrides, parenthetical notes,
+    and leading/trailing mode indicators (e.g. 'FF/NameA', 'NameA/Internal', '(Flashback)').
+    """
+    if not name:
+        return ""
+    return _extract_clean_speaker_name_cached(str(name))
 
 
 def is_feminine_instrumental_after_z_allowed(
@@ -6030,7 +6037,11 @@ class SeriesBible:
         raw_chars = anilist_meta.get("characters")
         if not isinstance(raw_chars, list) or not raw_chars:
             return
-        clean_chars = [dict(c) for c in raw_chars if isinstance(c, dict)]
+        is_local_bible_src = (str(anilist_meta.get("source") or "").strip().lower() == "local_series_bible")
+        clean_chars = [
+            dict(c) for c in raw_chars
+            if isinstance(c, dict) and (not is_local_bible_src or bool(c.get("has_verified_gender")))
+        ]
         if not clean_chars:
             return
         with self._lock:
