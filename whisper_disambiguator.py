@@ -940,6 +940,28 @@ class WhisperDisambiguator:
         age_str = str(spk_age_class or "").upper()
         is_elderly = "ELDERLY" in age_str or any(w in spk_desc.lower() for w in ["staruszek", "starzec", "senior", "elderly"])
 
+        # Standard 15.0b-3 (RC-OFF-4): Disjoint genre/era & character-profile consistency matrix
+        combined_style_notes = f"{spk_speech_style} {spk_dialect} {spk_desc}".lower()
+        era_context_str = f"{setting_era or ''} {combined_style_notes}".lower()
+        is_hist_court_or_fantasy = bool(
+            re.search(
+                r"(?:historyczn|feudal|średniowiecz|sredniowiecz|medieval|dwór|dwor|dworsk|"
+                r"cesar|dynasti|starożytn|starozytn|fantasy|królestw|krolestw|pałac|palac|"
+                r"kingdom|court|imperial)",
+                era_context_str,
+                re.IGNORECASE,
+            )
+        )
+        is_modern_school_or_sol = (not is_hist_court_or_fantasy) and bool(
+            re.search(
+                r"(?:współczesn|wspolczesn|liceum|szkoł|szkoln|szkol|gimnazj|slice of life|"
+                r"okruchy życia|okruchy zycia|komedia romantyczna|tokio|tokyo|biur|korporac|"
+                r"modern|office|high school|school)",
+                era_context_str,
+                re.IGNORECASE,
+            )
+        )
+
         # 1. Rejestr dziewczęcy
         if "dziewcz" in reg_low:
             if is_male or is_elderly:
@@ -951,20 +973,31 @@ class WhisperDisambiguator:
 
         # 2. Szorstki żołnierski / Bojowy
         if any(k in reg_low for k in ["żołnierski", "zolnierski", "bojowy", "szorstki"]):
-            combined_style_notes = f"{spk_speech_style} {spk_dialect} {spk_desc}".lower()
             is_courtly_or_high = any(w in combined_style_notes for w in [
                 "dworski", "arystokrat", "wysoki", "formaln", "urzędow", "szlacheck", "eleganck", "noble", "court", "formal"
             ])
             has_battle_cry = any(w in str(prosody_tags).lower() for w in [
                 "krzyk bojowy", "silne wzburzenie", "wzburzenie emocjonalne", "krzyk", "shout", "battle cry", "high arousal"
             ])
+            has_military_or_delinquent_profile = bool(
+                re.search(
+                    r"(?:żołnier|zolnier|wojsk|wojown|najemni|delinkw|gang|yakuza|szorstk|bojow|"
+                    r"soldier|fighter|delinquent|rough)",
+                    combined_style_notes,
+                    re.IGNORECASE,
+                )
+            )
             if is_courtly_or_high and not has_battle_cry:
+                return None
+            if is_modern_school_or_sol and not has_military_or_delinquent_profile and not has_battle_cry:
                 return None
             if is_female and not any(w in combined_style_notes for w in ["żołnier", "wojownicz", "szorstk", "chłopczyc", "delinkwent", "tomboy", "rough"]) and not has_battle_cry:
                 return None
 
         # 3. Feudalny poddańczy / Wasal
         if any(k in reg_low for k in ["feudalny", "poddańcz", "poddancz", "wasal"]):
+            if not is_hist_court_or_fantasy:
+                return None
             audio_jp_low = (audio_jp or "").lower()
             clean_en_low = (clean_en or "").lower()
             is_polite_formula = any(k in audio_jp_low for k in [
@@ -974,11 +1007,40 @@ class WhisperDisambiguator:
                 has_feudal_archaisms = any(k in audio_jp_low for k in [
                     "-dono", "dono", "殿", "koushaku", "公爵", "danshaku", "男爵", "sessha", "拙者", "de gozaru", "gozaru", "でござる", "kashikomari", "畏まり", "uesama", "上様"
                 ])
-                is_hist_or_fantasy = any(w in str(setting_era).lower() for w in [
-                    "fantasy", "historyczn", "feudal", "średniowiecz", "medieval", "dwór", "dwor", "court"
-                ])
-                if not (has_feudal_archaisms and is_hist_or_fantasy):
+                if not has_feudal_archaisms:
                     return None
+
+        # 3b. Młodzieżowy / Swobodny (blokowany w realiach historycznych/dworskich/fantasy bez jawnego slangu w profilu)
+        if any(k in reg_low for k in ["młodzieżow", "mlodziezow", "swobodny"]):
+            has_slang_or_street_profile = bool(
+                re.search(
+                    r"(?:slang|uliczn|młodzieżow|mlodziezow|potoczn|buntowni|łobuz|lobuz|street|colloquial)",
+                    combined_style_notes,
+                    re.IGNORECASE,
+                )
+            )
+            if is_hist_court_or_fantasy and not has_slang_or_street_profile:
+                return None
+
+        # 3c. Arystokratyczny / Ojou-sama (wymaga sygnału arystokracji/dworu lub historycznej postaci żeńskiej)
+        if any(k in reg_low for k in ["arystokrat", "ojou-sama", "ojou"]):
+            has_aristocratic_profile = bool(
+                re.search(
+                    r"(?:arystokrat|szlach|dam|ojou|eleganck|dystyngow|księżn|ksiezn|"
+                    r"hrabi|lady|noble|dworsk|królew|krolew|cesarz|małżonk|malzonk)",
+                    combined_style_notes,
+                    re.IGNORECASE,
+                )
+            )
+            has_street_or_vulgar = bool(
+                re.search(
+                    r"(?:wulgar|uliczn|grubiań|grubian|slang|delinkw|street|rough)",
+                    combined_style_notes,
+                    re.IGNORECASE,
+                )
+            )
+            if not (has_aristocratic_profile or (is_hist_court_or_fantasy and is_female and not has_street_or_vulgar)):
+                return None
 
         # 4. Rejestr gwarowy południowy / zachodni
         if re.search(r"gwarowy\s*(południowy|poludniowy|zachodni)", reg_low):

@@ -347,7 +347,7 @@ class StyleMatrixReport:
             or "on-screen" in style_lower
             or style_lower == "ts"
         )
-        is_caption_actor = bool(
+        is_strict_caption_actor = bool(
             re.search(
                 r"(?<![a-ząćęłńóśźż])(?:sign|signs|caption|captions|board|napisy?|napisy_ekranowe|"
                 r"szyld|szyldy|znak|znaki|plansza|plansze|tablica|tabliczka|"
@@ -355,6 +355,21 @@ class StyleMatrixReport:
                 actor_lower,
             )
         )
+        # Standard 15.0b-3 (RC-OFF-5): Include actor='text'/'txt' when anchored/typographic or non-dialogue style
+        is_text_caption_actor = bool(
+            actor_lower in ("text", "txt")
+            and (
+                has_pos
+                or has_move
+                or has_clip
+                or has_frz
+                or has_p1
+                or is_caption_style
+                or not is_pure_dialogue_style
+                or bool(_SIGN_TYPOGRAPHIC_TAG_RE.search("".join(re.findall(r"\{[^}]*\}", text_raw))))
+            )
+        )
+        is_caption_actor = is_strict_caption_actor or is_text_caption_actor
 
         if (is_caption_style or is_caption_actor) and not is_sub:
             if has_pos or has_move:

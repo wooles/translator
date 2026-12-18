@@ -83,7 +83,7 @@ class VisualSignDetector:
                 return True
             if n in ("sign", "signs", "txt", "title", "board", "screen"):
                 return True
-            if (r"\pos(" in t or r"\move(" in t) and (not n or n in ("sign", "signs", "txt", "title", "board", "screen")):
+            if (r"\pos(" in t or r"\move(" in t) and (not n or n in ("sign", "signs", "txt", "text", "title", "board", "screen")):
                 return True
             return False
 
