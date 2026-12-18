@@ -434,6 +434,19 @@ class CharacterRegistryDict(dict):
                 return True
         return False
 
+    def __setitem__(self, key: str, value: Any) -> None:
+        # Standard 15.1 (DOM-7b): Hermetic write-time block for non-person labels and 1-edit P0 typo duplicates
+        if isinstance(key, str) and "->" not in key:
+            if is_technical_non_person_label(key):
+                return
+            is_incoming_p0 = isinstance(value, dict) and (
+                bool(value.get("has_verified_gender")) or str(value.get("priority") or "").strip().upper() == "P0"
+            )
+            if not is_incoming_p0 and len(self) > 0 and not super().__contains__(key):
+                if find_unique_p0_typo_match(key, self) is not None:
+                    return
+        super().__setitem__(key, value)
+
     def __delitem__(self, key: str) -> None:
         if super().__contains__(key):
             super().__delitem__(key)
@@ -9431,6 +9444,29 @@ class SeriesBible:
             self._reconcile_registry_gender_in_memory()
             self._sanitize_entity_categories_in_memory()
             self._enrich_declensions_from_profile()
+            # Standard 15.1 (DOM-7b): Final hermetic sweep removing any non-persons or 1-edit P0 typo duplicates
+            # that survived or were reconstructed during in-memory normalization/reconciliation.
+            final_chars = self.data.get("characters", {})
+            if isinstance(final_chars, dict):
+                for fk in list(final_chars.keys()):
+                    if "->" in str(fk):
+                        continue
+                    if is_technical_non_person_label(str(fk)):
+                        del final_chars[fk]
+                        if isinstance(self.data.get("declensions"), dict) and fk in self.data["declensions"]:
+                            del self.data["declensions"][fk]
+                        if isinstance(self.data.get("entity_categories"), dict) and fk in self.data["entity_categories"]:
+                            del self.data["entity_categories"][fk]
+                        continue
+                    fv = final_chars.get(fk)
+                    if isinstance(fv, dict) and (fv.get("has_verified_gender") or str(fv.get("priority") or "").upper() == "P0"):
+                        continue
+                    if find_unique_p0_typo_match(str(fk), final_chars) is not None:
+                        del final_chars[fk]
+                        if isinstance(self.data.get("declensions"), dict) and fk in self.data["declensions"]:
+                            del self.data["declensions"][fk]
+                        if isinstance(self.data.get("entity_categories"), dict) and fk in self.data["entity_categories"]:
+                            del self.data["entity_categories"][fk]
             # Koncowa sanityzacja aliasow i przebudowa indeksu O(1) w RAM po wszystkich korektach
             self._sanitize_aliases_in_ram()
             self._rebuild_actor_aliases_index()

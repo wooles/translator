@@ -3590,6 +3590,181 @@ def group_speaker_turns(
     return turns
 
 
+_QA_DIRECT_REPLY_RE = re.compile(
+    r"^(?:yes|yeah|yep|yup|no|nope|nah|right|sure|of\s+course|indeed|sorry|"
+    r"excuse\s+me|thank\s+you|thanks|i\b|i'm\b|i've\b|i'll\b|my\b)",
+    re.IGNORECASE,
+)
+_QA_2P_MARKER_RE = re.compile(
+    r"\?|\b(?:you|your|yours|you're|you've|you'll|you'd)\b",
+    re.IGNORECASE,
+)
+_QA_NON_PERSON_SPEAKER_RE = re.compile(
+    r"^(?:op\s*lyrics|ed\s*lyrics|opening|ending|insert\s*song|song|lyrics|karaoke|"
+    r"na|narrator|narration|voiceover|vo|eptitle|ep\s*title|title|titles|text|txt|"
+    r"sign|signs|caption|captions|credits|staff|sfx|screen|board|typeset|note|notes)$",
+    re.IGNORECASE,
+)
+
+
+def _turn_is_qa_eligible_dialogue(turn: SpeakerTurn) -> bool:
+    spk_clean = re.sub(r"\s*\([^)]*\)", "", str(turn.speaker or "")).strip()
+    if not spk_clean or _QA_NON_PERSON_SPEAKER_RE.match(spk_clean):
+        return False
+    if spk_clean.lower().endswith(("/i", "\\i")):
+        return False
+    evs = getattr(turn, "events", None) or []
+    if not evs:
+        return False
+    for ev in evs:
+        if getattr(ev, "is_sign", False) or getattr(ev, "is_song", False) or getattr(ev, "is_internal_monologue", False):
+            return False
+        st_l = str(getattr(ev, "style", "") or "").lower()
+        if any(k in st_l for k in ("sign", "title", "caption", "lyric", "song", "karaoke", "narrat", "thought", "internal", "italic")):
+            return False
+    return True
+
+
+def _turn_plain_text(turn: SpeakerTurn) -> str:
+    parts = []
+    for ev in (getattr(turn, "events", None) or []):
+        raw = str(getattr(ev, "plaintext", None) or getattr(ev, "text", "") or "")
+        clean = SubtitleDiscourseSanitizer.ASS_TAGS_REGEX.sub("", raw)
+        clean = clean.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ").strip()
+        if clean:
+            parts.append(clean)
+    return " ".join(parts).strip()
+
+
+def _resolve_verified_p0_speaker_gender(speaker: str, series_bible: Optional[Any]) -> Optional[str]:
+    if not speaker or not series_bible:
+        return None
+    spk_clean = re.sub(r"\s*\([^)]*\)", "", str(speaker)).strip()
+    if not spk_clean or _QA_NON_PERSON_SPEAKER_RE.match(spk_clean):
+        return None
+    chars = getattr(series_bible, "characters", None)
+    if not isinstance(chars, dict):
+        sb_d = getattr(series_bible, "data", None)
+        chars = sb_d.get("characters", {}) if isinstance(sb_d, dict) else {}
+    if not isinstance(chars, dict) or not chars:
+        return None
+    canon, g_val, _ = _resolve_character_canonical_and_gender(spk_clean, series_bible=series_bible)
+    if g_val not in ("MALE", "FEMALE"):
+        return None
+    # Verify P0 / has_verified_gender status on canonical record
+    rec = chars.get(canon) if canon else None
+    if not isinstance(rec, dict) and canon:
+        clow = canon.lower()
+        for ck, cv in chars.items():
+            if str(ck).strip().lower() == clow and isinstance(cv, dict):
+                rec = cv
+                break
+    if not isinstance(rec, dict):
+        return None
+    is_p0 = bool(rec.get("has_verified_gender", False)) or str(rec.get("priority") or "").strip().upper() == "P0"
+    if not is_p0:
+        return None
+    return g_val
+
+
+def _assign_qa_target_to_turn(turn_obj: SpeakerTurn, target_name: str, target_gender: str, conf: float = 0.90) -> None:
+    if getattr(turn_obj, "vocative_lock", False):
+        return
+    if float(getattr(turn_obj, "target_confidence", 0.0) or 0.0) >= 0.90:
+        return
+    cur_tgt = str(getattr(turn_obj, "target_speaker", "") or "").strip().upper()
+    if cur_tgt not in ("", "UNSPECIFIED", "UNKNOWN", "NONE"):
+        return
+    turn_obj.target_speaker = target_name
+    turn_obj.target_gender = target_gender
+    turn_obj.target_confidence = conf
+    for ev in (getattr(turn_obj, "events", None) or []):
+        if getattr(ev, "vocative_lock", False):
+            continue
+        if float(getattr(ev, "target_confidence", 0.0) or 0.0) >= 0.90:
+            continue
+        setattr(ev, "target_speaker", target_name)
+        setattr(ev, "target_actor", target_name)
+        setattr(ev, "target_gender", target_gender)
+        setattr(ev, "target_confidence", conf)
+    for sub in (getattr(turn_obj, "sub_turns", None) or []):
+        if sub is turn_obj:
+            continue
+        if getattr(sub, "vocative_lock", False):
+            continue
+        if float(getattr(sub, "target_confidence", 0.0) or 0.0) >= 0.90:
+            continue
+        sub_tgt = str(getattr(sub, "target_speaker", "") or "").strip().upper()
+        if sub_tgt not in ("", "UNSPECIFIED", "UNKNOWN", "NONE"):
+            continue
+        sub.target_speaker = target_name
+        sub.target_gender = target_gender
+        sub.target_confidence = conf
+
+
+def _apply_qa_backward_binding(
+    turns: List[SpeakerTurn],
+    series_bible: Optional[Any] = None,
+    scene_boundaries: Optional[List[int]] = None,
+) -> None:
+    """
+    Standard 15.1 (DOM-7a): Q&A backward-binding across pause (<= 2500 ms).
+    When turn T_i has UNSPECIFIED target + 2P marker ('?' or 'you/your*') and T_{i+1}
+    (different P0-verified speaker B != A, gap <= 2500 ms, no scene cut) opens with a direct reply,
+    assigns B to T_i (conf=0.90) and optionally to T_{i-1} (same speaker A, gap <= 1000 ms, 2P).
+    """
+    if not turns or len(turns) < 2 or not series_bible:
+        return
+    for i in range(len(turns) - 1):
+        t_curr = turns[i]
+        t_next = turns[i + 1]
+        if getattr(t_curr, "vocative_lock", False):
+            continue
+        if float(getattr(t_curr, "target_confidence", 0.0) or 0.0) >= 0.90:
+            continue
+        cur_tgt = str(getattr(t_curr, "target_speaker", "") or "").strip().upper()
+        if cur_tgt not in ("", "UNSPECIFIED", "UNKNOWN", "NONE"):
+            continue
+        if not _turn_is_qa_eligible_dialogue(t_curr) or not _turn_is_qa_eligible_dialogue(t_next):
+            continue
+        if _is_same_character(t_curr.speaker, t_next.speaker, series_bible=series_bible):
+            continue
+        gap_ms = int(t_next.start) - int(t_curr.end)
+        if gap_ms < 0 or gap_ms > 2500:
+            continue
+        if _is_scene_cut_or_long_gap(t_curr.end, t_next.start, scene_boundaries):
+            continue
+        curr_txt = _turn_plain_text(t_curr)
+        if not curr_txt or not _QA_2P_MARKER_RE.search(curr_txt):
+            continue
+        next_first_ev = t_next.events[0] if t_next.events else None
+        next_raw = str(getattr(next_first_ev, "plaintext", None) or getattr(next_first_ev, "text", "") or "") if next_first_ev else ""
+        next_clean = SubtitleDiscourseSanitizer.ASS_TAGS_REGEX.sub("", next_raw)
+        next_clean = re.sub(r"\\N|\\n|\\h", " ", next_clean).strip()
+        next_clean = re.sub(r"^[-–—\"„«'(\s]+", "", next_clean).strip()
+        if not next_clean or not _QA_DIRECT_REPLY_RE.match(next_clean):
+            continue
+        b_gender = _resolve_verified_p0_speaker_gender(t_next.speaker, series_bible)
+        if b_gender not in ("MALE", "FEMALE"):
+            continue
+        _assign_qa_target_to_turn(t_curr, t_next.speaker, b_gender, conf=0.90)
+        # Also propagate backward to immediately preceding short turn of same speaker A (gap <= 1000 ms)
+        if i > 0:
+            t_prev = turns[i - 1]
+            if (
+                _turn_is_qa_eligible_dialogue(t_prev)
+                and _is_same_character(t_prev.speaker, t_curr.speaker, series_bible=series_bible)
+                and not getattr(t_prev, "vocative_lock", False)
+                and float(getattr(t_prev, "target_confidence", 0.0) or 0.0) < 0.90
+                and str(getattr(t_prev, "target_speaker", "") or "").strip().upper() in ("", "UNSPECIFIED", "UNKNOWN", "NONE")
+            ):
+                prev_gap = int(t_curr.start) - int(t_prev.end)
+                if 0 <= prev_gap <= 1000 and not _is_scene_cut_or_long_gap(t_prev.end, t_curr.start, scene_boundaries):
+                    prev_txt = _turn_plain_text(t_prev)
+                    if prev_txt and _QA_2P_MARKER_RE.search(prev_txt):
+                        _assign_qa_target_to_turn(t_prev, t_next.speaker, b_gender, conf=0.90)
+
+
 def resolve_all_speaker_turns(
     turns: List[SpeakerTurn],
     series_bible: Optional[Any] = None,
@@ -3617,6 +3792,9 @@ def resolve_all_speaker_turns(
             max_exchange_gap_ms=max_exchange_gap_ms,
             scene_boundaries=scene_boundaries
         )
+
+    # Standard 15.1 (DOM-7a): Q&A backward-binding across pauses <= 2500 ms
+    _apply_qa_backward_binding(turns, series_bible=series_bible, scene_boundaries=scene_boundaries)
 
     # Inwariant Grupy Mieszanej: wyliczenie aktywnych uczestników w oknie ±15.0 s ze ścianami cięcia sceny
     resolve_scene_participants(turns, series_bible=series_bible, window_ms=15000)
