@@ -522,7 +522,7 @@ class AVTLinter:
         (r"\b[Ww]asz [Hh]onor\b", "Wysoki Sądzie", "Filar XVI - Realia Sądownicze"),
         
         # AnimeSub.info (ANSI) Anti-Translationese & Phatic Calques
-        (r"\b[Zz]godnie z oczekiwaniami\b", "tak jak myślałem", "Filar CXLVII - Eliminacja Kalki 'As expected'"),
+        (r"\b[Zz]godnie z oczekiwaniami\b", lambda m: "Zgodnie z przewidywaniami" if m.group(0)[0].isupper() else "zgodnie z przewidywaniami", "Filar CXLVII - Eliminacja Kalki 'As expected' (bezpłciowo, U-4)"),
         (r"(^|\\[Nnh]|[-–]\s*)\s*[Nn]ie da się pomóc([.!?…]*(?:\s*(?=$|\\[Nnh])))", r"\1nic na to nie poradzimy\2", "Filar CXLVII - Eliminacja Kalki 'It can't be helped'"),
         (r"(^|\\[Nnh]|[-–]\s*)\s*[Nn]ie można pomóc([.!?…]*(?:\s*(?=$|\\[Nnh])))", r"\1nic nie poradzimy\2", "Filar CXLVII - Eliminacja Kalki 'It can't be helped'"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Oho,?\s+spokojnie(?:\.{1,3}|[!])\s*(?=$|\\[Nnh])", r"\1Ło, ło, ło...", "Filar XVIII - Eliminacja Kalki Somatycznej 'Whoa, easy' (Ottotto)"),
@@ -657,8 +657,6 @@ class AVTLinter:
         (r"\b([Pp]ora|[Cc]zas)\s+stąd\s+zwiewać\b", r"\1 stąd uciekać", "Filar X - Rejestr Dark Fantasy (pora stąd zwiewać)"),
         (r"\b[Mm]am\s+przez\s+(?:nie|nich)\s+uraz\b", lambda m: "Mam do nich uraz" if m.group(0)[0].isupper() else "mam do nich uraz", "Filar IV - Kalka Składniowa Rządu (uraz przez coś -> uraz do czegoś)"),
         (r"\b[Dd]urna\s+jestem\b", lambda m: "Głupia jestem" if m.group(0)[0].isupper() else "głupia jestem", "Filar X - Stylistyka Monologu (Durna jestem)"),
-        (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Ale\s+żenada\.{2,}", r"\1Ale marudzisz...", "Filar CLXX Taksonomia Aktów Mowy"),
-        (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Ale\s+żenada([!\?…\.]*)\s*(?=$|\\[Nnh])", lambda m: f"{m.group(1)}{'Ale marudzisz' if m.group(0).lstrip(' -–').startswith('A') else 'ale marudzisz'}{m.group(2)}", "Filar CLXX Taksonomia Aktów Mowy"),
         # Closed invariant PWN preposition-pronoun phonetic forms and idioms (0.00 PLN)
         (r"\b([Dd]la)\s+mię\b", lambda m: "Dla mnie" if m.group(1)[0].isupper() else "dla mnie", "PWN - Rząd Przyimka (dla mnie)"),
         (r"\b([Oo]de)\s+mie\b", lambda m: "Ode mnie" if m.group(1)[0].isupper() else "ode mnie", "PWN - Rząd Przyimka (ode mnie)"),
@@ -857,7 +855,7 @@ class AVTLinter:
         (r"\b[Zz]ostał umarty przez matkę\b", "zmarła mu matka", "Filar VI - Adversative Passive Meiwaku Ukemi"),
         (r"\b[Mm]yślę, że chcę to zrobić\b", "chcę to zrobić", "Filar I - Intentional Aspect ~tai to omou"),
         (r"\b[Oo]trzymałem nauczenie\b", "dowiedziałem się", "Filar I - Benefactive Morau"),
-        (r"\b[Nn]ie jest tak, że nie potrafię\b", "w sumie dałbym radę", "Filar IX - Podwójne Zaprzeczenie"),
+        (r"\b[Nn]ie jest tak, że nie potrafię\b", lambda m: "W sumie dam radę" if m.group(0)[0].isupper() else "w sumie dam radę", "Filar IX - Podwójne Zaprzeczenie (bezpłciowo, U-4)"),
         (r"\b[Bb]rzuch mi wstaje\b", "szlag mnie trafia", "Filar XV - Idiomy Somatyczne"),
 
         # Shūjoshi pragmatics (Pillar XVI)
