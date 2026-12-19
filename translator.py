@@ -13140,6 +13140,13 @@ class MultimodalTranslator:
         if r"\N" in pl_src or "\n" in pl_src:
             raw_segs = re.split(r"\\N|\r?\n", pl_src)
             max_cpl = max((len(re.sub(r"\{[^}]*\}", "", s).strip()) for s in raw_segs), default=0)
+            if max_cpl > 42:
+                clean_one = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", pl_src).replace(r"\N", " ").replace("\n", " ")).strip()
+                if len(clean_one) <= 84:
+                    sim_wrapped = split_subtitle_syntactically(clean_one, max_line_len=42, is_ass=True, is_sign=False)
+                    sim_segs = re.split(r"\\N|\r?\n", sim_wrapped)
+                    sim_max = max((len(re.sub(r"\{[^}]*\}", "", s).strip()) for s in sim_segs), default=0)
+                    max_cpl = min(max_cpl, sim_max)
         else:
             clean_one = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", pl_src)).strip()
             if len(clean_one) <= 42:

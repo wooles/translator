@@ -500,13 +500,15 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
             if should_break:
                 last_w = re.sub(r"[^\w]", "", clean_text_for_len(current_words[-1]).lower())
-                # Avoid breaking right after prepositions/conjunctions (Standard 15.2 DOM-B orphan pull)
+                # Avoid breaking right after prepositions/conjunctions (Standard 15.2 DOM-B & 15.3 DOM-4 orphan pull CPL guard)
                 if last_w in NO_BREAK_AFTER and len(current_words) > 1:
-                    orphan = current_words.pop()
-                    wrapped_lines.append(" ".join(current_words))
-                    current_words = [orphan, w]
-                    current_len = len(clean_text_for_len(orphan)) + 1 + w_len
-                    continue
+                    orphan_len = len(clean_text_for_len(current_words[-1]))
+                    if orphan_len + 1 + w_len <= max_line_len:
+                        orphan = current_words.pop()
+                        wrapped_lines.append(" ".join(current_words))
+                        current_words = [orphan, w]
+                        current_len = orphan_len + 1 + w_len
+                        continue
                 wrapped_lines.append(" ".join(current_words))
                 current_words = [w]
                 current_len = w_len

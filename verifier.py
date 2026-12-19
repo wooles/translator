@@ -828,6 +828,50 @@ def _guard_phase2_regressions(
     except Exception:
         pass
 
+    # 21. KATEGORIA 21 (Standard 15.3 DOM-4): Ochrona przed regresją CPL > 42 po Fazie 2
+    if (
+        not kwargs.get("is_sign", False)
+        and not kwargs.get("is_song", False)
+        and not _f1_had_tv_drift
+        and f1_pl
+        and refined_pl
+        and f1_pl != refined_pl
+    ):
+        _f2_reasons_raw = [str(r) for r in (kwargs.get("f2_score_reasons") or [])]
+        _has_critical_fix = any(
+            k in r
+            for r in _f2_reasons_raw
+            for k in ("verified_1p_gender_mismatch", "verified_2p_gender_mismatch", "glossary", "tv_drift", "catchphrase")
+        )
+        _gender_fixed = (
+            (spk_norm in ("MALE", "MASCULINE") and f1_has_1st_fem and not ref_has_1st_fem)
+            or (spk_norm in ("FEMALE", "FEMININE") and f1_has_1st_masc and not ref_has_1st_masc)
+            or (tgt_norm in ("MALE", "MASCULINE") and f1_has_2nd_fem and not ref_has_2nd_fem)
+            or (tgt_norm in ("FEMALE", "FEMININE") and f1_has_2nd_masc and not ref_has_2nd_masc)
+        )
+        _calque_fixed = bool(continuous_calque_re.search(f1_pl) and not continuous_calque_re.search(refined_pl))
+        if not _has_critical_fix and not _gender_fixed and not _calque_fixed:
+            def _eff_dialog_cpl(txt: str) -> int:
+                s_raw = str(txt or "").strip()
+                if not s_raw:
+                    return 0
+                raw_segs = re.split(r"\\N|\\n|\r?\n", s_raw)
+                raw_max = max((len(re.sub(r"\{[^}]*\}", "", sg).strip()) for sg in raw_segs), default=0)
+                if raw_max <= 42:
+                    return raw_max
+                try:
+                    from avt_formatter import split_subtitle_syntactically
+                    flat = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", s_raw).replace(r"\N", " ").replace(r"\n", " ").replace("\n", " ")).strip()
+                    wrapped = split_subtitle_syntactically(flat, max_line_len=42, is_ass=True, is_sign=False)
+                    w_segs = re.split(r"\\N|\\n|\r?\n", wrapped)
+                    w_max = max((len(re.sub(r"\{[^}]*\}", "", sg).strip()) for sg in w_segs), default=0)
+                    return min(raw_max, w_max)
+                except Exception:
+                    return raw_max
+
+            if _eff_dialog_cpl(f1_pl) <= 42 and _eff_dialog_cpl(refined_pl) > 42:
+                return f1_pl
+
     if "\\N" in str(f1_pl or "") or "\n" not in str(f1_pl or ""):
         refined_pl = (
             str(refined_pl or "")
