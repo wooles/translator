@@ -102,6 +102,7 @@ from series_memory import (
     _is_multi_speaker_delimited_tag, POLISH_NON_VERB_CIE_SSOT, is_prepositional_non_verb_cie,
     POLISH_NON_VERB_LEM_SSOT, is_prepositional_non_verb_lem,
     COLLECTIVE_LABELS,
+    resolve_actor_gender,
 )
 
 
@@ -7703,7 +7704,7 @@ class MultimodalTranslator:
 
         creg = getattr(self, "character_registry", None)
         if creg:
-            from series_memory import resolve_actor_gender
+            pass
             if resolve_actor_gender(clean_name, creg, None) in ("MALE", "FEMALE"):
                 return True
 
@@ -7856,7 +7857,7 @@ class MultimodalTranslator:
                     if (ev_s >= seq_start_ms and ev_s <= seq_end_ms) or (ev_e >= seq_start_ms and ev_e <= seq_end_ms):
                         raw_a = getattr(ev, "name", "")
                         if raw_a:
-                            from series_memory import resolve_actor_gender
+                            pass
                             if resolve_actor_gender(raw_a, self.character_registry, getattr(self, "series_bible", None)) == "MALE":
                                 seq_has_male_ev = True
                                 break
@@ -7878,7 +7879,6 @@ class MultimodalTranslator:
             # Weryfikacja płci aktora po dramatic_sequences (Standard 9.8, 2C.1 & Standard 15.3 DOM-1):
             # Pojedyncza kwestia wypowiadana przez mężczyznę nigdy nie ma scene_gender == "kobieta",
             # a pojedyncza kwestia kobiety NIGDY nie ustawia female_only_scenes[idx] = True!
-            from series_memory import resolve_actor_gender
             for orig_idx, ev in norm_entries:
                 act_name = getattr(ev, "name", "")
                 if act_name:
@@ -7982,7 +7982,7 @@ class MultimodalTranslator:
                     if isinstance(char_rec, dict):
                         g_act = str(char_rec.get("gender") or "").upper()
                     elif hasattr(self, "character_registry") and self.character_registry:
-                        from series_memory import resolve_actor_gender
+                        pass
                         g_act = resolve_actor_gender(clean_act, self.character_registry, getattr(self, "series_bible", None))
                     if g_act == "MALE":
                         scene_genders[orig_idx] = "mężczyzna"
@@ -8658,7 +8658,7 @@ class MultimodalTranslator:
 
         # 2. 1-on-1 Dialogue Alternation (Ping-Pong Turn & Linguistic Context)
         curr_spk = (getattr(event, "name", None) or getattr(event, "actor", None) or "").strip()
-        from series_memory import resolve_actor_gender, extract_clean_speaker_name, is_inherently_female_name, is_generic_actor_or_category
+        from series_memory import extract_clean_speaker_name, is_inherently_female_name, is_generic_actor_or_category
 
         def _ev_track(ev_obj: Any) -> str:
             st_l = (getattr(ev_obj, "style", "") or "").lower()
@@ -8891,7 +8891,6 @@ class MultimodalTranslator:
                     break
 
         # 2b. Scene-Cast Exclusive Gender Check (When all present characters are women or all are men)
-        from series_memory import resolve_actor_gender
         batch_spks = set()
         for b_item in batch_events:
             b_ev = b_item[1] if len(b_item) > 1 else None
@@ -9975,7 +9974,7 @@ class MultimodalTranslator:
                             or str(line_addr_cat or "").startswith(("grupa_", "para_"))
                             or str(line_addr_cat or "") in ("kobieta_dual", "mężczyzna_dual")
                         ):
-                            from series_memory import resolve_actor_gender
+                            pass
                             dyad_g = resolve_actor_gender(dyad_partner, self.character_registry, getattr(self, "series_bible", None))
                             if dyad_g == "FEMALE":
                                 line_addr_cat = "kobieta"
