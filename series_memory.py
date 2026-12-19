@@ -1562,9 +1562,16 @@ def clean_fake_name_apostrophes(text: str) -> str:
         if ending == "ami" and n_low.endswith("n") and len(n_low) <= 4 and _JAPANESE_ROMAJI_FULL_MORA_RE.match(n_low + "a"):
             return m.group(0)
 
-        # 1. Japońskie imiona na samogłoskę lub żeńskie nieodmienne
+        # 1. Japońskie imiona na samogłoskę lub żeńskie nieodmienne (Standard 15.1b FIX-6: ochrona zachodnich niemych -e)
         invariable_fem = globals().get("INVARIABLE_JAPANESE_FEMALE_NAMES", set())
         foreign_fem = globals().get("FOREIGN_FEMALE_CONSONANT_NAMES", set())
+        is_western_silent_e_loan = bool(
+            n_low.endswith(("ite", "oine", "aine", "que"))
+            or ("oi" in n_low and n_low.endswith("e"))
+            or ("ui" in n_low and n_low.endswith("e"))
+        )
+        if is_western_silent_e_loan:
+            return m.group(0)
         if n_low in JAPANESE_VOWEL_E_NAMES or is_japanese_cv_mora_e_name(name) or n_low in invariable_fem or n_low in foreign_fem:
             return name
 
@@ -1586,8 +1593,15 @@ def clean_fake_name_apostrophes(text: str) -> str:
         if name[-1].lower() not in "aeiouyąęó":
             return name + ending
 
-        # 5. Imiona na inne samogłoski fonetyczne
-        if name[-1].lower() in "aeiouy":
+        # 5. Imiona na inne samogłoski fonetyczne (Standard 15.1b FIX-6: nie zjadaj -i/-u w rdzeniach!)
+        n_end_l = name[-1].lower()
+        if n_end_l == "i":
+            if len(name) >= 2 and name[-2].lower() == "i" and ending.startswith(("e", "i")):
+                return name[:-1] + ending
+            return name + ending
+        if n_end_l == "u" and len(name) >= 2 and name[-2].lower() in "aeio":
+            return m.group(0)
+        if n_end_l in "aeoy":
             return name[:-1] + ending
 
         return m.group(0)
@@ -5846,9 +5860,27 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
 
     # 1. False Instrumental of origin for realms/toponyms ending in consonants across all series
     # Helper to fix preposition (z/ze) before toponyms with support for ASS line breaks (\N, \n, \h) and inline tags
+    # Standard 15.1b (FIX-6): Never mutate companionship/relation contexts ('razem z', 'sojusz ... z', 'problemy z/ze', etc.).
+    _companion_ctx_re = re.compile(
+        r"(?i)(?:\b|(?<=\\[Nnh]))(?:razem|wraz|sojusz\w*|relacj\w*|problem\w*|kłopot\w*|jedności\w*|"
+        r"walk[aęi]|walcz\w*|rozmow\w*|rozmawia\w*|spotkani\w*|spotka\w*|współprac\w*|"
+        r"sprawdz\w*|porozmawia\w*|kłóc\w*|dobrze\s+ci)\b"
+    )
+
     def _fix_toponym_companionship(src: str, inflected_names: str, target: str) -> str:
         pat = rf"(^|\\[Nnh]|[^\w])([Zz])(?:e)?((?:\s|\\[Nnh]|\{{[^}}]+\}})+)(?:{inflected_names})\b(?!\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż])"
-        return re.sub(pat, rf"\g<1>\g<2>\g<3>{target}", src)
+
+        def _guarded_sub(m: re.Match) -> str:
+            matched_word = re.split(r"[\s{}]|\\[Nnh]", m.group(0))[-1]
+            # Never lower-case common nouns accidentally matching a series toponym key
+            if matched_word and matched_word[0].islower():
+                return m.group(0)
+            before_ctx = src[max(0, m.start() - 48):m.start() + len(m.group(1))]
+            if _companion_ctx_re.search(before_ctx):
+                return m.group(0)
+            return f"{m.group(1)}{m.group(2)}{m.group(3)}{target}"
+
+        return re.sub(pat, _guarded_sub, src)
 
     # Dynamic and baseline toponym normalization
     for top in sorted(KNOWN_FANTASY_TOPONYMS, key=len, reverse=True):
@@ -5857,12 +5889,24 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
         top_cap = top.capitalize()
         if top.endswith("e"):
             stem = top_cap[:-1]
-            inf = f"{re.escape(top_cap)}m|{re.escape(stem)}em|{re.escape(top_cap)}em|{re.escape(top_cap)}rem|{re.escape(top_cap)}tem"
+            inf = f"{re.escape(top_cap)}m|{re.escape(stem)}em"
         else:
             inf = f"{re.escape(top_cap)}em"
         res = _fix_toponym_companionship(res, inf, top_cap)
 
-    # 1b. False Instrumental of origin for feminine-like toponyms and entities in origin contexts
+    # 1b. False Instrumental of origin for feminine-like toponyms and entities in STRICT geographic origin contexts
+    _strict_geo_origin_triggers = (
+        r"(?:ludzie|ci|tamci|agenci|pracownicy|oddział|oddziały|goście|koledzy|"
+        r"żołnierze|żołnierz|rycerze|rycerz|wojska|posłowie|posłaniec|przybysze|wojownicy|armia|"
+        r"uciekinierzy|wieści|wieść|"
+        r"dotarli|dotarł|dotarła|docierają|"
+        r"przybyli|przybył|przybyła|przybywa|przybywają|"
+        r"wrócili|wrócił|wróciła|wraca|wracają|wracał|wracała|"
+        r"pochodzą|pochodzi|pochodził|pochodziła|"
+        r"dzwonią|dzwoni|dzwonił|dzwoniła|"
+        r"uciekli|uciekł|uciekła|uciekają)"
+    )
+
     def _repl_origin_feminine_inst(m):
         prefix_lead = m.group(1) or ""
         trigger = m.group(2)
@@ -5870,6 +5914,14 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
         prep = m.group(4)
         sep2 = m.group(5)
         noun_inst = m.group(6)
+        n_low = noun_inst.lower()
+        # Never corrupt soft-stem feminine instrumentals (-cią like 'Pieczęcią') or agent/epithet (-cą like 'Zabójcą')
+        if n_low.endswith(("cią", "sią", "zią", "cą")):
+            return m.group(0)
+        # Skip adjectival modifiers before a following capitalized feminine noun
+        after_ctx = res[m.end():m.end() + 25]
+        if re.match(r"^(?:\s|\\[Nnh])+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+ą\b", after_ctx):
+            return m.group(0)
         stem = noun_inst[:-1]
         base_nom = stem + "a"
         if not is_feminine_instrumental_after_z_allowed(base_nom, preceding_text=f"{trigger} {prep}"):
@@ -5878,7 +5930,7 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
             return f"{prefix_lead}{trigger}{sep1}{prep}{sep2}{target_gen}"
         return m.group(0)
 
-    pat_origin_fem = rf"(^|\\[Nnh]|[^\w])((?i:{ORIGIN_GROUP_NOUNS_PATTERN}|{ABLATIVE_MOTION_VERBS_PATTERN}))((?:\s|\\[Nnh])+)([Zz])(?:[Ee])?((?:\s|\\[Nnh])+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{{3,}}ą)\b"
+    pat_origin_fem = rf"(^|\\[Nnh]|[^\w])((?i:{_strict_geo_origin_triggers}))((?:\s|\\[Nnh])+)([Zz])(?:[Ee])?((?:\s|\\[Nnh])+)([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{{3,}}ą)\b"
     res = re.sub(pat_origin_fem, _repl_origin_feminine_inst, res)
 
     # 1b-2. False Instrumental of origin for institutional nouns after z
@@ -5896,17 +5948,26 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
         res = re.sub(pat_inst, rf"\g<1>\g<2>\g<3>\g<4>\g<5>{good_inst}", res, flags=re.IGNORECASE)
 
     # 1c. False Instrumental of origin for realms preceded by origin / collective demonstratives
-    DEMONSTRATIVE_ORIGIN_NOUNS = r"(ci|tamci|oni|ten|ta|to|ludzie|żołnierze|wojska|oddział|oddziały|armia|wojownicy|posłaniec|uciekinierzy|zbieg|pochodzi[a-ząćęłńóśźż]*|przybył[a-ząćęłńóśźż]*|wrócił[a-ząćęłńóśźż]*)"
+    DEMONSTRATIVE_ORIGIN_NOUNS = r"(ci|tamci|oni|ten|ta|ludzie|żołnierze|wojska|oddział|oddziały|armia|wojownicy|posłaniec|uciekinierzy|zbieg|pochodzi[a-ząćęłńóśźż]*|przybył[a-ząćęłńóśźż]*|wrócił[a-ząćęłńóśźż]*)"
     SEP = r"((?:\s|\\[Nnh]|\{{[^}}]+\}})+)"
     for top in sorted(KNOWN_FANTASY_TOPONYMS, key=len, reverse=True):
         if len(top) < 3:
             continue
         top_cap = top.capitalize()
         if top.endswith("e"):
-            inf_pat = f"{re.escape(top_cap)}rem|{re.escape(top_cap)}tem|{re.escape(top_cap)}m|{re.escape(top_cap)}"
+            stem = top_cap[:-1]
+            inf_pat = f"{re.escape(top_cap)}m|{re.escape(stem)}em"
         else:
-            inf_pat = f"{re.escape(top_cap)}em|{re.escape(top_cap)}u|{re.escape(top_cap)}"
-        res = re.sub(rf"(^|\\[Nnh]|[^\w]){DEMONSTRATIVE_ORIGIN_NOUNS}{SEP}(?:[Zz]e|[Zz]){SEP}(?:{inf_pat})\b", rf"\g<1>\g<2>\g<3>z\g<4>{top_cap}", res, flags=re.IGNORECASE)
+            inf_pat = f"{re.escape(top_cap)}em"
+        def _repl_1c(m_1c: re.Match, tgt: str = top_cap) -> str:
+            tok = re.split(r"[\s{}]|\\[Nnh]", m_1c.group(0))[-1]
+            if tok and tok[0].islower():
+                return m_1c.group(0)
+            b_ctx = res[max(0, m_1c.start() - 48):m_1c.start() + len(m_1c.group(1))]
+            if _companion_ctx_re.search(b_ctx):
+                return m_1c.group(0)
+            return f"{m_1c.group(1)}{m_1c.group(2)}{m_1c.group(3)}z{m_1c.group(4)}{tgt}"
+        res = re.sub(rf"(^|\\[Nnh]|[^\w]){DEMONSTRATIVE_ORIGIN_NOUNS}{SEP}(?:[Zz]e|[Zz]){SEP}(?:{inf_pat})\b", _repl_1c, res, flags=re.IGNORECASE)
 
     # Dynamic integration of custom_glossary and fantasy toponyms
     if custom_glossary and isinstance(custom_glossary, dict):
@@ -5935,7 +5996,7 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
                     for t in targets:
                         if t.endswith("e"):
                             stem = t[:-1]
-                            pats.append(f"{re.escape(t)}m|{re.escape(stem)}em|{re.escape(t)}rem|{re.escape(t)}tem")
+                            pats.append(f"{re.escape(t)}m|{re.escape(stem)}em")
                         else:
                             pats.append(f"{re.escape(t)}em")
                     inf_pat = "|".join(pats)

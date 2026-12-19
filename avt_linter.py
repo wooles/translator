@@ -532,7 +532,7 @@ class AVTLinter:
         (r"(^|\\[Nnh]|(?:^|(?<=\\[Nnh])|(?<=\s))[-–]\s*)\s*(?<!-)[Tt]o\s+jest\s+niebezpieczne(?:[!]+(\s*)(?=[A-ZĄĆĘŁŃÓŚŹŻ]|\s*$|\s*\\[Nnh])|(?=\s*$|\s*\\[Nnh]))", lambda m: f"{m.group(1)}Uważaj!{m.group(2) or ''}", "Filar CLII - Eliminacja Opisu Zagrożenia (Abunai)"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Ocal\s+mnie[!.]*\s*(?=$|\\[Nnh])", r"\1Ratunku!", "Filar CLII - Eliminacja Teatralnego Zwrotu (Tasukete)"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Będę\s+przeszkadzał[!.]*\s*(?=$|\\[Nnh])", r"\1Przepraszam za najście", "Filar CLI - Formuła Ojama Shimasu"),
-        (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Wróciłe[mś]\s+do\s+domu[!.]*\s*(?=$|\\[Nnh])", r"\1Wróciłem!", "Filar CLI - Formuła Tadaima"),
+        (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Wróciłem\s+do\s+domu[!.]*\s*(?=$|\\[Nnh](?!\s*(?:i|a|że|bo|ale|więc|kiedy|gdy|żeby|choć)\b))", r"\1Wróciłem!", "Filar CLI - Formuła Tadaima"),
         (r"(?i)(^|\\[Nnh]|[-–]\s*)\s*Nic\s+nie\s+da\s+się\s+zrobić[!.]*\s*(?=$|\\[Nnh])", r"\1Trudno", "Filar XXI - Eliminacja Kalki 'Shouganai' (ANSI Standard)"),
         (r"\b[Dd]zięki za zmęczenie\b", "Dobra robota", "Filar XXI - Eliminacja Kalki 'Otsukaresama' (ANSI Standard)"),
         (r"\b[Dd]zięki za dobrą pracę\b", "Dobra robota", "Filar XXI - Eliminacja Kalki 'Otsukaresama' (ANSI Standard)"),
@@ -639,8 +639,7 @@ class AVTLinter:
         (r"(?:^|[,\.!\?…]\s*|\bNo\s+)i(?:\s+|\\N)+gitara(?=[!\.\?…]*\s*(?:\\N|$))", "doskonale", "Filar X - Rejestr Dark Fantasy (i gitara)"),
         (r"\bkłamstwo(?:\s+|\\N)+jak(?:\s+|\\N)+byk\b", "bezczelne kłamstwo", "Filar X - Rejestr Dark Fantasy (kłamstwo jak byk)"),
         (r"\bKłamstwo(?:\s+|\\N)+jak(?:\s+|\\N)+byk\b", "Bezczelne kłamstwo", "Filar X - Rejestr Dark Fantasy (kłamstwo jak byk)"),
-        (r"\bprzejmuję(?:\s+|\\N)+stery\b", "teraz ja mówię", "Filar X - Rejestr Dark Fantasy (przejmuję stery)"),
-        (r"\bPrzejmuję(?:\s+|\\N)+stery\b", "Teraz ja mówię", "Filar X - Rejestr Dark Fantasy (przejmuję stery)"),
+        (r"(?i)((?:[Tt]eraz\s+ja\s+)?)([Pp])rzejmuję(?:\s+|\\N)+stery\b", lambda m: (f"{m.group(1)}mówię" if m.group(1) else ("Teraz ja mówię" if m.group(2).isupper() else "teraz ja mówię")), "Filar X - Rejestr Dark Fantasy (przejmuję stery)"),
         (r"\bnie(?:\s+|\\N)+władzasz\b", "nie władasz", "Filar IV - Fleksja Czasownika (władać)"),
         (r"\bprzez(?:\s+|\\N)+czarny(?:\s+|\\N)+posok\b", "przez czarną posokę", "Filar IV - Rząd i Rodzaj Rzeczownika Posoka"),
         (r"\bPrzez(?:\s+|\\N)+czarny(?:\s+|\\N)+posok\b", "Przez czarną posokę", "Filar IV - Rząd i Rodzaj Rzeczownika Posoka"),
@@ -824,7 +823,7 @@ class AVTLinter:
 
         # Audiovisual punctuation (Pillar LX)
         (r'([”"»])\s+([,.:;!?…])', r'\1\2', "Filar LX - Eliminacja spacji przed interpunkcją po cudzysłowie"),
-        (r'([„«])\s+', r'\1', "Filar LX - Eliminacja spacji po cudzysłowie otwierającym"),
+        (r'(„)\s+', r'\1', "Filar LX - Eliminacja spacji po cudzysłowie otwierającym"),
         (r"!\?", "?!", "Filar LX - Zespolone Znaki Interpunkcyjne"),
         (r"!\?\?", "?!", "Filar LX - Zespolone Znaki Interpunkcyjne"),
         (r"\?{3,}", _fix_triple_question_outside_ass, "Filar LX - Zespolone Znaki Interpunkcyjne"),
@@ -920,7 +919,7 @@ class AVTLinter:
         (r"\b[Dd]obrej\s+nocy\b", _fix_dobrej_nocy_match, "Filar IV - Eliminacja Kalki 'Dobrej nocy' -> 'Dobranoc'"),
         (r"^\s*[Zz]gadnij\s+co\?([!\.\?]*)\s*$", r"Wiesz co?\1", "Filar CXXXVII - Eliminacja Kalki 'Guess what?'"),
         (r"^\s*[Tt]o\s+jest\s+to,?\s+o\s+czym\s+mówię([!\.\?]*)\s*$", r"O tym właśnie mówię\1", "Filar CXXXVII - Eliminacja Kalki 'That's what I'm talking about'"),
-        (r"\b[Tt]utaj\s+masz\b", lambda m: "Trzymaj" if m.group(0)[0].isupper() else "trzymaj", "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here you go' -> 'Trzymaj'"),
+        (r"\b[Tt]utaj\s+masz\b(?!\s+(?:absolutną\s+|całkowitą\s+|zupełną\s+|pełną\s+)?(?:rację|prawo|pewność|szansę|możliwość|okazję|wybór|wyzwani\w*|problem\w*|kłopot\w*|powód\w*|dowód\w*|odpowiedź\w*|wiedzę|wpływ\w*|władzę|kontrolę|przewagę|czas\w*|miejsce\w*|spokój|nadzieję|szczęście|błąd\w*|zamiar\w*))", lambda m: "Trzymaj" if m.group(0)[0].isupper() else "trzymaj", "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here you go' -> 'Trzymaj'"),
         (r"\b[Oo]to\s+masz\b", lambda m: "Trzymaj" if m.group(0)[0].isupper() else "trzymaj", "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here you go' -> 'Trzymaj'"),
         (r"^\s*([Oo])to\s+jest([!.…]*)\s*$", lambda m: ("Proszę" if m.group(1).isupper() else "proszę") + m.group(2), "Filar IV/XVIII - Eliminacja Kalki Gestu 'Here it is' -> 'Proszę'"),
 
@@ -5155,25 +5154,66 @@ def strip_false_ablative_instrumental(text: str, series_bible: Optional[Any] = N
     result = masked_text
 
     SEP = r"(?:\\[Nnh]|\x02ASS_NL_\d+\x03|\s)+"
+    _GEO_HEAD_BEFORE_RE = re.compile(
+        r"(?i)\b(?:królestw\w*|cesarstw\w*|księstw\w*|miast\w*|wiosk\w*|prowincj\w*|kraj\w*|wysp\w*|imperium|region\w*|krain\w*|twierdz\w*|zamk\w*|hrabstw\w*|baroni\w*|margrabstw\w*|stolic\w*)\s+$"
+    )
+    _COMPANION_BEFORE_RE = re.compile(r"(?i)\b(?:dobrze\s+ci|razem|wraz|sojusz\w*|relacj\w*|problem\w*|kłopot\w*|jedności\w*|walk[aęi]|walcz\w*|rozmow\w*|rozmawia\w*|spotkani\w*|spotka\w*|współprac\w*)\b")
+    _NON_TOPONYM_INST_SUFFIXES = (
+        "stwem", "ctwem", "niem", "ciem", "siem", "kiem", "giem",
+        "lem", "rem", "łem", "ktem", "gtem", "sirem", "płem", "dłem", "tłem",
+    )
+    _KNOWN_TOPONYM_SUFFIXES = (
+        "rre", "tte", "rr", "tt", "burg", "grad", "heim", "gard", "dorf",
+        "haven", "field", "shire", "land", "ford", "mouth", "port",
+        "berg", "stein", "stadt", "wick", "worth", "tz",
+    )
+
+    def _is_verified_or_structural_toponym(stem: str, full_text: str, match_start: int, match_end: int) -> bool:
+        st_l = stem.lower()
+        cand_e = f"{stem}e"
+        cand_e_l = cand_e.lower()
+        if any(f"{st_l}em".endswith(sf) for sf in _NON_TOPONYM_INST_SUFFIXES):
+            return False
+        after_ctx = full_text[match_end:match_end + 30]
+        if re.match(r"(?i)^\s*(?:o\s+imieniu|jako\s+partner\w*)\b", after_ctx):
+            return False
+        before_ctx = full_text[max(0, match_start - 40):match_start]
+        if _COMPANION_BEFORE_RE.search(before_ctx):
+            return False
+        if series_bible:
+            try:
+                from series_memory import EntityCategory
+                if hasattr(series_bible, "get_entity_category"):
+                    if series_bible.get_entity_category(stem) == EntityCategory.ANTHROPONYM or series_bible.get_entity_category(cand_e) == EntityCategory.ANTHROPONYM:
+                        return False
+                    if series_bible.get_entity_category(stem) == EntityCategory.TOPONYM or series_bible.get_entity_category(cand_e) == EntityCategory.TOPONYM:
+                        return True
+                if hasattr(series_bible, "characters") and isinstance(series_bible.characters, dict):
+                    if stem in series_bible.characters or cand_e in series_bible.characters:
+                        return False
+                if hasattr(series_bible, "is_character_male"):
+                    if series_bible.is_character_male(stem) or series_bible.is_character_male(cand_e):
+                        return False
+            except Exception:
+                pass
+        try:
+            from series_memory import KNOWN_FANTASY_TOPONYMS
+            if st_l in KNOWN_FANTASY_TOPONYMS or cand_e_l in KNOWN_FANTASY_TOPONYMS:
+                return True
+        except Exception:
+            pass
+        if _GEO_HEAD_BEFORE_RE.search(before_ctx):
+            return True
+        if st_l.endswith(_KNOWN_TOPONYM_SUFFIXES):
+            return True
+        return False
 
     # 1. Direct group-origin pattern:
     def _repl_group(m):
         lead = m.group(1)
         stem = m.group(2)
-        if series_bible:
-            try:
-                from series_memory import EntityCategory
-                if hasattr(series_bible, "get_entity_category"):
-                    if series_bible.get_entity_category(stem) == EntityCategory.ANTHROPONYM or series_bible.get_entity_category(stem + "e") == EntityCategory.ANTHROPONYM:
-                        return m.group(0)
-                if hasattr(series_bible, "characters") and isinstance(series_bible.characters, dict):
-                    if stem in series_bible.characters or (stem + "e") in series_bible.characters:
-                        return m.group(0)
-                if hasattr(series_bible, "is_character_male"):
-                    if series_bible.is_character_male(stem) or series_bible.is_character_male(stem + "e"):
-                        return m.group(0)
-            except Exception:
-                pass
+        if not _is_verified_or_structural_toponym(stem, result, m.start(), m.end()):
+            return m.group(0)
         target_name = _resolve_toponym_base(stem, series_bible=series_bible)
         fixes.append(f"[Ablative Stripper] Usunięto fałszywy narzędnik pochodzenia: '{m.group(0).strip()}' -> '{lead.lstrip()}{target_name}'")
         return f"{lead}{target_name}"
@@ -5181,24 +5221,12 @@ def strip_false_ablative_instrumental(text: str, series_bible: Optional[Any] = N
     pat_group = rf"((?:^|\\[Nnh]|[^\w])(?i:{GROUP_ORIGIN_NOUNS_PATTERN}){SEP}(?i:z|ze){SEP})([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{{3,}})em\b"
     result = re.sub(pat_group, _repl_group, result)
 
-    # 2. Direct ablative-verb pattern:
+    # 2. Direct ablative-verb pattern (exclude 'wracać'/'wrócić'/'uciec' from bare unverified nouns):
     def _repl_verb(m):
         lead = m.group(1)
         stem = m.group(2)
-        if series_bible:
-            try:
-                from series_memory import EntityCategory
-                if hasattr(series_bible, "get_entity_category"):
-                    if series_bible.get_entity_category(stem) == EntityCategory.ANTHROPONYM or series_bible.get_entity_category(stem + "e") == EntityCategory.ANTHROPONYM:
-                        return m.group(0)
-                if hasattr(series_bible, "characters") and isinstance(series_bible.characters, dict):
-                    if stem in series_bible.characters or (stem + "e") in series_bible.characters:
-                        return m.group(0)
-                if hasattr(series_bible, "is_character_male"):
-                    if series_bible.is_character_male(stem) or series_bible.is_character_male(stem + "e"):
-                        return m.group(0)
-            except Exception:
-                pass
+        if not _is_verified_or_structural_toponym(stem, result, m.start(), m.end()):
+            return m.group(0)
         target_name = _resolve_toponym_base(stem, series_bible=series_bible)
         fixes.append(f"[Ablative Stripper] Usunięto fałszywy narzędnik po czasowniku ablatywnym: '{m.group(0).strip()}' -> '{lead.lstrip()}{target_name}'")
         return f"{lead}{target_name}"
