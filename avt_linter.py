@@ -488,7 +488,7 @@ class AVTLinter:
         # Słownik poprawnej polszczyzny PWN: "Formy krótkie zaimków (mi, cię, go, mu) nigdy nie mogą stać na początku zdania ani po pauzie."
         (r"(^|\\[Nnh]|[-–—]\s*)Mi\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Mnie \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Mi' w Nagłosie"),
         (r"(^|\\[Nnh]|[-–—]\s*)Cię\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Ciebie \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Cię' w Nagłosie"),
-        (r"(^|\\[Nnh]|[-–—]\s*)Go\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Jego \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Go' w Nagłosie"),
+        (r"(^|\\[Nnh]|[-–—]\s*)Go\b(?!\s*(?:to|jest|było|był|ma|stało)\b)\s+([a-ząćęłńóśźż]+)", r"\g<1>Jego \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Go' w Nagłosie"),
         (r"(^|\\[Nnh]|[-–—]\s*)Mu\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Jemu \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Mu' w Nagłosie"),
 
         # Module D1: Verbal Dative Government (Eliminacja kalek accusative)
@@ -6425,7 +6425,7 @@ def apply_strict_positive_domain_pipeline(
     clitic_pwn_rules = [
         (r"(^|\\[Nnh]|[-–—]\s*)Mi\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Mnie \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Mi' w Nagłosie"),
         (r"(^|\\[Nnh]|[-–—]\s*)Cię\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Ciebie \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Cię' w Nagłosie"),
-        (r"(^|\\[Nnh]|[-–—]\s*)Go\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Jego \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Go' w Nagłosie"),
+        (r"(^|\\[Nnh]|[-–—]\s*)Go\b(?!\s*(?:to|jest|było|był|ma|stało)\b)\s+([a-ząćęłńóśźż]+)", r"\g<1>Jego \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Go' w Nagłosie"),
         (r"(^|\\[Nnh]|[-–—]\s*)Mu\b\s+([a-ząćęłńóśźż]+)", r"\g<1>Jemu \g<2>", "PWN Składnia Zaimkowa - Eliminacja Formy Ściągniętej 'Mu' w Nagłosie"),
     ]
     for pat_c, repl_c, tag_c in clitic_pwn_rules:
@@ -6601,16 +6601,28 @@ class EpisodeQualityGate:
             if res.count("{") > res.count("}"):
                 res = re.sub(r"\{[^{}]*$", "", res)
 
-        # 1b. Sanitacja nieznanych pseudotagów szablonowych ze spacjami w blokach {\...} (Operacja 2C.4, R3.4)
+        # 1b. Sanitacja nieznanych pseudotagów szablonowych ze spacjami w blokach {\...} (Operacja 2C.4, R3.4, Standard 15.2 DOM-B)
         def _clean_ass_block(match):
             block_content = match.group(1)
+            # Non-ASS brace blocks (no backslash) are editorial comments like {qc}, {+1}, {https://...}:
+            # delete only uppercase template pseudotags (Operacja 2C.4), never inject a leading backslash.
+            if "\\" not in block_content:
+                stripped = block_content.strip()
+                if (
+                    len(stripped) > 4
+                    and any(ch.isalpha() for ch in stripped)
+                    and re.fullmatch(r"[A-Z0-9_\s\-]+", stripped)
+                ):
+                    return ""
+                return match.group(0)
             raw_tokens = [t for t in block_content.split("\\") if t]
             valid_tokens = []
             valid_cmds = (
                 "an", "pos", "move", "c", "1c", "2c", "3c", "4c", "bord", "xbord", "ybord",
                 "shad", "xshad", "yshad", "blur", "be", "fn", "fs", "fscx", "fscy", "fsp",
-                "frz", "frx", "fry", "fax", "fay", "i", "b", "u", "s", "fad", "fade",
-                "clip", "iclip", "t", "r", "q", "p", "k", "kf", "ko", "kt"
+                "frz", "frx", "fry", "fr", "fe", "fax", "fay", "i", "b", "u", "s", "fad", "fade",
+                "clip", "iclip", "t", "r", "q", "p", "k", "kf", "ko", "kt",
+                "org", "alpha", "1a", "2a", "3a", "4a",
             )
             for rt in raw_tokens:
                 rt_clean = rt.strip()
@@ -6621,7 +6633,7 @@ class EpisodeQualityGate:
                 if m_cmd:
                     cmd_name = m_cmd.group(1).lower()
                     if " " in rt_clean:
-                        # Skip invalid template pseudotags with spaces (e.g. BLUE TEXT HEADER)
+                        # Skip invalid template pseudotags with spaces
                         continue
                     else:
                         if any(cmd_name == vc or cmd_name.startswith(vc) for vc in valid_cmds):
@@ -7636,14 +7648,6 @@ class EpisodeQualityGate:
                 if ev.text != old_it_t:
                     fixes.append(f"[Episode Quality Gate - Redundancja Kursywy] Linia #{i+1}: usunięto zbędne znaczniki {{\\i1}}/{{\\i0}} w stylu pochyłym 'Italics'")
 
-            # Normalize non-normative ellipsis clusters (e.g. ?... -> ?.., !... -> !..)
-            if re.search(r"[\?!]\.{3,}", ev.text):
-                old_punc_t = ev.text
-                ev.text = re.sub(r"\?\.{3,}", "?..", ev.text)
-                ev.text = re.sub(r"!\.{3,}", "!..", ev.text)
-                if ev.text != old_punc_t:
-                    fixes.append(f"[Episode Quality Gate - Higiena Interpunkcji] Linia #{i+1}: znormalizowano nienormatywny wielokropek (?...) na standardowy AVT (?..)")
-
             # Token Punctuation Stutter Sanitizer (Filar CLXXIV - 0.00 PLN)
             # Eliminates immediate token repetitions with punctuation (e.g. 'odebrać.odebrać.' -> 'odebrać.', 'tak.tak.' -> 'tak.')
             stutter_pat = r"\b([A-Za-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]{2,}[\.!\?…]+)\1(?!\w)"
@@ -7703,8 +7707,8 @@ class EpisodeQualityGate:
             ev_name_lower = str(ev_name_raw).lower()
             ev_is_sub = bool(re.search(r"\bsubtitles?\b", ev_style_lower))
             is_explicit_sign = bool(
-                re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card)\b", ev_style_lower)
-                or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card)\b", ev_name_lower)
+                re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", ev_style_lower)
+                or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", ev_name_lower)
                 or ev_style_lower.startswith("caption")
             )
             is_bracket_title = bool(re.match(r"^\s*(?:\{[^}]*\}\s*)*\[\s*[A-ZĄĆĘŁŃÓŚŹŻ0-9]", ev.text))
@@ -7735,8 +7739,8 @@ class EpisodeQualityGate:
                 cand_name_lower = str(cand_spk_raw).lower()
                 cand_is_sub = bool(re.search(r"\bsubtitles?\b", cand_style_lower))
                 cand_is_explicit_sign = bool(
-                    re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card)\b", cand_style_lower)
-                    or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card)\b", cand_name_lower)
+                    re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", cand_style_lower)
+                    or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", cand_name_lower)
                     or cand_style_lower.startswith("caption")
                 )
                 cand_is_bracket = bool(re.match(r"^\s*(?:\{[^}]*\}\s*)*\[\s*[A-ZĄĆĘŁŃÓŚŹŻ0-9]", cand.text or ""))
@@ -7763,7 +7767,7 @@ class EpisodeQualityGate:
                 clean_body = re.sub(r"^(\s*\{[^\}]*\})+", "", ev.text)
                 ts_prefix = ev.text[:len(ev.text) - len(clean_body)]
                 dual_match = re.match(
-                    r"^[-–—]?\s*(.+?(?:[.!?…]+|\]|\))\s*)[-–—]\s*((?:\{[^\}]*\})*[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż…\[].+)$",
+                    r"^[-–—]?\s*(.+?(?:[.!?…]+|\]|\))\s*)[-–—]\s*((?:\{[^\}]*\})*[A-ZĄĆĘŁŃÓŚŹŻ…„\"'\(\[].+)$",
                     clean_body,
                     re.DOTALL
                 )
@@ -11450,11 +11454,29 @@ class EpisodeQualityGate:
                     break
             return cur
 
-        if r"\N" in ev.text:
-            ev.text = "".join(
+        def _apply_bind_newlines_cpl_safe(txt: str) -> str:
+            if r"\N" not in txt:
+                return txt
+            bound = "".join(
                 seg if seg.startswith("{") else _bind_newlines_segment(seg)
-                for seg in re.split(r"(\{[^}]*\})", ev.text)
+                for seg in re.split(r"(\{[^}]*\})", txt)
             )
+            if bound == txt:
+                return txt
+            if not is_sign and enforce_line_split:
+                from avt_formatter import clean_text_for_len
+                old_p = txt.split(r"\N")
+                new_p = bound.split(r"\N")
+                if len(old_p) == 2 and len(new_p) == 2:
+                    old_max = max(len(clean_text_for_len(p)) for p in old_p)
+                    new_max = max(len(clean_text_for_len(p)) for p in new_p)
+                    limit = 42 if old_max > 38 else 38
+                    if new_max > limit and new_max > old_max:
+                        return txt
+            return bound
+
+        if r"\N" in ev.text:
+            ev.text = _apply_bind_newlines_cpl_safe(ev.text)
         # OBS-46 (Z16-amendment #16): Naprawa uszkodzonych nagłosów \Nie/\Na/\Nikt wyłącznie na początku linii
         # (lub po znaku otwierającym i wiodących blokach tagów), bez zjadania legalnych mid-line '\Nale'/'\Nod'.
         ev.text = re.sub(
@@ -11484,8 +11506,9 @@ class EpisodeQualityGate:
         ev.text = re.sub(r"!\.{2}(?!\.)", "!...", ev.text)
         ev.text = re.sub(r"\?\.{4,}", "?...", ev.text)
         ev.text = re.sub(r"!\.{4,}", "!...", ev.text)
-        # Remove space before comma/period/exclamation/question mark
-        ev.text = re.sub(r"[ \t]+([,\.!\?…])", r"\1", ev.text)
+        # Remove space before comma/period/exclamation/question mark; preserve space after dialogue dash before ellipsis
+        ev.text = re.sub(r"[ \t]+([,\.!\?])", r"\1", ev.text)
+        ev.text = re.sub(r"(?<![-–—])[ \t]+(…)", r"\1", ev.text)
         # Fix hanging comma after ASS line break (e.g. \N, co -> ,\Nco)
         ev.text = re.sub(r"\\N[ \t]*,[ \t]*", r",\\N", ev.text)
         # Normalize whitespace around ASS line breaks
@@ -11530,23 +11553,29 @@ class EpisodeQualityGate:
                 fixes.append(f"[Episode Quality Gate - Wokalizacja Przyimków PWN] {line_lbl}: znormalizowano wokalizację przyimka (w/we, z/ze)")
 
         # 7. STRICT AVT 2-LINE CEILING FOR DIALOGUE (Filar LVII / Netflix AVT: Maks. 2 wiersze)
-        if not is_sign and r"\N" in ev.text:
+        changed_in_step7 = False
+        if not is_sign and r"\N" in ev.text and not re.search(r"\\(?:pos|move)\(", ev.text):
             parts = [p for p in ev.text.split(r"\N") if p.strip()]
             if len(parts) > 2:
-                from avt_formatter import split_subtitle_syntactically
+                from avt_formatter import clean_text_for_len, split_subtitle_syntactically
                 old_lines_cnt = len(parts)
-                ev.text = split_subtitle_syntactically(ev.text, max_line_len=42, is_ass=True, is_sign=False)
-                new_lines_cnt = len([p for p in ev.text.split(r"\N") if p.strip()])
-                if new_lines_cnt < old_lines_cnt:
-                    fixes.append(
-                        f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: "
-                        f"zredukowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
-                    )
-                elif new_lines_cnt != old_lines_cnt:
-                    fixes.append(
-                        f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: "
-                        f"przeformatowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
-                    )
+                cand_split = split_subtitle_syntactically(ev.text, max_line_len=42, is_ass=True, is_sign=False)
+                new_lines_cnt = len([p for p in cand_split.split(r"\N") if p.strip()])
+                cand_clean_len = len(clean_text_for_len(ev.text))
+                if (new_lines_cnt <= 2 or new_lines_cnt < old_lines_cnt) and not (cand_clean_len <= 120 and new_lines_cnt > 2):
+                    if cand_split != ev.text:
+                        ev.text = cand_split
+                        changed_in_step7 = True
+                    if new_lines_cnt < old_lines_cnt:
+                        fixes.append(
+                            f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: "
+                            f"zredukowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
+                        )
+                    elif new_lines_cnt != old_lines_cnt:
+                        fixes.append(
+                            f"[Episode Quality Gate - Filar LVII (Maks. 2 Wiersze)] Linia #{i+1}: "
+                            f"przeformatowano {old_lines_cnt} wiersze do {new_lines_cnt} wierszy AVT"
+                        )
 
         # 7b. SIGN & TITLE OVERFLOW PROTECTION (Filar XCVIII / Title-Safe Area 80% + Standard 15.1 DOM-6b)
         # Ensure no individual line in a sign/title exceeds 38 characters, purge chained bracket leaks '] [',
@@ -11554,15 +11583,24 @@ class EpisodeQualityGate:
         if is_sign:
             if "|" in ev.text and r"\N" in ev.text:
                 from avt_formatter import _strip_orphan_pipes_around_breaks
+                old_7b_pipe = ev.text
                 ev.text = _strip_orphan_pipes_around_breaks(ev.text, is_ass=True)
+                if ev.text != old_7b_pipe:
+                    changed_in_step7 = True
             clean_lines = [re.sub(r"\{[^}]*\}", "", p).strip() for p in ev.text.split(r"\N")]
             if any(len(l) > 38 for l in clean_lines) or re.search(r"\]\s*\[", ev.text):
                 from avt_formatter import split_subtitle_syntactically
+                old_7b_wrap = ev.text
                 ev.text = split_subtitle_syntactically(ev.text, max_line_len=38, is_ass=True, is_sign=True)
+                if ev.text != old_7b_wrap:
+                    changed_in_step7 = True
                 fixes.append(f"[Episode Quality Gate - Filar XCVIII (Plansze i Szyldy)] Linia #{i+1}: sformatowano napis ekranowy zapobiegając przepełnieniu kadru")
             if "|" in ev.text and r"\N" in ev.text:
                 from avt_formatter import _strip_orphan_pipes_around_breaks
+                old_7b_pipe2 = ev.text
                 ev.text = _strip_orphan_pipes_around_breaks(ev.text, is_ass=True)
+                if ev.text != old_7b_pipe2:
+                    changed_in_step7 = True
 
         # 7c. STRICT AVT CPL & 2-LINE REBALANCING OVERFLOW PROTECTION (Belczyk & Netflix AVT + Standard 15.1 DOM-6c: CPL <= 42)
         if enforce_line_split and not is_sign:
@@ -11573,6 +11611,7 @@ class EpisodeQualityGate:
                     old_single_text = ev.text
                     ev.text = split_subtitle_syntactically(ev.text, max_line_len=38, is_ass=True, is_sign=False)
                     if ev.text != old_single_text:
+                        changed_in_step7 = True
                         fixes.append(f"[Episode Quality Gate - Filar LVII (Podział Zbyt Długiej Linii)] Linia #{i+1}: podzielono wers {len(clean_l)} zn. na 2 wersy AVT")
             else:
                 parts = ev.text.split(r"\N")
@@ -11591,7 +11630,15 @@ class EpisodeQualityGate:
                                     rebalanced = hard_rb
                         if rebalanced != old_2line_text:
                             ev.text = rebalanced
+                            changed_in_step7 = True
                             fixes.append(f"[Episode Quality Gate - Filar LVII / Bariera CPL (Rebalans Dwuwiersza)] Linia #{i+1}: przeprowadzono rebalancing dwuwiersza (przekroczenie limitu 38 znaków)")
+
+        # Standard 15.2 (DOM-B): Re-run vocalization & CPL-safe newline binding to fixed point after 7/7b/7c
+        if changed_in_step7:
+            if not is_sign:
+                ev.text = sanitize_polish_preposition_vocalization(ev.text)
+            if r"\N" in ev.text:
+                ev.text = _apply_bind_newlines_cpl_safe(ev.text)
 
         # 8. META-LEAK FIREWALL & PURGE (Absolute zero tolerance for meta-language in subtitles)
         meta_leak_pat = r"(?i)\b(zgodnie\s+z\s+polskim\s+kanonem\s+avt|kanon(?:em)?\s*avt|kanon\s+avt|filar\s+[ivxlcdm0-9]+|few-shot|system\s*prompt|prompt\s*leak)\b"

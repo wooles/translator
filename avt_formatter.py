@@ -213,6 +213,9 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
         return ""
     if is_ass_vector_drawing(text):
         return text
+    # Standard 15.2 (DOM-B): Skip re-wrapping when ASS brace tags are unbalanced (prevents tag corruption)
+    if is_ass and text.count("{") != text.count("}"):
+        return text
     if is_ass and text.startswith("{"):
         text = re.sub(r"^(?:\{\s*\})+", "", text)
         if not text:
@@ -284,10 +287,12 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
         return _finalize_split(f"{ts_prefix}{raw_content}")
 
     if is_tight_pos:
-        # B2-8 (SIGN_VERTICAL_COLUMN): Multi-word positioned signs > 45 chars use min_sign_cpl = 24
-        # instead of 18 CPL to prevent 5-line narrow vertical columns.
-        if is_sign and raw_clean_len > 45 and raw_word_count >= 3:
-            max_line_len = max(min(max_line_len, 24), 24)
+        # B2-8 / Standard 15.2 (DOM-B): Consistent CPL thresholds for all multi-word \pos/\move blocks
+        # (prevents 7-line narrow vertical columns regardless of is_sign flag).
+        if raw_clean_len > 65 and raw_word_count >= 6:
+            max_line_len = max(min(max_line_len, 36), 34)
+        elif raw_clean_len > 45 and raw_word_count >= 3:
+            max_line_len = max(min(max_line_len, 26), 24)
         else:
             max_line_len = min(max_line_len, 18)
     elif is_long_sign_block and is_positioned_sign:
@@ -495,12 +500,17 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
 
             if should_break:
                 last_w = re.sub(r"[^\w]", "", clean_text_for_len(current_words[-1]).lower())
-                # Avoid breaking right after prepositions if possible
-                if last_w not in NO_BREAK_AFTER or len(current_words) > 1:
+                # Avoid breaking right after prepositions/conjunctions (Standard 15.2 DOM-B orphan pull)
+                if last_w in NO_BREAK_AFTER and len(current_words) > 1:
+                    orphan = current_words.pop()
                     wrapped_lines.append(" ".join(current_words))
-                    current_words = [w]
-                    current_len = w_len
+                    current_words = [orphan, w]
+                    current_len = len(clean_text_for_len(orphan)) + 1 + w_len
                     continue
+                wrapped_lines.append(" ".join(current_words))
+                current_words = [w]
+                current_len = w_len
+                continue
 
             current_words.append(w)
             current_len += (1 + w_len) if current_len > 0 else w_len
