@@ -4420,6 +4420,7 @@ def generate_polish_name_declension(
     name: str,
     gender: str = "UNKNOWN",
     has_verified_gender: bool = False,
+    _allow_compound_part: bool = False,
 ) -> Dict[str, str]:
     """
     Generates 7 grammatical cases for Japanese / foreign anime character names
@@ -4466,7 +4467,7 @@ def generate_polish_name_declension(
             or re.search(r"\s+(?:[A-Z]|\d+|kid|boy|girl|member)\s*$", n, re.IGNORECASE)
         )
     )
-    if _is_role_or_creature_tag and (is_generic_actor_or_category(n) or is_nonhuman_speaker_label(n)):
+    if not _allow_compound_part and _is_role_or_creature_tag and (is_generic_actor_or_category(n) or is_nonhuman_speaker_label(n)):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
     if n.lower() in KNOWN_HEAD_NOUN_DECLENSIONS:
@@ -4476,7 +4477,7 @@ def generate_polish_name_declension(
             for c, v in KNOWN_HEAD_NOUN_DECLENSIONS[n.lower()].items()
         }
 
-    if not _is_hyphen_numbered and (
+    if not _allow_compound_part and not _is_hyphen_numbered and (
         is_generic_actor_or_category(n)
         or (is_nonhuman_speaker_label(n) and len(n.split()) == 1)
     ):
@@ -4673,7 +4674,12 @@ def generate_polish_name_declension(
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
             if w_low.endswith(("ów", "ow", "om", "ami", "ach")):
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
-            return generate_polish_name_declension(w, gender, has_verified_gender=has_verified_gender)
+            return generate_polish_name_declension(
+                w,
+                gender,
+                has_verified_gender=has_verified_gender,
+                _allow_compound_part=_is_hyphen_numbered,
+            )
         sub_decls = [_decline_sub_word(w) for w in words]
         if all(sub_decls):
             raw_multi = {
