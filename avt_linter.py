@@ -11489,8 +11489,8 @@ class EpisodeQualityGate:
                 seg if seg.startswith("{") else re.sub(r"\\(?![Nnh])", "", seg)
                 for seg in re.split(r"(\{[^}]*\})", ev.text)
             )
-        ev.text = re.sub(r"^\\N+", "", ev.text).strip()
-        ev.text = re.sub(r"\\N+$", "", ev.text).strip()
+        ev.text = re.sub(r"^(?:\\N|[ \t])+", "", ev.text).strip()
+        ev.text = re.sub(r"(?:\\N|[ \t])+$", "", ev.text).strip()
 
         # 5. PUNCTUATION & TYPOGRAPHY HYGIENE
         # Purge punctuation collisions: exclamation mark immediately preceding comma (!,) -> comma

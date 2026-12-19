@@ -233,7 +233,20 @@ def test_15_2_dom_c_toponym_preps_declension_and_mutators():
     assert sm.fix_undecorated_names("Walczył z Esdeath.", character_names=["Esdeath"]) == "Walczył z Esdeath."
     assert sm.fix_undecorated_names("Od Margaret.", character_names=["Margaret"]) == "Od Margaret."
     assert sm.fix_undecorated_names("Z Kessoku Band.", character_names=["Kessoku", "Band"]) == "Z Kessoku Band."
+    assert sm.fix_undecorated_names("Razem z Kessoku Band.", character_names=["Kessoku Band"]) == "Razem z Kessoku Band."
     assert sm.fix_undecorated_names("Z Deadman Wonderland.", character_names=["Deadman", "Wonderland"]) == "Z Deadman Wonderland."
+    assert sm.generate_polish_name_declension("Delmon's Wife", "MALE")["D"] == "Delmon's Wife"
+    assert sm.generate_polish_name_declension("SEKKE", "MALE")["D"] == "Sekke"
+    assert sm.generate_polish_name_declension("Elder Mokke", "MALE")["D"] == "Elder Mokke"
+
+    # Multi-trailing \N\N must converge to fixed point in 1 pass
+    ev_trail = pysubs2.SSAEvent(start=0, end=2000, style="Main", name="", text=r"Nagłówek\N\N")
+    gate_trail = avt_linter.EpisodeQualityGate()
+    gate_trail._run_phase_7_hygiene(ev_trail, 0, [], is_sign=False, enforce_line_split=False, report_cps_fixes=False, text_before=ev_trail.text, strict_positive_domain=True)
+    once_trail = ev_trail.text
+    gate_trail._run_phase_7_hygiene(ev_trail, 0, [], is_sign=False, enforce_line_split=False, report_cps_fixes=False, text_before=once_trail, strict_positive_domain=True)
+    assert once_trail == "Nagłówek"
+    assert ev_trail.text == once_trail
 
     dyn = sm._get_dynamic_canon_compound_oblique_corrections()
     assert not any("Band" in p or "Wonderland" in p for p, _ in dyn)

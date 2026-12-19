@@ -248,6 +248,12 @@ _EN_COLLECTIVE_OR_PLACE_NOUNS: frozenset[str] = frozenset({
     "school", "academy", "palace", "hall", "temple", "shop", "cafe", "house",
     "station", "studio", "project", "group", "party", "clan",
 })
+_EN_INHERENT_FEMALE_ROLES: frozenset[str] = frozenset({
+    "wife", "mother", "sister", "daughter", "girl", "woman", "lady", "queen",
+    "princess", "maid", "aunt", "grandma", "grandmother", "bride", "widow",
+    "niece", "miss", "mrs", "ms", "madam", "mistress", "duchess", "countess",
+    "empress", "goddess", "witch",
+})
 _EN_FOREIGN_COMPOUND_HEADS: frozenset[str] = _EN_COLLECTIVE_OR_PLACE_NOUNS | frozenset({"lupus"})
 
 
@@ -1707,7 +1713,13 @@ def _is_ambiguous_or_female_for_male_declension(name: str, series_bible: Optiona
         return True
     if is_inherently_female_name(base, series_bible=series_bible):
         return True
-    if low in _EN_COLLECTIVE_OR_PLACE_NOUNS:
+    _name_tokens = low.split()
+    if (
+        low in _EN_COLLECTIVE_OR_PLACE_NOUNS
+        or any(t in _EN_COLLECTIVE_OR_PLACE_NOUNS for t in _name_tokens)
+        or any(t.endswith("land") and len(t) > 6 for t in _name_tokens)
+        or any(t.endswith(("'s", "’s")) for t in _name_tokens)
+    ):
         return True
     if low.endswith(("ine", "ette", "elle", "ille", "otte", "nne", "enne", "inne", "mme")):
         return True
@@ -4563,7 +4575,7 @@ def generate_polish_name_declension(
             m_pref = MODIFIER_PREFIX_RE.match(n)
             base_word = m_pref.group(1).strip()
             prefix_word = n[:len(n) - len(base_word)].strip()
-            base_decl = generate_polish_name_declension(base_word, gender)
+            base_decl = generate_polish_name_declension(base_word, gender, has_verified_gender=has_verified_gender)
             if base_decl and base_decl.get("M"):
                 return {
                     case: f"{prefix_word} {base_decl.get(case, base_word)}"
@@ -4572,11 +4584,14 @@ def generate_polish_name_declension(
 
         # D. Default multi-word: decline each word
         def _decline_sub_word(w):
+            w_low = w.lower()
             if "(" in w or ")" in w:
+                return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
+            if w_low.endswith(("'s", "’s")) or w_low in _EN_INHERENT_FEMALE_ROLES:
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
             if is_adjectival_oblique_token(w):
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
-            if w.lower().endswith(("ów", "ow", "om", "ami", "ach")):
+            if w_low.endswith(("ów", "ow", "om", "ami", "ach")):
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
             return generate_polish_name_declension(w, gender, has_verified_gender=has_verified_gender)
         sub_decls = [_decline_sub_word(w) for w in words]
@@ -4599,8 +4614,8 @@ def generate_polish_name_declension(
                     )
             return {case: sanitize_adjectival_double_declension(val, n) for case, val in raw_multi.items()}
 
-    # Already inflected tokens or non-nominative plural/case endings
-    if n.lower().endswith(("ą", "ę", "ej", "ach", "ami", "om", "ego", "emu", "ych", "ich", "ymi", "imi", "ów", "ow")):
+    # Already inflected tokens, English possessives, inherent female roles, or non-nominative plural/case endings
+    if n.lower().endswith(("ą", "ę", "ej", "ach", "ami", "om", "ego", "emu", "ych", "ich", "ymi", "imi", "ów", "ow", "'s", "’s")) or n.lower() in _EN_INHERENT_FEMALE_ROLES:
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
     is_male = (g == "MALE" or "MĘSK" in g)
@@ -4795,7 +4810,7 @@ def generate_polish_name_declension(
 
     # 2a. Male foreign names ending in silent -e with apostrophe declension
     if not is_female and n.endswith("e") and len(n) >= 3 and n[-2].lower() in "bcdfghjklmnpqrstvwxz":
-        if not (is_male and has_verified_gender) and n.lower().endswith(("tte", "ette", "otte", "elle", "ille", "nne", "enne", "inne", "mme")):
+        if not (is_male and has_verified_gender) and n.lower().endswith(("tte", "ette", "otte", "elle", "ille", "nne", "enne", "inne", "mme", "kke")):
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
         if is_japanese_cv_mora_e_name(n) or n.lower() in JAPANESE_VOWEL_E_NAMES:
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
