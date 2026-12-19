@@ -4354,12 +4354,24 @@ class SceneDiscourseGraph:
                 telemetry["target_grammatical_gender"] = None
                 telemetry["target_p0_verified"] = False
 
-        # 4. Spójność sceny żeńskiej bez nadpisywania potwierdzonego mówcy męskiego (Operacja 2C.1)
-        if scene_female_only or scene_female_only_val:
-            spk_is_male = (telemetry.get("grammatical_gender") == "MASCULINE" or telemetry.get("speaker_gender") == "MALE")
+        # 4. Spójność sceny żeńskiej bez nadpisywania potwierdzonego mówcy/adresata/uczestnika męskiego (Operacja 2C.1 & Standard 15.3 DOM-1)
+        _has_male_in_scene_or_target = (
+            telemetry.get("grammatical_gender") == "MASCULINE"
+            or telemetry.get("speaker_gender") == "MALE"
+            or telemetry.get("target_gender") == "MASCULINE"
+            or telemetry.get("addressee_gender") == "MALE"
+            or bool(getattr(event, "scene_has_male_participant", False))
+            or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
+        )
+        if (scene_female_only or scene_female_only_val) and not _has_male_in_scene_or_target:
             telemetry["group_virility"] = "NON_VIRILE"
-            telemetry["we_virility"] = "VIRILE" if spk_is_male else "NON_VIRILE"
+            telemetry["we_virility"] = "NON_VIRILE"
             telemetry["you_virility"] = "NON_VIRILE"
+        elif (scene_female_only or scene_female_only_val) and _has_male_in_scene_or_target:
+            telemetry["group_virility"] = "VIRILE"
+            telemetry["we_virility"] = "VIRILE"
+            if telemetry.get("target_gender") == "MASCULINE" or telemetry.get("addressee_gender") == "MALE":
+                telemetry["you_virility"] = "VIRILE"
 
         # Operacja 2B.3: Ochrona pojedynczej adresatki przed you_virility = VIRILE
         if telemetry.get("addressee_gender") == "FEMALE" or telemetry.get("target_gender") == "FEMININE":

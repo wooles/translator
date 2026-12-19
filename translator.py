@@ -7742,6 +7742,42 @@ class MultimodalTranslator:
                     return True
         return False
 
+    def _is_female_only_scene(
+        self,
+        orig_idx: Optional[int],
+        active_seq: Any = None,
+        event: Any = None,
+    ) -> bool:
+        """
+        Standard 15.3 (DOM-1): True ONLY when the whole scene/sequence is verified female-only
+        (never inferred from a single speaker's gender inside a mixed scene).
+        """
+        if event is not None:
+            if getattr(event, "scene_has_male_participant", False):
+                return False
+            if str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE":
+                return False
+        if active_seq is not None:
+            seq_fem = bool(
+                active_seq.get("female_only_scene", False)
+                if isinstance(active_seq, dict)
+                else getattr(active_seq, "female_only_scene", False)
+            )
+            seq_male = bool(
+                active_seq.get("male_only_scene", False)
+                if isinstance(active_seq, dict)
+                else getattr(active_seq, "male_only_scene", False)
+            )
+            if seq_male or not seq_fem:
+                return False
+            if seq_fem and not seq_male:
+                return True
+        if orig_idx is not None:
+            fem_map = getattr(self, "episode_female_only_scenes", None)
+            if isinstance(fem_map, dict) and orig_idx in fem_map:
+                return bool(fem_map[orig_idx])
+        return bool(getattr(self, "scene_is_female_only", False)) and not bool(getattr(self, "scene_has_male", False))
+
     def _precompute_episode_scene_genders(
         self,
         events: List[Any],
@@ -7773,6 +7809,8 @@ class MultimodalTranslator:
             norm_entries.append((orig_idx, ev))
 
         scene_genders: Dict[int, str] = {}
+        female_only_scenes: Dict[int, bool] = {}
+        self.episode_female_only_scenes = female_only_scenes
         if not hasattr(self, "episode_scene_polylogues") or self.episode_scene_polylogues is None:
             self.episode_scene_polylogues = {}
         else:
@@ -7837,17 +7875,35 @@ class MultimodalTranslator:
 
                 is_fem = getattr(seq, "female_only_scene", False)
                 is_male = getattr(seq, "male_only_scene", False)
+                seq_has_male_ev = False
+                for orig_idx, ev in norm_entries:
+                    ev_s = getattr(ev, "start", 0)
+                    ev_e = getattr(ev, "end", 0)
+                    if (ev_s >= seq_start_ms and ev_s <= seq_end_ms) or (ev_e >= seq_start_ms and ev_e <= seq_end_ms):
+                        raw_a = getattr(ev, "name", "")
+                        if raw_a:
+                            from series_memory import resolve_actor_gender
+                            if resolve_actor_gender(raw_a, self.character_registry, getattr(self, "series_bible", None)) == "MALE":
+                                seq_has_male_ev = True
+                                break
                 if not (is_fem or is_male):
+                    for orig_idx, ev in norm_entries:
+                        ev_s = getattr(ev, "start", 0)
+                        ev_e = getattr(ev, "end", 0)
+                        if (ev_s >= seq_start_ms and ev_s <= seq_end_ms) or (ev_e >= seq_start_ms and ev_e <= seq_end_ms):
+                            female_only_scenes[orig_idx] = False
                     continue
-                target_g = "kobieta" if is_fem else "mężczyzna"
+                target_g = "kobieta" if (is_fem and not is_male and not seq_has_male_ev) else "mężczyzna"
                 for orig_idx, ev in norm_entries:
                     ev_s = getattr(ev, "start", 0)
                     ev_e = getattr(ev, "end", 0)
                     if (ev_s >= seq_start_ms and ev_s <= seq_end_ms) or (ev_e >= seq_start_ms and ev_e <= seq_end_ms):
                         scene_genders[orig_idx] = target_g
+                        female_only_scenes[orig_idx] = bool(is_fem and not is_male and not seq_has_male_ev)
 
-            # Weryfikacja płci aktora po dramatic_sequences (Standard 9.8, 2C.1):
-            # Pojedyncza kwestia wypowiadana przez mężczyznę nigdy nie ma scene_gender == "kobieta"
+            # Weryfikacja płci aktora po dramatic_sequences (Standard 9.8, 2C.1 & Standard 15.3 DOM-1):
+            # Pojedyncza kwestia wypowiadana przez mężczyznę nigdy nie ma scene_gender == "kobieta",
+            # a pojedyncza kwestia kobiety NIGDY nie ustawia female_only_scenes[idx] = True!
             from series_memory import resolve_actor_gender
             for orig_idx, ev in norm_entries:
                 act_name = getattr(ev, "name", "")
@@ -7855,6 +7911,7 @@ class MultimodalTranslator:
                     act_gender = resolve_actor_gender(act_name, self.character_registry, getattr(self, "series_bible", None))
                     if act_gender == "MALE":
                         scene_genders[orig_idx] = "mężczyzna"
+                        female_only_scenes[orig_idx] = False
                     elif act_gender == "FEMALE":
                         scene_genders[orig_idx] = "kobieta"
 
@@ -7893,28 +7950,39 @@ class MultimodalTranslator:
                 if hasattr(self.series_bible, "infer_scene_cast_from_text"):
                     _, sc_gender = self.series_bible.infer_scene_cast_from_text(scene_texts, whisper_texts=scene_whisper)
 
+                fem_count = 0
+                male_count = 0
+                unknown_count = 0
+                for _, ev in sc:
+                    raw_act = getattr(ev, "name", "")
+                    clean_act = re.sub(r"\s*\([^)]*\)", "", str(raw_act or "")).strip()
+                    if clean_act and not is_generic_actor_or_category(clean_act) and not is_sign_entity(clean_act):
+                        char_rec = self.series_bible.get_character(clean_act)
+                        g_act = ""
+                        if isinstance(char_rec, dict):
+                            g_act = str(char_rec.get("gender") or "").upper()
+                        if g_act == "FEMALE":
+                            fem_count += 1
+                        elif g_act == "MALE":
+                            male_count += 1
+                        else:
+                            unknown_count += 1
+
                 if not sc_gender:
-                    fem_count = 0
-                    male_count = 0
-                    unknown_count = 0
-                    for _, ev in sc:
-                        raw_act = getattr(ev, "name", "")
-                        clean_act = re.sub(r"\s*\([^)]*\)", "", str(raw_act or "")).strip()
-                        if clean_act and not is_generic_actor_or_category(clean_act) and not is_sign_entity(clean_act):
-                            char_rec = self.series_bible.get_character(clean_act)
-                            g_act = ""
-                            if isinstance(char_rec, dict):
-                                g_act = str(char_rec.get("gender") or "").upper()
-                            if g_act == "FEMALE":
-                                fem_count += 1
-                            elif g_act == "MALE":
-                                male_count += 1
-                            else:
-                                unknown_count += 1
                     if fem_count > 0 and male_count == 0 and unknown_count == 0:
                         sc_gender = "FEMALE"
                     elif male_count > 0 and fem_count == 0 and unknown_count == 0:
                         sc_gender = "MALE"
+
+                # Standard 15.3 (DOM-1): Only true female-only clusters (no male speakers/participants) set female_only_scenes=True
+                if male_count > 0 or sc_gender == "MALE":
+                    for idx, _ in sc:
+                        female_only_scenes[idx] = False
+                elif sc_gender == "FEMALE" and male_count == 0:
+                    # Only promote to female_only_scenes when not already explicitly marked False by a mixed dramatic_sequence
+                    for idx, _ in sc:
+                        if idx not in female_only_scenes:
+                            female_only_scenes[idx] = (unknown_count == 0)
 
                 if sc_gender in ("FEMALE", "MALE"):
                     target_g = "kobieta" if sc_gender == "FEMALE" else "mężczyzna"
@@ -7929,7 +7997,8 @@ class MultimodalTranslator:
                                     continue
                         scene_genders[idx] = target_g
 
-            # Per-line fallback for explicit characters with verified P0/P1 gender (Standard 9.6/9.8, 2C.1)
+            # Per-line fallback for explicit characters with verified P0/P1 gender (Standard 9.6/9.8, 2C.1 & 15.3 DOM-1)
+            # Never sets female_only_scenes[orig_idx] = True!
             for orig_idx, ev in norm_entries:
                 raw_act = getattr(ev, "name", "")
                 clean_act = re.sub(r"\s*\([^)]*\)", "", str(raw_act or "")).strip()
@@ -7943,9 +8012,11 @@ class MultimodalTranslator:
                         g_act = resolve_actor_gender(clean_act, self.character_registry, getattr(self, "series_bible", None))
                     if g_act == "MALE":
                         scene_genders[orig_idx] = "mężczyzna"
+                        female_only_scenes[orig_idx] = False
                     elif g_act == "FEMALE":
                         scene_genders[orig_idx] = "kobieta"
 
+        self.episode_female_only_scenes = female_only_scenes
         return scene_genders
 
     def _arbitrate_speaker_gender(
@@ -8281,9 +8352,11 @@ class MultimodalTranslator:
             if res_g == "mężczyzna" and not is_boy_or_crossgender and not has_nonhuman_label and has_female_audio and not (has_verified_p0 and has_masc_self):
                 is_scene_female = False
                 check_idx = event_idx if event_idx is not None else batch_id
-                if hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
-                    if self.episode_scene_genders.get(check_idx) == "kobieta" or self.episode_scene_genders.get(getattr(event, "_orig_idx", None)) == "kobieta":
-                        is_scene_female = True
+                if self._is_female_only_scene(check_idx, event=event) or (
+                    getattr(event, "_orig_idx", None) is not None
+                    and self._is_female_only_scene(getattr(event, "_orig_idx"), event=event)
+                ):
+                    is_scene_female = True
 
                 is_cont = False
                 if hasattr(self, "series_bible") and self.series_bible and hasattr(self.series_bible, "audit_speaker_metadata_against_audio"):
@@ -8545,13 +8618,14 @@ class MultimodalTranslator:
                 return "grupa_mieszana", "Grupa Mieszana (Zbiorowość/L. mnoga męskoosobowa)"
 
             check_idx = orig_idx if orig_idx is not None else (getattr(event, "_orig_idx", None) if getattr(event, "_orig_idx", None) is not None else event_idx)
+            is_fem_only_pl = self._is_female_only_scene(check_idx, event=event)
             sc_g = (self.episode_scene_genders.get(check_idx) if hasattr(self, "episode_scene_genders") and self.episode_scene_genders else None)
 
             has_explicit_male = any(w in clean_lower for w in ["boy", "boys", "men", "chłopak", "panowie"]) or any(w in raw_norm for w in ["grupa_mężczyzn", "mężczyzna", "mężczyzn", "męsk", "male", "chłopak", "żołnierz"])
             has_explicit_female = any(w in clean_lower for w in ["girl", "girls", "lady", "ladies", "women", "dziewcz", "kobiet"]) or any(w in raw_norm for w in ["grupa_kobiet", "kobieta", "kobiet", "żeńsk", "female", "dziewczyn"])
 
-            has_gendered_female = has_explicit_female or (sc_g == "kobieta")
-            has_gendered_male = has_explicit_male or (sc_g == "mężczyzna")
+            has_gendered_female = has_explicit_female or is_fem_only_pl
+            has_gendered_male = has_explicit_male or (sc_g == "mężczyzna" and not is_fem_only_pl)
 
             if has_gendered_female and not has_explicit_male:
                 return "grupa_kobiet", "Grupa Kobiet (L. mnoga niemęskoosobowa)"
@@ -8773,11 +8847,11 @@ class MultimodalTranslator:
                 p_orig_idx = getattr(prev_interlocutor_ev, "_orig_idx", None) if (prev_interlocutor_ev and getattr(prev_interlocutor_ev, "_orig_idx", None) is not None) else None
                 if p_orig_idx is None and 'b_off' in locals():
                     p_orig_idx = event_idx - b_off
-                if p_orig_idx is not None and hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
+                if p_orig_idx is not None and self._is_female_only_scene(p_orig_idx, event=prev_interlocutor_ev):
+                    p_sc_g = "FEMALE"
+                elif p_orig_idx is not None and hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
                     raw_sc = self.episode_scene_genders.get(p_orig_idx)
-                    if raw_sc in ["kobieta", "female", "FEMALE"]:
-                        p_sc_g = "FEMALE"
-                    elif raw_sc in ["mężczyzna", "male", "MALE"]:
+                    if raw_sc in ["mężczyzna", "male", "MALE"]:
                         p_sc_g = "MALE"
                 p_audio_g = None
                 if speaker_tags and p_orig_idx is not None:
@@ -8820,11 +8894,11 @@ class MultimodalTranslator:
                     if getattr(self, "series_bible", None) and hasattr(self.series_bible, "audit_speaker_metadata_against_audio"):
                         next_sc_g = None
                         next_orig_idx = getattr(next_ev, "_orig_idx", None) if getattr(next_ev, "_orig_idx", None) is not None else (event_idx + f_off)
-                        if hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
+                        if self._is_female_only_scene(next_orig_idx, event=next_ev):
+                            next_sc_g = "FEMALE"
+                        elif hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
                             raw_sc = self.episode_scene_genders.get(next_orig_idx)
-                            if raw_sc in ["kobieta", "female", "FEMALE"]:
-                                next_sc_g = "FEMALE"
-                            elif raw_sc in ["mężczyzna", "male", "MALE"]:
+                            if raw_sc in ["mężczyzna", "male", "MALE"]:
                                 next_sc_g = "MALE"
                         next_audio_g = None
                         if speaker_tags and next_orig_idx is not None:
@@ -8878,15 +8952,18 @@ class MultimodalTranslator:
             elif inf_g == "MALE":
                 return "mężczyzna", "Mężczyzna (Scena Wyłącznie Męska - Kotwica Bazy Wiedzy)"
 
-        # 2c. Pre-pass Episode Scene Cast Check (Fallback for Continuous Scene Ground Truth)
+        # 2c. Pre-pass Episode Scene Cast Check (Fallback for Continuous Scene Ground Truth — Standard 15.3 DOM-1)
         check_idx = orig_idx if orig_idx is not None else (getattr(event, "_orig_idx", None) if getattr(event, "_orig_idx", None) is not None else event_idx)
-        if check_idx is not None and hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
-            if check_idx in self.episode_scene_genders:
-                sc_g = self.episode_scene_genders[check_idx]
-                if sc_g == "kobieta":
-                    return "kobieta", "Kobieta (Scena Wyłącznie Kobieca - Pre-pass Odcinka)"
-                elif sc_g == "mężczyzna":
-                    return "mężczyzna", "Mężczyzna (Scena Wyłącznie Męska - Pre-pass Odcinka)"
+        if check_idx is not None:
+            if self._is_female_only_scene(check_idx, event=event):
+                return "kobieta", "Kobieta (Scena Wyłącznie Kobieca - Pre-pass Odcinka)"
+            if hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
+                if check_idx in self.episode_scene_genders and self.episode_scene_genders[check_idx] == "mężczyzna":
+                    fem_map_chk = getattr(self, "episode_female_only_scenes", None)
+                    if isinstance(fem_map_chk, dict) and fem_map_chk.get(check_idx) is False:
+                        pass
+                    else:
+                        return "mężczyzna", "Mężczyzna (Scena Wyłącznie Męska - Pre-pass Odcinka)"
 
         # 3. Japanese Audio Addressee Clues (K1/K4)
         if wdd_tag.addressee_gender == "FEMALE":
@@ -9742,7 +9819,7 @@ class MultimodalTranslator:
                 is_fem_scene_check = (
                     False
                     if seq_blocks_fem_f1
-                    else ((getattr(self, "episode_scene_genders", {}).get(original_idx) == "kobieta") or getattr(self, "scene_is_female_only", False))
+                    else self._is_female_only_scene(original_idx, active_seq=active_seq_f1, event=event)
                 )
                 disc_telem = SceneDiscourseGraph.arbitrate_event_telemetry(
                     event=event,
@@ -9853,14 +9930,15 @@ class MultimodalTranslator:
                 is_generic_2p_f1 = (not is_internal_monologue) and (not is_voc_f1) and is_generic_impersonal_you(clean_text, jp_audio=jp_audio_line)
                 if not is_internal_monologue and not is_generic_2p_f1 and not is_voc_f1:
                     if turn_num_hint_f1 in ("DUAL", "PLURAL") and not is_plural_or_dual_addr_f1:
-                        sc_g_hint = getattr(self, "episode_scene_genders", {}).get(original_idx)
                         has_male_ctx = (
                             bool(getattr(self, "scene_has_male", False))
+                            or bool(getattr(event, "scene_has_male_participant", False))
+                            or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
                             or line_spk_gender == "mężczyzna"
                             or p0_spk_gram == "MASCULINE"
                             or line_addr_cat in ("mężczyzna", "mężczyzna_dual", "grupa_mężczyzn")
                         )
-                        is_fem_ctx = (sc_g_hint == "kobieta" or getattr(self, "scene_is_female_only", False)) and not has_male_ctx
+                        is_fem_ctx = self._is_female_only_scene(original_idx, active_seq=active_seq_f1, event=event) and not has_male_ctx
                         if turn_num_hint_f1 == "DUAL":
                             line_addr_cat = "kobieta_dual" if is_fem_ctx else ("mężczyzna_dual" if has_male_ctx else "para_mieszana_dual")
                             line_addr_lbl = "Dwie Kobiety (Liczebnik podwójny: obie)" if is_fem_ctx else ("Dwóch Mężczyzn (Liczebnik podwójny: obaj)" if has_male_ctx else "Para Mieszana (Liczebnik zbiorowy: oboje / dwoje)")
@@ -10108,7 +10186,19 @@ class MultimodalTranslator:
                     )
                 reg_name = pragmatic_reg or (reg_desc if reg_desc and "Kontekstowy" not in reg_desc else getattr(event, "register", None))
 
-                is_fem_scene = (getattr(self, "episode_scene_genders", {}).get(original_idx) == "kobieta") or getattr(self, "scene_is_female_only", False)
+                is_fem_scene = self._is_female_only_scene(original_idx, active_seq=active_seq_f1, event=event)
+                _seq_has_male_f1 = False
+                if active_seq_f1 is not None:
+                    _seq_chars_chk1 = (
+                        active_seq_f1.get("characters_present")
+                        if isinstance(active_seq_f1, dict)
+                        else getattr(active_seq_f1, "characters_present", None)
+                    ) or []
+                    for _sc_c1 in _seq_chars_chk1:
+                        _sc_g1 = resolve_actor_gender(str(_sc_c1), self.character_registry, getattr(self, "series_bible", None)) if _sc_c1 else None
+                        if _sc_g1 == "MALE":
+                            _seq_has_male_f1 = True
+                            break
                 has_male_speaker_in_line = (
                     contract_spk_gender == "MASCULINE"
                     or line_spk_gender == "mężczyzna"
@@ -10120,7 +10210,7 @@ class MultimodalTranslator:
                         or line_addr_cat in ["mężczyzna", "mężczyzna_dual", "grupa_mężczyzn"]
                     )
                 )
-                if has_male_speaker_in_line:
+                if has_male_speaker_in_line or has_male_addressee_in_line or _seq_has_male_f1 or getattr(event, "scene_has_male_participant", False) or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE":
                     is_fem_scene = False
 
                 if collective_virility in ("VIRILE", "NON_VIRILE"):
@@ -10131,7 +10221,16 @@ class MultimodalTranslator:
                     pl_grp_val = "NON_VIRILE"
                     you_grp_val = "VIRILE" if (has_male_addressee_in_line or line_addr_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"]) else ("NON_VIRILE" if (line_addr_cat in ["grupa_kobiet", "kobieta_dual"] and (eff_tgt_conf_f1 >= 0.90 or is_plural_or_dual_addr_f1)) else None)
                 else:
-                    pl_grp_val = "VIRILE" if (has_male_speaker_in_line or line_addr_cat in ["grupa_mężczyzn", "mężczyzna_dual"] or (contract_addr_number == "PLURAL" and getattr(self, "scene_has_male", False))) else ("NON_VIRILE" if contract_addr_number == "PLURAL" else None)
+                    _any_male_pl_f1 = bool(
+                        has_male_speaker_in_line
+                        or has_male_addressee_in_line
+                        or _seq_has_male_f1
+                        or getattr(event, "scene_has_male_participant", False)
+                        or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
+                        or line_addr_cat in ["grupa_mężczyzn", "mężczyzna_dual"]
+                        or getattr(self, "scene_has_male", False)
+                    )
+                    pl_grp_val = "VIRILE" if _any_male_pl_f1 else ("NON_VIRILE" if (contract_addr_number == "PLURAL" and is_fem_scene) else None)
                     if has_male_speaker_in_line and pl_grp_val == "NON_VIRILE":
                         pl_grp_val = "VIRILE"
                     you_grp_val = "VIRILE" if (has_male_addressee_in_line or line_addr_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"]) else ("NON_VIRILE" if (line_addr_cat in ["grupa_kobiet", "kobieta_dual"] and (eff_tgt_conf_f1 >= 0.90 or is_plural_or_dual_addr_f1)) else None)
@@ -11616,7 +11715,7 @@ class MultimodalTranslator:
             is_fem_scene = (
                 False
                 if seq_blocks_fem_f2
-                else ((getattr(self, "episode_scene_genders", {}).get(orig_idx) == "kobieta") or getattr(self, "scene_is_female_only", False))
+                else self._is_female_only_scene(orig_idx, active_seq=active_seq_f2, event=event)
             )
 
             disc_telem = SceneDiscourseGraph.arbitrate_event_telemetry(
@@ -11818,7 +11917,25 @@ class MultimodalTranslator:
                     or addressee_cat in ["mężczyzna", "mężczyzna_dual", "grupa_mężczyzn", "para_mieszana_dual"]
                 ))
             )
-            if has_male_speaker_in_line:
+            _seq_has_male_f2 = False
+            if active_seq_f2 is not None:
+                _seq_chars_chk2 = (
+                    active_seq_f2.get("characters_present")
+                    if isinstance(active_seq_f2, dict)
+                    else getattr(active_seq_f2, "characters_present", None)
+                ) or []
+                for _sc_c2 in _seq_chars_chk2:
+                    _sc_g2 = resolve_actor_gender(str(_sc_c2), self.character_registry, sb_inst) if _sc_c2 else None
+                    if _sc_g2 == "MALE":
+                        _seq_has_male_f2 = True
+                        break
+            if (
+                has_male_speaker_in_line
+                or has_male_addressee_in_line
+                or _seq_has_male_f2
+                or getattr(event, "scene_has_male_participant", False)
+                or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
+            ):
                 is_fem_scene = False
 
             if collective_virility_f2 in ("VIRILE", "NON_VIRILE"):
@@ -11829,7 +11946,16 @@ class MultimodalTranslator:
                 line_pl_grp = "NON_VIRILE"
                 line_you_grp = "VIRILE" if (has_male_addressee_in_line or addressee_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"]) else ("NON_VIRILE" if (addressee_cat in ["grupa_kobiet", "kobieta_dual"] and (tgt_conf >= 0.90 or is_plural_or_dual_addr)) else "AMBIGUOUS")
             else:
-                line_pl_grp = "VIRILE" if (has_male_speaker_in_line or addressee_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"] or getattr(self, "scene_has_male", False)) else ("NON_VIRILE" if addressee_cat in ["grupa_kobiet", "kobieta_dual"] else "AMBIGUOUS")
+                _any_male_pl_f2 = bool(
+                    has_male_speaker_in_line
+                    or has_male_addressee_in_line
+                    or _seq_has_male_f2
+                    or getattr(event, "scene_has_male_participant", False)
+                    or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
+                    or addressee_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"]
+                    or getattr(self, "scene_has_male", False)
+                )
+                line_pl_grp = "VIRILE" if _any_male_pl_f2 else ("NON_VIRILE" if (addressee_cat in ["grupa_kobiet", "kobieta_dual"] and not _any_male_pl_f2) else "AMBIGUOUS")
                 line_you_grp = "VIRILE" if (has_male_addressee_in_line or addressee_cat in ["grupa_mężczyzn", "mężczyzna_dual", "grupa_mieszana", "para_mieszana_dual"]) else ("NON_VIRILE" if (addressee_cat in ["grupa_kobiet", "kobieta_dual"] and (tgt_conf >= 0.90 or is_plural_or_dual_addr)) else "AMBIGUOUS")
 
             if has_male_speaker_in_line and line_pl_grp == "NON_VIRILE":
