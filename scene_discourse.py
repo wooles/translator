@@ -2667,7 +2667,9 @@ def is_sign_or_title_item(item: Any) -> bool:
         return True
     s = (getattr(item, "style", "") or "").lower().strip()
     spk = (getattr(item, "speaker", getattr(item, "name", "")) or "").lower().strip()
-    if any(k in s or k in spk for k in ["sign", "title", "szyld", "card", "napis"]):
+    s_no_sub = re.sub(r"\bsubtitles?\b", "", s)
+    spk_no_sub = re.sub(r"\bsubtitles?\b", "", spk)
+    if any(k in s_no_sub or k in spk_no_sub for k in ["sign", "title", "szyld", "card", "napis"]):
         return True
     if spk in _SIGN_ACTOR_LABELS_EXACT or s in _SIGN_ACTOR_LABELS_EXACT:
         return True
