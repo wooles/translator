@@ -2419,6 +2419,35 @@ def evaluate_episode_e1(
             episode_cap_n_counts[_w_n] += 1
             episode_bare_cap_n_words.add(_w_n)
 
+    # Standard 15.3 (DOM-5): Temporal-overlap-safe EN pairing when EN timestamps are unsorted
+    def _resolve_en_event_for_pl(ev_pl: Any, idx_pl: int) -> Optional[Any]:
+        if not en_dialogues:
+            return None
+        if len(pl_dialogues) == len(en_dialogues) and 0 <= idx_pl < len(en_dialogues):
+            cand_idx = en_dialogues[idx_pl]
+            ov_idx = min(int(ev_pl.end), int(cand_idx.end)) - max(int(ev_pl.start), int(cand_idx.start))
+            if ov_idx > 0:
+                return cand_idx
+        best_ev = None
+        best_score = (0, -1, 0)
+        st_curr_low = (getattr(ev_pl, "style", "") or "").strip().lower()
+        for en_ev in en_dialogues:
+            if _is_vector_drawing_event(en_ev):
+                continue
+            ov_ms = min(int(ev_pl.end), int(en_ev.end)) - max(int(ev_pl.start), int(en_ev.start))
+            if ov_ms > 0:
+                st_en_low = (getattr(en_ev, "style", "") or "").strip().lower()
+                exact_bounds = 1 if (int(ev_pl.start) == int(en_ev.start) and int(ev_pl.end) == int(en_ev.end)) else 0
+                score = (ov_ms, int(st_en_low == st_curr_low), exact_bounds)
+                if score > best_score:
+                    best_score = score
+                    best_ev = en_ev
+        if best_ev is not None:
+            return best_ev
+        if len(pl_dialogues) == len(en_dialogues) and 0 <= idx_pl < len(en_dialogues):
+            return en_dialogues[idx_pl]
+        return None
+
     # Subtitle-level checks over PL Dialogue events
     for lid, ev in enumerate(pl_dialogues):
         ass_idx = lid + 1
@@ -2496,8 +2525,10 @@ def evaluate_episode_e1(
         # RED (OBS-46 / 13.x-6b): STRAY_BACKSLASH & corrupted mid-sentence \NN on BOTH signs and dialogue (skipping vectors & credits)
         if not is_vec_drawing and not is_credits_staff:
             en_hint_bs = str((le_entry.get("en_text") if le_entry else None) or "")
-            if not en_hint_bs and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
-                en_hint_bs = en_dialogues[lid].text or ""
+            if not en_hint_bs:
+                _en_ev_bs = _resolve_en_event_for_pl(ev, lid)
+                if _en_ev_bs is not None:
+                    en_hint_bs = _en_ev_bs.text or ""
             if (
                 re.search(r"\\(?![Nnh])", no_tags)
                 or re.match(r"^(?:\s)*(?:\\N[ao]\b|\\N[aeiouyóąę][a-ząćęłńóśźż]+\b)", no_tags)
@@ -2552,26 +2583,10 @@ def evaluate_episode_e1(
         # Resolve English reference line once for sign truncation, continuity, and RED checks
         en_raw_curr = str((le_entry.get("en_text") if le_entry else None) or "")
         best_ov_en_ev = None
-        if not en_raw_curr and len(pl_dialogues) == len(en_dialogues) and lid < len(en_dialogues):
-            en_raw_curr = en_dialogues[lid].text or ""
-            best_ov_en_ev = en_dialogues[lid]
-        elif not en_raw_curr and en_dialogues:
-            best_ov_en = ""
-            best_score = (0, -1, 0)
-            st_curr_low = (getattr(ev, "style", "") or "").strip().lower()
-            for en_ev in en_dialogues:
-                if _is_vector_drawing_event(en_ev):
-                    continue
-                ov_ms = min(int(ev.end), int(en_ev.end)) - max(int(ev.start), int(en_ev.start))
-                if ov_ms > 0:
-                    st_en_low = (getattr(en_ev, "style", "") or "").strip().lower()
-                    exact_bounds = 1 if (int(ev.start) == int(en_ev.start) and int(ev.end) == int(en_ev.end)) else 0
-                    score = (ov_ms, int(st_en_low == st_curr_low), exact_bounds)
-                    if score > best_score:
-                        best_score = score
-                        best_ov_en = en_ev.text or ""
-                        best_ov_en_ev = en_ev
-            en_raw_curr = best_ov_en
+        if not en_raw_curr and en_dialogues:
+            best_ov_en_ev = _resolve_en_event_for_pl(ev, lid)
+            if best_ov_en_ev is not None:
+                en_raw_curr = best_ov_en_ev.text or ""
 
         if _is_sign_or_song_event(ev, le_entry):
             if (not is_credits_staff) and (not is_vec_drawing) and (not _is_song_event(ev, le_entry)):
@@ -3169,18 +3184,67 @@ def evaluate_episode_e1(
                                 )
 
                         if not sd_consistent_2p and not local_dyad_consistent and not vocative_consistent_2p:
-                            amber_flags.append(
-                                {
-                                    "code": "UNVERIFIED_2P_GENDER",
-                                    "line_id": lid,
-                                    "ass_idx": ass_idx,
-                                    "snippet": f"ASS#{ass_idx} ({actor}, brak Adresat w mieszanej scenie): {matched_phrase_2p!r} ({verb_gender_2p}) in {_snippet(pl_clean_no_quotes, 65)}",
-                                    "detail": (
-                                        f"Unverified 2nd-person singular gendered form '{matched_phrase_2p}' ({verb_gender_2p}) "
-                                        f"without verified Adresat in mixed-audience scene in ASS#{ass_idx}."
-                                    ),
-                                }
-                            )
+                            _spk_g_src_u = str((le_entry.get("speaker_gender_source") if le_entry else "") or "").strip().lower()
+                            _is_nonhuman_u = (_spk_g_src_u == "nonhuman_deferred")
+                            if not _is_nonhuman_u and actor:
+                                try:
+                                    from series_memory import is_nonhuman_speaker_label as _is_nh_lbl
+                                    _is_nonhuman_u = _is_nh_lbl(actor)
+                                except Exception:
+                                    pass
+                            _downgrade_reason_u: Optional[str] = "nonhuman_deferred" if _is_nonhuman_u else None
+                            if _downgrade_reason_u is None:
+                                _local_win_genders_20: set = set()
+                                _saw_other_spoken_20 = False
+                                for _dir_20 in (-1, 1):
+                                    _rng_20 = range(lid - 1, -1, -1) if _dir_20 < 0 else range(lid + 1, len(pl_dialogues))
+                                    _edge_20 = ev_start_u if _dir_20 < 0 else ev_end_u
+                                    for _idx_20 in _rng_20:
+                                        _ev_20 = pl_dialogues[_idx_20]
+                                        _le_20 = _lookup_le_for_event(_idx_20, _ev_20)
+                                        if _is_sign_or_song_event(_ev_20, _le_20) or _is_credits_or_staff_event(_ev_20, _le_20):
+                                            continue
+                                        if _dir_20 < 0:
+                                            if ev_start_u - int(_ev_20.end) > 20000:
+                                                break
+                                            if _has_scene_boundary_between(int(_ev_20.end), _edge_20, scene_boundaries_ms):
+                                                break
+                                            _edge_20 = min(_edge_20, int(_ev_20.start))
+                                        else:
+                                            if int(_ev_20.start) - ev_end_u > 20000:
+                                                break
+                                            if _has_scene_boundary_between(_edge_20, int(_ev_20.start), scene_boundaries_ms):
+                                                break
+                                            _edge_20 = max(_edge_20, int(_ev_20.end))
+                                        _act_20 = str((_le_20.get("actor") if _le_20 else None) or getattr(_ev_20, "name", "") or "").strip()
+                                        if not _act_20 or _act_20.lower() in _GENERIC_CONTINUITY_ACTORS:
+                                            continue
+                                        if any(_is_same_participant(_sn, _act_20, bible_records) for _sn in spk_names_u):
+                                            continue
+                                        _saw_other_spoken_20 = True
+                                        _g_20 = _lookup_seq_char_gender(_act_20.lower())
+                                        if _g_20 in ("MALE", "FEMALE"):
+                                            _local_win_genders_20.add(_g_20)
+                                if (
+                                    verb_gender_2p == "MASCULINE"
+                                    and "FEMALE" not in _local_win_genders_20
+                                    and (_saw_other_spoken_20 or not _local_win_genders_20)
+                                ):
+                                    _downgrade_reason_u = "no_confirmed_female_in_local_window"
+                            _u2p_payload = {
+                                "code": "UNVERIFIED_2P_GENDER",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": f"ASS#{ass_idx} ({actor}, brak Adresat w mieszanej scenie): {matched_phrase_2p!r} ({verb_gender_2p}) in {_snippet(pl_clean_no_quotes, 65)}",
+                                "detail": (
+                                    f"Unverified 2nd-person singular gendered form '{matched_phrase_2p}' ({verb_gender_2p}) "
+                                    f"without verified Adresat in mixed-audience scene in ASS#{ass_idx}."
+                                ),
+                            }
+                            if _downgrade_reason_u is not None:
+                                info_flags.append({**_u2p_payload, "downgraded_reason": _downgrade_reason_u})
+                            else:
+                                amber_flags.append(_u2p_payload)
 
                 # New Rule (13.x-4a / 15.1 DOM-4): TV_REGISTER_DRIFT (AMBER-SPOT) for pan/pani and dworski
                 if pl_clean_no_quotes:
@@ -3454,11 +3518,8 @@ def evaluate_episode_e1(
 
                 if singular_target_lbl is not None:
                     jp_curr = str((le_entry.get("jp_audio") or le_entry.get("whisper_text") or "") if le_entry else "")
-                    ass_en_curr = (
-                        en_dialogues[lid].text
-                        if len(pl_dialogues) == len(en_dialogues) and 0 <= lid < len(en_dialogues)
-                        else ""
-                    )
+                    _ass_en_ev_p = _resolve_en_event_for_pl(ev, lid)
+                    ass_en_curr = (_ass_en_ev_p.text or "") if _ass_en_ev_p is not None else ""
                     excluded_by_cues = (
                         _has_2p_pl_or_dual_cues(en_raw_curr, jp_curr)
                         or _has_2p_pl_or_dual_cues(ass_en_curr, "")
@@ -3478,8 +3539,9 @@ def evaluate_episode_e1(
                             gap_ms = (int(ev.start) - int(n_ev.end)) if n_off < 0 else (int(n_ev.start) - int(ev.end))
                             if gap_ms > 4500:
                                 continue
-                            n_en = str((n_le.get("en_text") if n_le else None) or (en_dialogues[n_lid].text if len(pl_dialogues) == len(en_dialogues) and n_lid < len(en_dialogues) else "") or "")
-                            n_ass_en = en_dialogues[n_lid].text if len(pl_dialogues) == len(en_dialogues) and 0 <= n_lid < len(en_dialogues) else ""
+                            _n_ass_en_ev_p = _resolve_en_event_for_pl(n_ev, n_lid)
+                            n_ass_en = (_n_ass_en_ev_p.text or "") if _n_ass_en_ev_p is not None else ""
+                            n_en = str((n_le.get("en_text") if n_le else None) or n_ass_en or "")
                             n_jp = str((n_le.get("jp_audio") or n_le.get("whisper_text") or "") if n_le else "")
                             if _has_2p_pl_or_dual_cues(n_en, n_jp) or _has_2p_pl_or_dual_cues(n_ass_en, ""):
                                 excluded_by_cues = True

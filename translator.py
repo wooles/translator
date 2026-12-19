@@ -953,7 +953,7 @@ def split_oversized_ass_events(events: List[pysubs2.SSAEvent]) -> List[pysubs2.S
             raw_n = ev.name.strip()
             from metadata import normalize_actor_tag
             clean_n, _ = normalize_actor_tag(raw_n)
-            clean_n = re.sub(r"\s+/\s+|[|&+]+", " ", clean_n).strip()
+            clean_n = re.sub(r"\s+/\s+|[|]+", " ", clean_n).strip()
             clean_n = re.sub(r"\s+", " ", clean_n).strip()
             ev.name = clean_n
 
