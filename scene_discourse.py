@@ -3667,13 +3667,17 @@ def _resolve_verified_p0_speaker_gender(speaker: str, series_bible: Optional[Any
     return g_val
 
 
+def _is_unset_qa_target(val: Optional[str]) -> bool:
+    s = str(val or "").strip().upper()
+    return (not s) or s == "UNSPECIFIED" or s == "UNKNOWN" or s == "NONE"
+
+
 def _assign_qa_target_to_turn(turn_obj: SpeakerTurn, target_name: str, target_gender: str, conf: float = 0.90) -> None:
     if getattr(turn_obj, "vocative_lock", False):
         return
     if float(getattr(turn_obj, "target_confidence", 0.0) or 0.0) >= 0.90:
         return
-    cur_tgt = str(getattr(turn_obj, "target_speaker", "") or "").strip().upper()
-    if cur_tgt not in ("", "UNSPECIFIED", "UNKNOWN", "NONE"):
+    if not _is_unset_qa_target(getattr(turn_obj, "target_speaker", "")):
         return
     turn_obj.target_speaker = target_name
     turn_obj.target_gender = target_gender
@@ -3694,8 +3698,7 @@ def _assign_qa_target_to_turn(turn_obj: SpeakerTurn, target_name: str, target_ge
             continue
         if float(getattr(sub, "target_confidence", 0.0) or 0.0) >= 0.90:
             continue
-        sub_tgt = str(getattr(sub, "target_speaker", "") or "").strip().upper()
-        if sub_tgt not in ("", "UNSPECIFIED", "UNKNOWN", "NONE"):
+        if not _is_unset_qa_target(getattr(sub, "target_speaker", "")):
             continue
         sub.target_speaker = target_name
         sub.target_gender = target_gender
@@ -3722,8 +3725,7 @@ def _apply_qa_backward_binding(
             continue
         if float(getattr(t_curr, "target_confidence", 0.0) or 0.0) >= 0.90:
             continue
-        cur_tgt = str(getattr(t_curr, "target_speaker", "") or "").strip().upper()
-        if cur_tgt not in ("", "UNSPECIFIED", "UNKNOWN", "NONE"):
+        if not _is_unset_qa_target(getattr(t_curr, "target_speaker", "")):
             continue
         if not _turn_is_qa_eligible_dialogue(t_curr) or not _turn_is_qa_eligible_dialogue(t_next):
             continue
@@ -3756,7 +3758,7 @@ def _apply_qa_backward_binding(
                 and _is_same_character(t_prev.speaker, t_curr.speaker, series_bible=series_bible)
                 and not getattr(t_prev, "vocative_lock", False)
                 and float(getattr(t_prev, "target_confidence", 0.0) or 0.0) < 0.90
-                and str(getattr(t_prev, "target_speaker", "") or "").strip().upper() in ("", "UNSPECIFIED", "UNKNOWN", "NONE")
+                and _is_unset_qa_target(getattr(t_prev, "target_speaker", ""))
             ):
                 prev_gap = int(t_curr.start) - int(t_prev.end)
                 if 0 <= prev_gap <= 1000 and not _is_scene_cut_or_long_gap(t_prev.end, t_curr.start, scene_boundaries):

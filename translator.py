@@ -6013,7 +6013,7 @@ _PL_PREP_BEFORE_INST_RE = re.compile(
     re.IGNORECASE,
 )
 _PL_NON_VERB_A_OGONEK_SUFFIX_RE = re.compile(
-    r"(?:ością|nością|iścią|ką|gą|wką|cką|zką|ską|dzą|ową|iwą|awą|ewą|yną|iną|icą|ycą|"
+    r"(?:ością|nością|iścią|ką|gą|wką|cką|zką|ską|ową|iwą|awą|ewą|yną|iną|icą|ycą|"
     r"eją|cją|sją|zją|dłą|tłą|błą|chą|są)$",
     re.IGNORECASE,
 )
@@ -6032,7 +6032,7 @@ _PL_NON_VERB_A_OGONEK_EXACT = frozenset({
     "jasną", "ciemną", "żywą", "martwą", "prostą", "trudną", "łatwą", "ważną", "tajną", "krótką",
     "długą", "wysoką", "niską", "głęboką", "szeroką", "grubą", "chudą", "ładną", "brzydką",
     "mądrą", "głupią", "silną", "słabą", "szybką", "wolną", "dziwną", "straszną", "okrutną",
-    "piękną", "szczęśliwą", "smutną", "wesołą", "gotową", "zdrową", "chorą", "martwą",
+    "piękną", "szczęśliwą", "smutną", "wesołą", "gotową", "zdrową", "chorą", "władzą", "nędzą", "twierdzą", "jędzą",
 })
 _PL_VERB_3P_PL_OGONEK_RE = re.compile(
     r"^(?:nie\s+|zaraz\s+|już\s+|teraz\s+|wkrótce\s+|natychmiast\s+|jutro\s+|dziś\s+|"
@@ -6041,15 +6041,26 @@ _PL_VERB_3P_PL_OGONEK_RE = re.compile(
 )
 
 
-def _has_pl_1p_sg_marker(clean_pl: str) -> bool:
+def _has_pl_1p_sg_marker(clean_pl: str, skip_obj_after_idx: Optional[int] = None) -> bool:
     for m in _PL_1P_SG_ANY_RE.finditer(clean_pl):
         w = m.group(0).lower()
         if w in _PL_NON_1P_AM_EM_EXACT:
             continue
+        # Skip direct-object feminine accusative singular noun '-ę' right after a 3P plural verb
+        if w.endswith("ę") and skip_obj_after_idx is not None and m.start() >= skip_obj_after_idx:
+            gap_txt = clean_pl[skip_obj_after_idx:m.start()]
+            # Allow 0 or 1 intervening modifier word before the direct-object noun
+            if len(gap_txt.split()) <= 1 and w not in (
+                "będę", "mogę", "muszę", "chcę", "wolę", "idę", "pójdę", "przyjdę", "wyjdę",
+                "wejdę", "przejdę", "odejdę", "zrobię", "zobaczę", "powiedzę", "znajdę", "wezmę",
+                "zacznę", "zamknę", "pomogę", "dziękuję", "proszę", "myślę", "sądzę", "wierzę",
+                "widzę", "słyszę", "czuję", "lubię", "żyję", "śpię", "stoję", "siedzę", "leżę",
+            ):
+                continue
         # Guard common masculine instrumental nouns ending in -em (e.g., listem, mieczem, głosem)
         if w.endswith("em") and w not in ("jestem", "wiem", "powiem", "odpowiem", "opowiem", "rozumiem", "zrozumiem", "umiem", "zjem", "jem", "śmiem") and not w.endswith(("łem", "łbym")):
             continue
-        # Guard common non-verb -am adverbs/nouns (only accept verbs ending in -am after skipping prepositions)
+        # Guard common non-verb -am adverbs/nouns
         if w.endswith("am") and w not in ("mam", "dam", "zdam", "oddam", "podam", "sprzedam", "wydam", "znam", "kocham", "czekam", "szukam", "pytam", "słucham", "czytam", "oglądam", "pomagam", "staram", "uważam", "wybieram", "przepraszam", "działam", "wołam") and not w.endswith(("łam", "łabym")):
             continue
         return True
@@ -6076,10 +6087,8 @@ def _detect_en_1p_pl_3p_verb_mismatch(en_text: str, pl_text: str) -> Optional[st
         return None
     if _EN_SUBORDINATE_OR_PLURAL_SUBJ_RE.search(en_clean):
         return None
-    # Strip any trailing exclamation/question split before checking clause start
-    if _has_pl_1p_sg_marker(pl_clean):
-        return None
-    # Check sentence-initial predicate candidate only (prevents instrumental noun FPs mid-sentence)
+    # Check sentence-initial predicate candidate first so feminine accusative objects ('Sprawdzą bramę')
+    # do not falsely mask a 3P plural verb typo.
     clauses = re.split(r"(?:[.!?…]+|\s+[—–-]\s+)", pl_clean)
     for cl in clauses:
         cl_s = cl.strip().lstrip("„\"«(").strip()
@@ -6090,7 +6099,6 @@ def _detect_en_1p_pl_3p_verb_mismatch(en_text: str, pl_text: str) -> Optional[st
             continue
         cand = m_v.group(1)
         cand_low = cand.lower()
-        # Reject if preceded by preposition inside matched prefix
         prefix_before = cl_s[:m_v.start(1)]
         if prefix_before and _PL_PREP_BEFORE_INST_RE.search(prefix_before):
             continue
@@ -6098,13 +6106,10 @@ def _detect_en_1p_pl_3p_verb_mismatch(en_text: str, pl_text: str) -> Optional[st
             continue
         if _PL_NON_VERB_A_OGONEK_SUFFIX_RE.search(cand_low):
             continue
-        # Reject noun phrases / adj+noun pairs like 'Nową szkołą' / 'Cichą nocą' (two consecutive -ą tokens)
         after_s = cl_s[m_v.end(1):].lstrip()
         m_next = re.match(r"^([a-ząćęłńóśźż]+)ą\b", after_s, re.IGNORECASE)
         if m_next:
             continue
-        # Require a non-instrumental verb-like ending: exclude pure adjectives/participles -nąca/-ową etc.
-        # Most Polish 3P plural verbs matching ę->ą end in -czą/-szą/-dzą/-rzą/-żą/-cią/-nią/-ją/-ną/-zą/-są/-wą/-bą/-pą/-mą/-łżą/-grą
         if cand_low.endswith(("łką", "ną", "tą", "dą")) and cand_low not in (
             "zaczną", "spoczną", "zamkną", "odpoczną", "wspomną", "zapomną", "płyną", "miną",
             "krzykną", "dotkną", "wytkną", "pragną", "ciągną", "osiągną", "biegną", "staną",
@@ -6113,6 +6118,10 @@ def _detect_en_1p_pl_3p_verb_mismatch(en_text: str, pl_text: str) -> Optional[st
             "zjedzą", "powiedzą", "odpowiedzą", "wiedzą", "widzą", "siedzą", "wiodą", "kładą",
             "kradną", "padną", "wpadną", "siądą", "usiądą", "osiądą", "spadną",
         ):
+            continue
+        if _has_pl_1p_sg_marker(cl_s, skip_obj_after_idx=m_v.end(1)):
+            continue
+        if _has_pl_1p_sg_marker(pl_clean.replace(cl_s, " ", 1)):
             continue
         return cand
     return None

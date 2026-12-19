@@ -1029,7 +1029,7 @@ class DialogueVerifier:
                 directive_lines.append(f"    • BUDŻET ZNAKOWY AVT: Maksymalnie {max_pl_chars} znaków ze spacjami (optimum 14–15 CPS, pułap 17.0 z/s, limit 38 CPL, max 2 wiersze na ekranie) – NIE PRZEKRACZAJ!")
             if item_locked_cp:
                 directive_lines.append(
-                    f"    • OCHRONA KWESTII-WIZYTÓWKI: Zachowaj dosłownie frazę '{item_locked_cp}' — zakaz zmiany, parafrazy lub skracania tej frazy dla redukcji sylab / Mouth-Pacing!"
+                    f"    • OCHRONA KWESTII-WIZYTÓWKI: Zachowaj dosłownie frazę '{item_locked_cp}' w brzmieniu kanonicznym niezależnie od redukcji sylab / Mouth-Pacing."
                 )
             elif item.get('condensation_directive'):
                 directive_lines.append(f"    • Kondensacja: {item['condensation_directive'].strip()}")

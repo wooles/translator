@@ -11498,20 +11498,16 @@ class EpisodeQualityGate:
         # and eliminate orphan pipe separators '\N| ' / ' |\N'.
         if is_sign:
             if "|" in ev.text and r"\N" in ev.text:
-                ev.text = "".join(
-                    seg if seg.startswith("{") else re.sub(r"\s*\|\s*\\N", r"\\N", re.sub(r"\\N\s*\|\s*", r"\\N", seg))
-                    for seg in re.split(r"(\{[^}]*\})", ev.text)
-                )
+                from avt_formatter import _strip_orphan_pipes_around_breaks
+                ev.text = _strip_orphan_pipes_around_breaks(ev.text, is_ass=True)
             clean_lines = [re.sub(r"\{[^}]*\}", "", p).strip() for p in ev.text.split(r"\N")]
             if any(len(l) > 38 for l in clean_lines) or re.search(r"\]\s*\[", ev.text):
                 from avt_formatter import split_subtitle_syntactically
                 ev.text = split_subtitle_syntactically(ev.text, max_line_len=38, is_ass=True, is_sign=True)
                 fixes.append(f"[Episode Quality Gate - Filar XCVIII (Plansze i Szyldy)] Linia #{i+1}: sformatowano napis ekranowy zapobiegając przepełnieniu kadru")
             if "|" in ev.text and r"\N" in ev.text:
-                ev.text = "".join(
-                    seg if seg.startswith("{") else re.sub(r"\s*\|\s*\\N", r"\\N", re.sub(r"\\N\s*\|\s*", r"\\N", seg))
-                    for seg in re.split(r"(\{[^}]*\})", ev.text)
-                )
+                from avt_formatter import _strip_orphan_pipes_around_breaks
+                ev.text = _strip_orphan_pipes_around_breaks(ev.text, is_ass=True)
 
         # Standard 15.1 (DOM-6a): PWN phonetic preposition vocalization (w->we, z->ze), 100% idempotent
         if not is_sign:

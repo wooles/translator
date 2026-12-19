@@ -4125,8 +4125,21 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
     if is_complex_description(n) or is_adjectival_oblique_token(n):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
-    # Standard 15.1 (DOM-2): Normalize ALL-CAPS name tokens to Title Case to avoid hybrids like 'WENa YINGa' / 'PLAYERSa'
-    # Keep short vowel-less acronyms (e.g. 'FBI', 'SFX') indeclinable.
+    # Standard 15.1 (DOM-2): Normalize ALL-CAPS name tokens (including hyphenated compounds like 'MID-LEVEL', 'HARIJ-FLASHBACK')
+    # to Title Case to avoid hybrids like 'WENa YINGa' / 'PLAYERSa' / 'MID-LEVELa'.
+    # Keep short vowel-less acronyms (e.g. 'FBI', 'SFX') and hyphenated initialisms (e.g. 'U-S-A') indeclinable.
+    def _normalize_caps_token(tok: str) -> str:
+        if "-" in tok:
+            segs = tok.split("-")
+            if all(len(s) <= 1 for s in segs if s):
+                return tok
+            if any(len(s) >= 2 and s.isupper() and s.isalpha() for s in segs):
+                return "-".join((s.capitalize() if (len(s) >= 2 and s.isupper() and s.isalpha()) else s) for s in segs)
+            return tok
+        if len(tok) >= 2 and tok.isupper() and tok.isalpha():
+            return tok.capitalize()
+        return tok
+
     if n.isupper() and any(c.isalpha() for c in n):
         alpha_toks = [t for t in n.split() if any(ch.isalpha() for ch in t)]
         is_pure_acronym = (
@@ -4134,17 +4147,20 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
             and len(alpha_toks[0]) <= 4
             and not any(ch in "AEIOUYĄĘÓ" for ch in alpha_toks[0])
         )
-        if is_pure_acronym:
+        is_hyphen_initialism = (
+            len(alpha_toks) == 1
+            and "-" in alpha_toks[0]
+            and all(len(s) <= 1 for s in alpha_toks[0].split("-") if s)
+        )
+        if is_pure_acronym or is_hyphen_initialism:
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
-        n = " ".join(
-            (w.capitalize() if (len(w) >= 2 and w.isupper() and w.isalpha()) else w)
-            for w in n.split()
-        )
-    elif any(len(w) >= 2 and w.isupper() and w.isalpha() for w in n.split()):
-        n = " ".join(
-            (w.capitalize() if (len(w) >= 2 and w.isupper() and w.isalpha()) else w)
-            for w in n.split()
-        )
+        n = " ".join(_normalize_caps_token(w) for w in n.split())
+    elif any(
+        (len(w) >= 2 and w.isupper() and w.isalpha())
+        or ("-" in w and any(len(s) >= 2 and s.isupper() and s.isalpha() for s in w.split("-")))
+        for w in n.split()
+    ):
+        n = " ".join(_normalize_caps_token(w) for w in n.split())
 
     words = n.split()
     if len(words) > 1:

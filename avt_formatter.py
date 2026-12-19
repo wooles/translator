@@ -189,6 +189,19 @@ def calculate_cps(text: str, start_ms: int, end_ms: int) -> Tuple[float, bool]:
     is_fast = cps > SAFE_CPS_LIMIT
     return round(cps, 1), is_fast
 
+def _strip_orphan_pipes_around_breaks(text: str, is_ass: bool = True) -> str:
+    """Standard 15.1 (DOM-6b): Removes orphan '|' separators adjacent to line breaks, even across ASS override tags."""
+    if not text or "|" not in text:
+        return text
+    if is_ass:
+        out = re.sub(r"(\\N)((?:\s*\{[^}]*\})*)\s*(?:\|\s*)+", r"\1\2", text)
+        out = re.sub(r"(?:\s*\|)+((?:\s*\{[^}]*\})*)\s*(\\N)", r"\1\2", out)
+        return out
+    out = re.sub(r"(\n)\s*(?:\|\s*)+", r"\1", text)
+    out = re.sub(r"(?:\s*\|)+\s*(\n)", r"\1", out)
+    return out
+
+
 def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH, is_ass: bool = True, is_sign: bool = False) -> str:
     """
     Splits subtitle into MAXIMUM 2 lines preserving syntactic cohesion (AVT)
@@ -226,8 +239,8 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                     continue
                 seg = re.sub(r"(?:\s*\\N\s*){2,}", r"\\N", seg)
                 seg = re.sub(r"[ \t]+\\N", r"\\N", seg)
-                seg = re.sub(r"\\N\s*\|\s*", r"\\N", seg)
-                seg = re.sub(r"\s*\|\s*\\N", r"\\N", seg)
+                seg = re.sub(r"\\N(?:\s*\|\s*)+", r"\\N", seg)
+                seg = re.sub(r"(?:\s*\|\s*)+\\N", r"\\N", seg)
                 if not had_double_n_in_input and r"\NN" in seg:
                     def _repair_spurious_double_n(match: re.Match) -> str:
                         cand_word = match.group(1)
@@ -243,9 +256,8 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 segs[idx_s] = seg
             joined = "".join(segs)
             joined = re.sub(r"[ \t]+((?:\{[^}]*\})+\\N)", r"\1", joined)
-            return joined
-        out_n = re.sub(r"\n\s*\|\s*", "\n", out_str)
-        out_n = re.sub(r"\s*\|\s*\n", "\n", out_n)
+            return _strip_orphan_pipes_around_breaks(joined, is_ass=True)
+        out_n = _strip_orphan_pipes_around_breaks(out_str, is_ass=False)
         return re.sub(r"\n{2,}", "\n", out_n)
 
     # Standard P19 0l-1 / 14.x-0j-3:
@@ -334,6 +346,15 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
                 and len_p1 <= eff_keep_limit
             ):
                 return orig_2line_candidate
+        elif is_positioned_sign and (len(existing_parts) >= 4 or (len(existing_parts) == 3 and raw_clean_len > 48)) and " | " not in re.sub(r"\{[^}]*\}", "", raw_content):
+            # Standard 15.1 (DOM-6b idempotence): Preserve already-wrapped multi-line positioned signs
+            # (> 48 chars or 4+ lines) when every line fits within max_line_len (or is a single unsplittable word).
+            # Short 3-line signs (<= 48 chars) continue to 2-line folding per B2-8 / normalize_ass_tags_and_sign_layout.
+            if all(
+                (len(clean_text_for_len(ep)) <= max_line_len or len(clean_text_for_len(ep).split()) <= 1)
+                for ep in existing_parts
+            ):
+                return _finalize_split(f"{ts_prefix}{sep.join(existing_parts)}")
 
     # 1b. DETECT IN-LINE DUAL-SPEAKER DIALOGUE TURNS (Filar LVII)
     # E.g. "Gratulacje... - Rozpacz po przegranej..." -> "- Gratulacje...\N- Rozpacz po przegranej..."
@@ -353,6 +374,8 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
     normalized_content = re.sub(r"\s+", " ", normalized_content).strip()
 
     # Standard 15.1 (DOM-6b): When splitting a sign/caption containing ' | ', convert ' | ' directly to line break sep
+    # (for short <= 48 char signs, replace ' | ' with space so B2-8 2-line folding remains 100% idempotent;
+    # for longer signs, keep pipe-chunk splits only when every resulting line fits <= max_line_len).
     if is_positioned_sign and " | " in re.sub(r"\{[^}]*\}", "", normalized_content) and len(clean_text_for_len(normalized_content)) > max_line_len:
         pipe_segs = re.split(r"(\{[^}]*\})", normalized_content)
         rebuilt_segs = [
@@ -361,14 +384,22 @@ def split_subtitle_syntactically(text: str, max_line_len: int = MAX_LINE_LENGTH,
         ]
         pipe_split = "".join(rebuilt_segs)
         pipe_chunks = [c.strip() for c in pipe_split.split(sep) if c.strip()]
-        if len(pipe_chunks) >= 2:
+        pipe_clean_len = len(clean_text_for_len(" ".join(pipe_chunks)))
+        if len(pipe_chunks) >= 2 and pipe_clean_len <= 48:
+            normalized_content = " ".join(pipe_chunks)
+        elif len(pipe_chunks) >= 2:
             out_chunks = []
             for pc in pipe_chunks:
                 if len(clean_text_for_len(pc)) > max_line_len:
                     out_chunks.append(split_subtitle_syntactically(pc, max_line_len=max_line_len, is_ass=is_ass, is_sign=is_sign))
                 else:
                     out_chunks.append(pc)
-            return _finalize_split(f"{ts_prefix}{sep.join(out_chunks)}")
+            cand_pipe = _finalize_split(f"{ts_prefix}{sep.join(out_chunks)}")
+            cand_body = cand_pipe[len(ts_prefix):] if ts_prefix and cand_pipe.startswith(ts_prefix) else cand_pipe
+            cand_lines = [cl.strip() for cl in cand_body.split(sep) if cl.strip()]
+            if all((len(clean_text_for_len(cl)) <= max_line_len or len(clean_text_for_len(cl).split()) <= 1) for cl in cand_lines):
+                return cand_pipe
+            normalized_content = " ".join(pipe_chunks)
 
     # 1c. Sanitize chained bracket groups for signs (e.g. "[ A ] [ B ]" -> "A\NB" or "ODCINEK 10\NTYTUŁ 1\NTYTUŁ 2")
     if is_positioned_sign and re.search(r"\]\s*\[", raw_content):
