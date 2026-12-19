@@ -3900,20 +3900,42 @@ class SceneDiscourseGraph:
         Dla każdego aktora o statusie UNKNOWN wyznacza stałą płeć na podstawie mediany F0
         ze wszystkich jego kwestii w odcinku.
         """
+        # Standard 15.3 (DOM-2): Exclude non-human, collective/plural, sign, and generic/anonymous actors;
+        # require >= 3 voiced F0 readings and conservative >= 195 Hz threshold for FEMALE without male 1P markers.
         import numpy as np
+        from series_memory import is_generic_actor_or_category as _sm_is_generic_act, is_nonhuman_speaker_label as _sm_is_nonhuman_act, is_plural_actor as _sm_is_plural_act
+        _male_1p_cue_re = re.compile(
+            r"(?:\b(?:ore|boku|washi)\b|俺|僕|儂|拙者|吾輩|\b[a-ząćęłńóśźż]+(?:łem|łbym)\b)",
+            re.IGNORECASE,
+        )
         actor_f0: Dict[str, List[float]] = {}
+        actor_has_male_1p: Set[str] = set()
         for idx, ev in enumerate(events):
+            if is_sign_or_title_item(ev):
+                continue
             act = getattr(ev, "name", "") or getattr(ev, "actor", "")
             if not act:
                 continue
-            act_low = act.lower()
-            if any(k in act_low for k in ("sign", "szyld", "napis", "title", "caption")):
+            if any(sep in str(act) for sep in ("&", "/", "+")):
                 continue
-            act_clean = re.sub(r"\s*\([^)]*\)", "", act).strip()
+            act_clean = re.sub(r"\s*\([^)]*\)", "", str(act)).strip()
+            if (
+                not act_clean
+                or _sm_is_nonhuman_act(act_clean)
+                or _sm_is_plural_act(act_clean)
+                or _sm_is_generic_act(act_clean)
+            ):
+                continue
             if series_bible and hasattr(series_bible, "get_character_gender"):
                 known_g = series_bible.get_character_gender(act_clean)
                 if known_g and str(known_g).upper() not in ("UNKNOWN", "NONE"):
                     continue
+            ev_txt = " ".join(
+                str(getattr(ev, k, "") or "")
+                for k in ("text", "jp_text", "whisper_text", "audio_jp")
+            )
+            if ev_txt and _male_1p_cue_re.search(ev_txt):
+                actor_has_male_1p.add(act_clean)
             f0_val = None
             if f0_by_line and idx in f0_by_line:
                 f0_val = f0_by_line[idx]
@@ -3927,11 +3949,11 @@ class SceneDiscourseGraph:
 
         consensus: Dict[str, str] = {}
         for act, f0_list in actor_f0.items():
-            if f0_list:
+            if len(f0_list) >= 3:
                 med = float(np.median(f0_list))
                 if med <= 150.0:
                     consensus[act] = "MALE"
-                elif med >= 165.0:
+                elif med >= 195.0 and act not in actor_has_male_1p:
                     consensus[act] = "FEMALE"
         return consensus
 
@@ -4225,14 +4247,22 @@ class SceneDiscourseGraph:
                 has_ver = True
                 speaker_p0_verified = True
 
-        # Hotfix 11.1.5 (P1-3 / E-03): Konsensus płci per aktor w odcinku (Actor Gender Consensus)
+        # Hotfix 11.1.5 (P1-3 / E-03) & Standard 15.3 (DOM-2): Konsensus płci per aktor w odcinku (Actor Gender Consensus)
+        # Never promote F0 consensus to verified P0, and never apply to non-human/generic actors.
+        from series_memory import is_generic_actor_or_category as _sd_is_gen_dom2, is_nonhuman_speaker_label as _sd_is_nh_dom2
         actor_gender_consensus = kwargs.get("actor_gender_consensus")
         if (not p0_gender or p0_gender == "UNKNOWN") and actor_gender_consensus:
             cand_spk_key = clean_actor
-            if cand_spk_key in actor_gender_consensus:
+            if (
+                cand_spk_key
+                and cand_spk_key in actor_gender_consensus
+                and not _sd_is_nh_dom2(cand_spk_key)
+                and not _sd_is_gen_dom2(cand_spk_key)
+            ):
                 p0_gender = actor_gender_consensus[cand_spk_key]
-                has_ver = True
-                speaker_p0_verified = True
+                has_ver = False
+                speaker_p0_verified = False
+                telemetry["gender_source"] = "f0_consensus"
 
         if p0_gender:
             p0_u = str(p0_gender).upper()
@@ -4328,9 +4358,14 @@ class SceneDiscourseGraph:
 
             if not addr_candidate and clean_target_actor:
                 actor_gender_consensus = kwargs.get("actor_gender_consensus")
-                if actor_gender_consensus and clean_target_actor in actor_gender_consensus:
+                if (
+                    actor_gender_consensus
+                    and clean_target_actor in actor_gender_consensus
+                    and not _sd_is_nh_dom2(clean_target_actor)
+                    and not _sd_is_gen_dom2(clean_target_actor)
+                ):
                     addr_candidate = actor_gender_consensus[clean_target_actor]
-                    target_p0_verified = True
+                    target_p0_verified = False
                 elif scene_male_only:
                     addr_candidate = "MALE"
                     target_p0_verified = True

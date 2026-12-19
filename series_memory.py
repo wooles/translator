@@ -3026,11 +3026,61 @@ COLLECTIVE_LABELS = {
     "strażnicy", "tłum", "grupa"
 }
 
+# Standard 15.3 (DOM-2, Z1-pure SSOT): Unified taxonomy of generic non-human / monster / animal / construct speakers
+NONHUMAN_SPEAKER_TOKENS: frozenset[str] = frozenset({
+    # Fantasy / mythic / undead / monsters (EN + PL)
+    "dragon", "smok", "wyvern", "griffin", "gryf", "phoenix", "feniks",
+    "monster", "potwór", "potwor", "beast", "bestia", "creature", "stworzenie", "stwor", "stwór",
+    "demon", "devil", "diabeł", "diabel", "fiend", "imp", "goblin", "orc", "ork",
+    "ogre", "ogr", "troll", "kobold", "minotaur", "minotaur", "hydra", "kraken",
+    "cyclops", "cyklop", "gargoyle", "gargulec", "lich", "lisz", "ghoul", "gul",
+    "wraith", "upiór", "upior", "phantom", "zjawa", "widmo", "titan", "tytan",
+    "giant", "olbrzym", "gigant", "golem", "slime", "szlam", "skeleton", "szkielet",
+    "zombie", "zombi", "spirit", "duch", "ghost", "shadow", "cień", "cien",
+    "familiar", "chowaniec", "mimic", "mimik", "basilisk", "bazyliszek",
+    "chimera", "manticore", "mantykora", "wyrm", "undead", "nieumarły", "nieumarly",
+    # Animals (EN + PL)
+    "wolf", "wilk", "bear", "niedźwiedź", "niedzwiedz", "lion", "lew", "tiger", "tygrys",
+    "fox", "lis", "dog", "pies", "hound", "ogar", "cat", "kot", "horse", "koń", "kon",
+    "snake", "wąż", "waz", "serpent", "spider", "pająk", "pajak", "crow", "wrona",
+    "raven", "kruk", "owl", "sowa", "bird", "ptak", "monkey", "małpa", "malpa",
+    "ape", "frog", "żaba", "zaba", "toad", "ropucha", "fish", "ryba", "shark", "rekin",
+    "insect", "owad", "bug", "robak", "beetle", "chrząszcz", "chrzaszcz", "boar", "dzik",
+    "deer", "jeleń", "jelen", "rabbit", "królik", "krolik", "rat", "szczur", "mouse", "mysz",
+    "bat", "nietoperz", "hawk", "jastrząb", "jastrzab", "eagle", "orzeł", "orzel",
+    # Constructs / AI / inanimate / meta (EN + PL)
+    "wall", "ściana", "sciana", "statue", "posąg", "posag", "ai", "system",
+    "robot", "android", "automaton", "automat", "mecha", "mech", "cyborg",
+    "drone", "dron", "hologram", "puppet", "marionetka", "doll", "lalka",
+    "mascot", "maskotka", "voice", "głos", "glos", "narrator", "announcer",
+})
+
+
+def is_nonhuman_speaker_label(raw_actor: Optional[str]) -> bool:
+    """
+    Standard 15.3 (DOM-2, Z1-pure SSOT): Detects generic non-human, monster, animal,
+    construct, or inanimate speaker labels across CamelCase and ASCII-folded tokens.
+    """
+    if not raw_actor:
+        return False
+    split_camel = re.sub(r"([a-ząćęłńóśźż0-9])([A-ZĄĆĘŁŃÓŚŹŻ])", r"\1 \2", str(raw_actor))
+    raw_tokens = re.findall(r"[a-ząćęłńóśźż]+", split_camel.lower())
+    for tok in raw_tokens:
+        if tok in NONHUMAN_SPEAKER_TOKENS:
+            return True
+        folded = "".join(
+            ch for ch in unicodedata.normalize("NFKD", tok.replace("ł", "l"))
+            if not unicodedata.combining(ch)
+        )
+        if folded in NONHUMAN_SPEAKER_TOKENS:
+            return True
+    return False
+
+
 def is_generic_actor_or_category(name: str) -> bool:
     """
     Returns True if the string is a generic grammatical category, placeholder,
-    or descriptive label (e.g. 'mężczyzna', 'kobieta', 'grupa_kobiet', 'brak', 'narrator')
-    rather than a real named character.
+    plural crowd/role label, or descriptive label rather than a real named character.
     """
     if not name:
         return True
@@ -3040,15 +3090,24 @@ def is_generic_actor_or_category(name: str) -> bool:
     if clean in GENERIC_CATEGORY_TAGS:
         return True
     generic_roles = (
-        r"man|male|boy|guy|woman|female|girl|lady|child|kid|villager|soldier|guard|student|envoy|courier|messenger|emissary|posłaniec|wysłannik|"
-        r"citizen|passenger|driver|doctor|nurse|waiter|waitress|officer|policeman|detective|"
-        r"thug|bandit|disciple|escort|customer|guest|host|shopkeeper|clerk|bystander|passerby|"
-        r"servant|knight|warrior|elder|chief|king|queen|prince|princess|lord|teacher|principal|"
-        r"classmate|neighbor|crowd|voice|voices|narrator|announcer|caller|mob|"
-        r"wojownik|uczeń|uczen|nauczyciel|strażnik|straznik|służący|sluzacy|wieśniak|wiesniak|"
-        r"żołnierz|zolnierz|chłopiec|chlopiec|dziewczynka|przechodzień|przechodzien"
+        r"man|men|male|boy|boys|guy|guys|woman|women|female|girl|girls|lady|ladies|child|children|kid|kids|"
+        r"villager|villagers|soldier|soldiers|guard|guards|student|students|envoy|envoys|courier|couriers|"
+        r"messenger|messengers|emissary|posłaniec|wysłannik|citizen|citizens|passenger|passengers|"
+        r"driver|drivers|doctor|doctors|nurse|nurses|waiter|waiters|waitress|waitresses|"
+        r"officer|officers|policeman|policemen|detective|detectives|thug|thugs|bandit|bandits|"
+        r"disciple|disciples|escort|escorts|customer|customers|guest|guests|host|hosts|"
+        r"shopkeeper|shopkeepers|clerk|clerks|bystander|bystanders|passerby|passersby|"
+        r"servant|servants|knight|knights|warrior|warriors|elder|elders|chief|king|queen|prince|princess|"
+        r"lord|teacher|teachers|principal|classmate|classmates|neighbor|neighbors|crowd|voice|voices|"
+        r"narrator|announcer|caller|mob|adventurer|adventurers|merchant|merchants|farmer|farmers|"
+        r"worker|workers|pirate|pirates|ninja|ninjas|monk|monks|priest|priests|mage|mages|wizard|wizards|"
+        r"archer|archers|pitcher|catcher|batter|player|players|member|members|staff|cook|chef|maid|maids|"
+        r"noble|nobles|townsfolk|townspeople|guild\s+member|guild\s+members|"
+        r"wojownik|uczeń|uczen|uczniowie|nauczyciel|strażnik|straznik|strażnicy|straznicy|"
+        r"służący|sluzacy|wieśniak|wiesniak|wieśniacy|wiesniacy|mieszkaniec|mieszkańcy|mieszkancy|"
+        r"żołnierz|zolnierz|żołnierze|zolnierze|chłopiec|chlopiec|dziewczynka|przechodzień|przechodzien"
     )
-    if re.match(rf"^(?:{generic_roles})(?:\s+[a-zA-Z]|\s+[0-9]+|\s*)$", clean, re.IGNORECASE):
+    if re.match(rf"^(?:{generic_roles})(?:\s+(?:[a-zA-Z]|\d+|kid|kids|boy|girl|member|leader|chief|captain))?\s*$", clean, re.IGNORECASE):
         return True
     return False
 
@@ -4401,6 +4460,19 @@ def generate_polish_name_declension(
             c: (v.capitalize() if is_cap else v.lower())
             for c, v in KNOWN_HEAD_NOUN_DECLENSIONS[n.lower()].items()
         }
+
+    # Standard 15.3 (DOM-2): Keep generic role labels and non-human creature tags indeclinable
+    # (prevents English-Polish hybrids like "*Slime'a A", "*Villagersa A", "*Pitchera Kida", "*Cyclopsa").
+    if is_generic_actor_or_category(n) or (
+        is_nonhuman_speaker_label(n)
+        and (
+            n.isupper()
+            or any(ch.isdigit() for ch in n)
+            or bool(re.search(r"\s+(?:[A-Z]|\d+|kid|boy|girl|member)\s*$", n, re.IGNORECASE))
+            or len(n.split()) == 1
+        )
+    ):
+        return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
     # Ochrona przed podwójną deklinacją: formy odmienione oraz złożone deskrypcje (T(x) = x)
     if is_complex_description(n) or is_adjectival_oblique_token(n):
@@ -9822,6 +9894,14 @@ class SeriesBible:
                 for d_key in list(decl_dict_fix4.keys()):
                     d_val = decl_dict_fix4.get(d_key)
                     if not isinstance(d_val, dict):
+                        continue
+                    # Standard 15.3 (DOM-2): Drop legacy hybrid declensions for generic roles and non-human labels in RAM
+                    if is_generic_actor_or_category(str(d_key)) or (
+                        is_nonhuman_speaker_label(str(d_key))
+                        and str(d_key).lower() not in KNOWN_HEAD_NOUN_DECLENSIONS
+                        and (str(d_key).isupper() or len(str(d_key).split()) <= 2)
+                    ):
+                        decl_dict_fix4.pop(d_key, None)
                         continue
                     if _is_degraded_declension_entry(str(d_key), d_val):
                         c_rec_d = final_chars.get(d_key) if isinstance(final_chars, dict) else None

@@ -3693,36 +3693,10 @@ _CASUAL_ANNOUNCEMENT_VOCATIVE_RE = re.compile(
 )
 
 
-_NONHUMAN_SPEAKER_TOKENS = {
-    "dragon", "smok", "wall", "ściana", "sciana", "golem", "statue", "posąg", "posag",
-    "spirit", "duch", "ghost", "monster", "potwór", "potwor", "beast", "bestia",
-    "demon", "ai", "system", "robot", "android", "automaton",
-    "puppet", "doll", "lalka", "voice", "głos", "glos", "narrator",
-    "creature", "stworzenie", "familiar", "chowaniec", "slime",
-    "wyvern", "griffin", "phoenix", "skeleton", "zombie", "shadow", "cień", "cien",
-    "bird", "ptak", "mascot", "maskotka", "owl", "sowa", "cat", "kot",
-}
-
-
-def _is_nonhuman_speaker_label(raw_actor: Optional[str]) -> bool:
-    """
-    Standard 12.2.5 (OBS-07): Detects generic non-human, construct, or inanimate
-    speaker labels across CamelCase and ASCII-folded tokens (Z1-pure).
-    """
-    if not raw_actor:
-        return False
-    split_camel = re.sub(r"([a-ząćęłńóśźż0-9])([A-ZĄĆĘŁŃÓŚŹŻ])", r"\1 \2", str(raw_actor))
-    raw_tokens = re.findall(r"[a-ząćęłńóśźż]+", split_camel.lower())
-    for tok in raw_tokens:
-        if tok in _NONHUMAN_SPEAKER_TOKENS:
-            return True
-        folded = "".join(
-            ch for ch in unicodedata.normalize("NFKD", tok.replace("ł", "l"))
-            if not unicodedata.combining(ch)
-        )
-        if folded in _NONHUMAN_SPEAKER_TOKENS:
-            return True
-    return False
+from series_memory import (
+    NONHUMAN_SPEAKER_TOKENS as _NONHUMAN_SPEAKER_TOKENS,
+    is_nonhuman_speaker_label as _is_nonhuman_speaker_label,
+)
 
 
 def _append_phase1_official_announcement_rule(
@@ -9841,6 +9815,9 @@ class MultimodalTranslator:
                     series_bible=getattr(self, "series_bible", None),
                 )
                 p0_spk_gram = disc_telem.get("grammatical_gender")
+                if str(disc_telem.get("gender_source") or "").strip().lower() == "f0_consensus":
+                    if _is_nonhuman_speaker_label(event.name) or is_generic_actor_or_category(event.name):
+                        p0_spk_gram = None
                 if not has_explicit_named_actor_f1 and p0_spk_gram in ("MASCULINE", "FEMININE"):
                     _dn_f1 = str(disc_telem.get("speaker_name") or "").strip()
                     if not _dn_f1 or _dn_f1.upper() in ("UNKNOWN", "NEUTRAL") or is_generic_actor_or_category(_dn_f1):
@@ -11754,15 +11731,25 @@ class MultimodalTranslator:
                 speaker_gender_source = "sign" if vtype.get("is_sign") else "collective_shield"
             elif p0_spk_gram in ("MASCULINE", "FEMININE"):
                 speaker_gender = "mężczyzna" if p0_spk_gram == "MASCULINE" else "kobieta"
-                spk_conf = 1.0
-                arb_alerts = []
+                _disc_g_src = str(disc_telem.get("gender_source") or "").strip().lower()
+                _disc_p0_ver = bool(disc_telem.get("speaker_p0_verified", False))
                 has_named_rec = bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor))
+                spk_conf = 0.70 if _disc_g_src == "f0_consensus" else (1.0 if (has_named_rec or _disc_p0_ver) else 0.70)
+                arb_alerts = []
                 if vtype.get("is_sign"):
                     speaker_gender_source = "sign"
-                elif has_named_rec or not is_fem_scene:
+                elif _disc_g_src == "f0_consensus":
+                    speaker_gender_source = "f0_audio"
+                elif has_named_rec or _disc_p0_ver:
                     speaker_gender_source = "p0_bible"
-                else:
+                elif is_fem_scene and speaker_gender == "kobieta":
                     speaker_gender_source = "scene_female_only"
+                elif _is_nonhuman_speaker_label(effective_raw_actor):
+                    speaker_gender_source = "nonhuman_deferred"
+                elif is_generic_actor_or_category(effective_raw_actor):
+                    speaker_gender_source = "anonymous_deferred"
+                else:
+                    speaker_gender_source = "heuristic"
             else:
                 resolved_gender, arb_alerts = self._arbitrate_speaker_gender(
                     event=event,
@@ -11795,13 +11782,17 @@ class MultimodalTranslator:
                     if "baza_wiedzy_scena=żeńska" in alerts_joined and speaker_gender == "kobieta":
                         speaker_gender_source = "scene_female_only"
                     elif bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor)):
-                        speaker_gender_source = "scene_female_only" if speaker_gender == "kobieta" else "p0_bible"
+                        speaker_gender_source = "scene_female_only" if (speaker_gender == "kobieta" and is_fem_scene) else "p0_bible"
                     else:
                         speaker_gender_source = "heuristic"
                 elif any(k in alerts_joined for k in ("rekord_p0", "weto_kanonu", "rola_chłopięca")):
                     speaker_gender_source = "p0_bible"
                 elif "faza1_draft" in alerts_joined or "wizja_faza1" in alerts_joined:
                     speaker_gender_source = "f1_draft"
+                elif _is_nonhuman_speaker_label(effective_raw_actor):
+                    speaker_gender_source = "nonhuman_deferred"
+                elif is_generic_actor_or_category(effective_raw_actor):
+                    speaker_gender_source = "anonymous_deferred"
                 else:
                     speaker_gender_source = "none"
 
