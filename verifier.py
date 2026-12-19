@@ -123,6 +123,19 @@ def _has_contiguous_non_italic_neighbor(pass1_items: List[Dict[str, Any]], idx: 
     return False
 
 
+def _normalize_sign_key_for_exact_match(text: str) -> str:
+    """Normalize a sign string or glossary key for strict full-string matching."""
+    if not text:
+        return ""
+    s = re.sub(r"\{[^}]*\}", "", str(text))
+    s = s.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
+    s = re.sub(r"\s+", " ", s).strip()
+    while len(s) >= 2 and ((s[0] == "[" and s[-1] == "]") or (s[0] == "(" and s[-1] == ")")):
+        s = s[1:-1].strip()
+    s = s.strip(" \t\r\n.,!?:;…—–-\"'„”«»")
+    return s.lower()
+
+
 def enforce_sign_nominative_orthography(
     f1_pl: str,
     refined_pl: str,
@@ -132,9 +145,9 @@ def enforce_sign_nominative_orthography(
     **kwargs
 ) -> str:
     """
-    Standard 9.2 (Sekcja 2B.1, R1.5):
+    Standard 9.2 (Sekcja 2B.1, R1.5) & Standard 15.2 (DOM-A):
     Weryfikacja ortograficzna formy mianownika M na planszach i napisach ekranowych (is_sign: true)
-    względem kanonicznej formy słownikowej z SeriesBible.
+    względem kanonicznej formy słownikowej z SeriesBible — wyłącznie po pełnym dopasowaniu napisu.
     """
     if not is_sign or not canonical_glossary or not refined_pl:
         return refined_pl
@@ -143,12 +156,13 @@ def enforce_sign_nominative_orthography(
     if source_en in canonical_glossary:
         canon_match = canonical_glossary[source_en]
     else:
-        s_clean = source_en.strip().lower()
-        for k, v in canonical_glossary.items():
-            k_clean = str(k).strip().lower()
-            if k_clean == s_clean or k_clean in s_clean or s_clean in k_clean:
-                canon_match = v
-                break
+        s_norm = _normalize_sign_key_for_exact_match(source_en)
+        if s_norm:
+            for k, v in canonical_glossary.items():
+                k_norm = _normalize_sign_key_for_exact_match(str(k))
+                if k_norm and k_norm == s_norm:
+                    canon_match = v
+                    break
 
     if not canon_match or not isinstance(canon_match, str):
         return refined_pl
@@ -210,6 +224,119 @@ def _has_finite_polish_verb(text: str) -> bool:
     if not clean:
         return False
     return bool(_FINITE_PL_VERB_RE.search(clean))
+
+
+# Standard 15.2 (DOM-A): SSOT-backed exclusions for 1st-person -łem/-łam detection outside ASS tags and quotes
+try:
+    from series_memory import (
+        POLISH_NON_VERB_LEM_SSOT as _VERIFIER_NON_VERB_LEM_SSOT,
+        is_prepositional_non_verb_lem as _verifier_is_prep_non_verb_lem,
+    )
+except ImportError:
+    _VERIFIER_NON_VERB_LEM_SSOT = frozenset()
+
+    def _verifier_is_prep_non_verb_lem(text: str, match_start: int) -> bool:
+        return False
+
+
+_VERIFIER_ASS_OR_QUOTE_RE = re.compile(
+    r"\{[^}]*\}|„[^”]*”|“[^”]*”|«[^»]*»|\"[^\"]*\""
+)
+_VERIFIER_PAST_LAM_OVERRIDE_RE = re.compile(
+    r"^(?:widziałam|wiedziałam|siedziałam|odziałam)$",
+    re.IGNORECASE,
+)
+_VERIFIER_NON_PAST_LAM_EXCLUSION_RE = re.compile(
+    r"^(?:"
+    r"chłam|szlam|błam|odłam|wyłom|przełam|ułam|rozłam|wyłam|złam|nadłam|załam|"
+    r"[a-ząćęłńóśźż]*wołam|"
+    r"(?:za|po|od|współ|na|prze|wy|przeciw|z)?działam|"
+    r"(?:za|roz)?pałam|"
+    r"(?:o|s|na|za|prze)?kłam|"
+    r"(?:z|po|wy|u)?dołam|"
+    r"(?:wy|po|za|u|roz)?tułam|"
+    r"(?:z|od|nad|wy|prze|roz|za|u)?łam"
+    r")$",
+    re.IGNORECASE,
+)
+_VERIFIER_1ST_MASC_RE = re.compile(r"\b([a-ząćęłńóśźż]+)(łbym|łem)\b", re.IGNORECASE)
+_VERIFIER_1ST_FEM_RE = re.compile(r"\b([a-ząćęłńóśźż]+)(łabym|łam)\b", re.IGNORECASE)
+_VERIFIER_PROTECTED_OR_1ST_VERB_RE = re.compile(
+    r"(?P<prot>\{[^}]*\}|„[^”]*”|“[^”]*”|«[^»]*»|\"[^\"]*\")"
+    r"|\b(?P<stem>[a-ząćęłńóśźż]+)(?P<suf>łabym|łam|łbym|łem)\b",
+    re.IGNORECASE,
+)
+
+
+def _blank_ass_tags_and_quotes(text: str) -> str:
+    """Replace ASS override blocks and quoted spans with equal-length spaces to preserve offsets."""
+    if not text:
+        return ""
+    return _VERIFIER_ASS_OR_QUOTE_RE.sub(lambda m: " " * len(m.group(0)), text)
+
+
+def _is_excluded_1st_masc_match(masked_text: str, match: re.Match) -> bool:
+    suf_low = match.group(2).lower()
+    if suf_low == "łbym":
+        return False
+    tok_low = match.group(0).lower()
+    if tok_low in _VERIFIER_NON_VERB_LEM_SSOT:
+        return True
+    return bool(_verifier_is_prep_non_verb_lem(masked_text, match.start()))
+
+
+def _is_excluded_1st_fem_match(masked_text: str, match: re.Match) -> bool:
+    suf_low = match.group(2).lower()
+    if suf_low == "łabym":
+        return False
+    tok_low = match.group(0).lower()
+    if _VERIFIER_PAST_LAM_OVERRIDE_RE.match(tok_low):
+        return False
+    return bool(_VERIFIER_NON_PAST_LAM_EXCLUSION_RE.match(tok_low))
+
+
+def _detect_1st_person_past_genders(text: str) -> Tuple[bool, bool]:
+    """Return (has_masc_1st, has_fem_1st) scanning strictly outside ASS tags, quotes, and non-verb exclusions."""
+    masked = _blank_ass_tags_and_quotes(text)
+    has_masc = any(
+        not _is_excluded_1st_masc_match(masked, m)
+        for m in _VERIFIER_1ST_MASC_RE.finditer(masked)
+    )
+    has_fem = any(
+        not _is_excluded_1st_fem_match(masked, m)
+        for m in _VERIFIER_1ST_FEM_RE.finditer(masked)
+    )
+    return has_masc, has_fem
+
+
+def _replace_1st_gender_outside_tags_and_quotes(text: str, target_gender: str) -> str:
+    """Flip 1st-person past/conditional verb endings strictly outside ASS tags, quotes, and excluded tokens."""
+    if not text:
+        return text
+    masked = _blank_ass_tags_and_quotes(text)
+
+    def _repl(m: re.Match) -> str:
+        if m.group("prot") is not None:
+            return m.group(0)
+        stem = m.group("stem")
+        suf = m.group("suf")
+        suf_low = suf.lower()
+        tok_low = f"{stem}{suf}".lower()
+        if target_gender == "MALE" and suf_low in ("łabym", "łam"):
+            if suf_low == "łam" and not _VERIFIER_PAST_LAM_OVERRIDE_RE.match(tok_low):
+                if _VERIFIER_NON_PAST_LAM_EXCLUSION_RE.match(tok_low):
+                    return m.group(0)
+            new_suf = "łbym" if suf_low == "łabym" else "łem"
+            return f"{stem}{new_suf.upper() if suf.isupper() else new_suf}"
+        if target_gender == "FEMALE" and suf_low in ("łbym", "łem"):
+            if suf_low == "łem":
+                if tok_low in _VERIFIER_NON_VERB_LEM_SSOT or _verifier_is_prep_non_verb_lem(masked, m.start()):
+                    return m.group(0)
+            new_suf = "łabym" if suf_low == "łbym" else "łam"
+            return f"{stem}{new_suf.upper() if suf.isupper() else new_suf}"
+        return m.group(0)
+
+    return _VERIFIER_PROTECTED_OR_1ST_VERB_RE.sub(_repl, text)
 
 
 def _guard_phase2_regressions(
@@ -404,10 +531,8 @@ def _guard_phase2_regressions(
 
     # 5. KATEGORIA 5: Forma czasownika 1. i 2. os. zgodna z P0 i EN
     spk_norm = (speaker_p0_gender or "").upper()
-    f1_has_1st_masc = bool(re.search(r"\b[a-ząćęłńóśźż]+(?:łem|łbym)\b", f1_pl, re.IGNORECASE))
-    f1_has_1st_fem = bool(re.search(r"\b[a-ząćęłńóśźż]+(?:łam|łabym)\b", f1_pl, re.IGNORECASE))
-    ref_has_1st_masc = bool(re.search(r"\b[a-ząćęłńóśźż]+(?:łem|łbym)\b", refined_pl, re.IGNORECASE))
-    ref_has_1st_fem = bool(re.search(r"\b[a-ząćęłńóśźż]+(?:łam|łabym)\b", refined_pl, re.IGNORECASE))
+    f1_has_1st_masc, f1_has_1st_fem = _detect_1st_person_past_genders(f1_pl)
+    ref_has_1st_masc, ref_has_1st_fem = _detect_1st_person_past_genders(refined_pl)
 
     if spk_norm in ("MALE", "MASCULINE") or (f1_has_1st_masc and not f1_has_1st_fem):
         if ref_has_1st_fem and not ref_has_1st_masc:
@@ -429,22 +554,22 @@ def _guard_phase2_regressions(
         if ref_has_2nd_masc and not ref_has_2nd_fem:
             return f1_pl
 
-    # KATEGORIA 5b (Standard 9.5, 2B.2, R1.1, R1.7): p0_speaker_gender_concordance
+    # KATEGORIA 5b (Standard 9.5, 2B.2, R1.1, R1.7) & Standard 15.2 (DOM-A): p0_speaker_gender_concordance
     has_ver_spk = kwargs.get("has_verified_gender", False) or bool(spk_norm in ("MALE", "MASCULINE", "FEMALE", "FEMININE"))
     if has_ver_spk:
         if spk_norm in ("MALE", "MASCULINE"):
             if not f1_has_1st_fem and ref_has_1st_fem:
-                ref_fixed = re.sub(r"\b([a-ząćęłńóśźż]+)łabym\b", r"\1łbym", refined_pl, flags=re.IGNORECASE)
-                ref_fixed = re.sub(r"\b([a-ząćęłńóśźż]+)łam\b", r"\1łem", ref_fixed, flags=re.IGNORECASE)
-                if re.search(r"\b[a-ząćęłńóśźż]+(?:łem|łbym)\b", ref_fixed, re.IGNORECASE):
+                ref_fixed = _replace_1st_gender_outside_tags_and_quotes(refined_pl, "MALE")
+                fix_has_masc, _ = _detect_1st_person_past_genders(ref_fixed)
+                if fix_has_masc:
                     refined_pl = ref_fixed
                 else:
                     return f1_pl
         elif spk_norm in ("FEMALE", "FEMININE"):
             if not f1_has_1st_masc and ref_has_1st_masc:
-                ref_fixed = re.sub(r"\b([a-ząćęłńóśźż]+)łbym\b", r"\1łabym", refined_pl, flags=re.IGNORECASE)
-                ref_fixed = re.sub(r"\b([a-ząćęłńóśźż]+)łem\b", r"\1łam", ref_fixed, flags=re.IGNORECASE)
-                if re.search(r"\b[a-ząćęłńóśźż]+(?:łam|łabym)\b", ref_fixed, re.IGNORECASE):
+                ref_fixed = _replace_1st_gender_outside_tags_and_quotes(refined_pl, "FEMALE")
+                _, fix_has_fem = _detect_1st_person_past_genders(ref_fixed)
+                if fix_has_fem:
                     refined_pl = ref_fixed
                 else:
                     return f1_pl
@@ -467,8 +592,9 @@ def _guard_phase2_regressions(
 
     # 7. KATEGORIA 7: Ochrona nacechowanego rodzaju czasu przeszłego P0 przed neutralizacją do czasu teraźniejszego
     if spk_norm in ("MALE", "MASCULINE", "FEMALE", "FEMININE"):
-        re_past_1st = re.compile(r"\b[a-ząćęłńóśźż]+(?:łem|łam|łbym|łabym)\b", re.IGNORECASE)
-        if re_past_1st.search(f1_pl) and not re_past_1st.search(refined_pl):
+        f1_m7, f1_f7 = _detect_1st_person_past_genders(f1_pl)
+        ref_m7, ref_f7 = _detect_1st_person_past_genders(refined_pl)
+        if (f1_m7 or f1_f7) and not (ref_m7 or ref_f7):
             en_past = bool(re.search(r"\b(?:was|were|had|did|went|came|saw|heard|found|told|said|arrived|\w+ed)\b", source_en, re.IGNORECASE)) if source_en else True
             if en_past:
                 return f1_pl

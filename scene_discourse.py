@@ -2652,13 +2652,28 @@ def is_narrative_style(style_str: str) -> bool:
     return any(k in s for k in ["flashback", "retrospekcja", "narration", "narrat", "narrative"])
 
 
+_SIGN_ACTOR_LABELS_EXACT: frozenset[str] = frozenset({
+    "sign", "signs", "title", "titles", "szyld", "szyldy", "card",
+    "napis", "napisy", "text", "txt", "caption", "captions",
+    "typeset", "typesetting", "board", "screen", "poster",
+})
+
+
 def is_sign_or_title_item(item: Any) -> bool:
     """Sprawdza, czy element jest szyldem lub tytułem."""
     if getattr(item, "is_sign", False):
         return True
-    s = (getattr(item, "style", "") or "").lower()
-    spk = (getattr(item, "speaker", getattr(item, "name", "")) or "").lower()
-    return any(k in s or k in spk for k in ["sign", "title", "szyld", "card", "napis"])
+    s = (getattr(item, "style", "") or "").lower().strip()
+    spk = (getattr(item, "speaker", getattr(item, "name", "")) or "").lower().strip()
+    if any(k in s or k in spk for k in ["sign", "title", "szyld", "card", "napis"]):
+        return True
+    if spk in _SIGN_ACTOR_LABELS_EXACT or s in _SIGN_ACTOR_LABELS_EXACT:
+        return True
+    if any(tok in _SIGN_ACTOR_LABELS_EXACT for tok in re.split(r"[\s/_-]+", spk) if tok):
+        return True
+    if any(tok in _SIGN_ACTOR_LABELS_EXACT for tok in re.split(r"[\s/_-]+", s) if tok):
+        return True
+    return False
 
 
 def is_offscreen_or_voiceover(item: Any) -> bool:
@@ -3197,11 +3212,15 @@ def resolve_turn_addressee(
             turn.addressee_number = first_st.addressee_number
         return turn
 
-    # Hotfix 11.1.5 (P2-1 / E-05a): Izolacja napisów ekranowych (is_sign == True lub speaker.lower() == 'sign')
+    # Hotfix 11.1.5 (P2-1 / E-05a) & Standard 15.2 (DOM-A): Izolacja napisów ekranowych i etykiet technicznych
     is_sign_turn = (
         getattr(turn, "is_sign", False)
-        or str(getattr(turn, "speaker", "")).lower() in ("sign", "szyld", "napis")
-        or any(getattr(ev, "is_sign", False) or str(getattr(ev, "name", "")).lower() in ("sign", "szyld", "napis") for ev in getattr(turn, "events", []))
+        or str(getattr(turn, "speaker", "")).strip().lower() in _SIGN_ACTOR_LABELS_EXACT
+        or any(
+            getattr(ev, "is_sign", False)
+            or str(getattr(ev, "name", "")).strip().lower() in _SIGN_ACTOR_LABELS_EXACT
+            for ev in getattr(turn, "events", [])
+        )
     )
     if is_sign_turn:
         turn.target_speaker = None
