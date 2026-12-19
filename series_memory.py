@@ -164,7 +164,9 @@ def _is_degraded_p0_typo_duplicate(
     """
     if not cand_name or "->" in str(cand_name) or not isinstance(chars_map, dict):
         return False
-    m = find_unique_p0_typo_match(cand_name, chars_map)
+    # Exclude cand_name itself so legacy-P0 typo entries don't self-match and short-circuit with None
+    other_chars = {k: v for k, v in chars_map.items() if k != cand_name}
+    m = find_unique_p0_typo_match(cand_name, other_chars)
     if m is None:
         # Also catch 1-edit first-letter substitution for len >= 6 ONLY when cand is unverified or degraded ALL-CAPS 1-word
         c_raw = re.sub(r"\s*\([^)]*\)", "", str(cand_name)).strip()
@@ -189,6 +191,11 @@ def _is_degraded_p0_typo_duplicate(
     canon_key, canon_val = m
     if canon_key == cand_name or not isinstance(canon_val, dict):
         return False
+    # Never treat distinct numbered background extras as typo duplicates
+    _c_base_num = re.sub(r"[\s_\-]*(?:\d+)$", "", str(cand_name).strip()).lower()
+    _y_base_num = re.sub(r"[\s_\-]*(?:\d+)$", "", str(canon_key).strip()).lower()
+    if _c_base_num and _c_base_num == _y_base_num:
+        return False
     if not isinstance(cand_val, dict):
         return True
     has_v = bool(cand_val.get("has_verified_gender"))
@@ -206,12 +213,11 @@ def _is_degraded_p0_typo_duplicate(
     c_desc = str(cand_val.get("description") or "").strip().lower()
     y_desc = str(canon_val.get("description") or "").strip().lower()
     if (
-        len(c_clean.split()) == 1
-        and c_clean.isupper()
+        c_clean.isupper()
         and len(c_aliases) <= 1
         and c_desc in _GENERIC_CHAR_DESCS
         and (
-            (len(y_clean.split()) >= 2 and not y_clean.isupper())
+            (not y_clean.isupper() and len(y_clean.split()) >= len(c_clean.split()))
             or len(y_aliases) > len(c_aliases) + 1
             or (y_desc not in _GENERIC_CHAR_DESCS and len(y_desc) > len(c_desc) + 5)
         )
@@ -5866,9 +5872,15 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
         r"walk[aęi]|walcz\w*|rozmow\w*|rozmawia\w*|spotkani\w*|spotka\w*|współprac\w*|"
         r"sprawdz\w*|porozmawia\w*|kłóc\w*|dobrze\s+ci)\b"
     )
+    _companion_ctx_allow_alliance_re = re.compile(
+        r"(?i)(?:\b|(?<=\\[Nnh]))(?:razem|wraz|relacj\w*|problem\w*|kłopot\w*|jedności\w*|"
+        r"walk[aęi]|walcz\w*|rozmow\w*|rozmawia\w*|spotkani\w*|spotka\w*|współprac\w*|"
+        r"sprawdz\w*|porozmawia\w*|kłóc\w*|dobrze\s+ci)\b"
+    )
 
-    def _fix_toponym_companionship(src: str, inflected_names: str, target: str) -> str:
+    def _fix_toponym_companionship(src: str, inflected_names: str, target: str, allow_alliance: bool = False) -> str:
         pat = rf"(^|\\[Nnh]|[^\w])([Zz])(?:e)?((?:\s|\\[Nnh]|\{{[^}}]+\}})+)(?:{inflected_names})\b(?!\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż])"
+        ctx_re = _companion_ctx_allow_alliance_re if allow_alliance else _companion_ctx_re
 
         def _guarded_sub(m: re.Match) -> str:
             matched_word = re.split(r"[\s{}]|\\[Nnh]", m.group(0))[-1]
@@ -5876,7 +5888,7 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
             if matched_word and matched_word[0].islower():
                 return m.group(0)
             before_ctx = src[max(0, m.start() - 48):m.start() + len(m.group(1))]
-            if _companion_ctx_re.search(before_ctx):
+            if ctx_re.search(before_ctx):
                 return m.group(0)
             return f"{m.group(1)}{m.group(2)}{m.group(3)}{target}"
 
@@ -6000,7 +6012,7 @@ def sanitize_toponymic_origin_and_companionship(text: str, custom_glossary: Opti
                         else:
                             pats.append(f"{re.escape(t)}em")
                     inf_pat = "|".join(pats)
-                    res = _fix_toponym_companionship(res, inf_pat, cand_target)
+                    res = _fix_toponym_companionship(res, inf_pat, cand_target, allow_alliance=True)
                     for t in targets:
                         if t != cand_target:
                             res = re.sub(rf"\b([ZzWwOo]|do|dla|ku|przez|od)\s+{re.escape(t)}\b", rf"\g<1> {cand_target}", res)

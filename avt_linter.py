@@ -6593,6 +6593,13 @@ class EpisodeQualityGate:
         # 1. Naprawa zniekształconego otwarcia tagu ASS {(\an8} -> {\an8}
         res = re.sub(r"\{[\(]*\(+[\/\\]*", r"{\\", res)
         res = re.sub(r"\{[\(]+(?=[a-zA-Z])", r"{\\", res)
+        # Standard 15.1b (FIX-8): Strip empty '{}' blocks and repair unbalanced '{...{' / dangling trailing '{'
+        if "{}" in res or re.search(r"\{\s+\}", res):
+            res = re.sub(r"\{\s*\}", "", res)
+        if res.count("{") > res.count("}"):
+            res = re.sub(r"\{([^{}]+)(?=\{)", r"{\1}", res)
+            if res.count("{") > res.count("}"):
+                res = re.sub(r"\{[^{}]*$", "", res)
 
         # 1b. Sanitacja nieznanych pseudotagów szablonowych ze spacjami w blokach {\...} (Operacja 2C.4, R3.4)
         def _clean_ass_block(match):
@@ -6716,22 +6723,34 @@ class EpisodeQualityGate:
                     sorted_tokens = sorted(attr_map.values(), key=_get_priority)
                     return "".join(sorted_tokens), fill_color_hits
 
-                merged_content, fill_color_hits = _merge_tag_blocks(individual_blocks)
-                merged_block = f"{{{merged_content}}}"
-                if is_sign and fill_color_hits > 1:
-                    try:
-                        from typesetting_matcher import TypesettingColorMatcher
-                        contrasted = TypesettingColorMatcher.ensure_sign_contrast(merged_block)
-                        if contrasted != merged_block:
-                            c_blocks = re.findall(r"\{([^{}]+)\}", contrasted)
-                            if len(c_blocks) > 1:
-                                merged_content, _ = _merge_tag_blocks(c_blocks)
-                                merged_block = f"{{{merged_content}}}"
-                            else:
-                                merged_block = contrasted
-                    except Exception:
-                        pass
-                res = f"{merged_block}{rest_of_text}"
+                _spatial_conflict = False
+                if is_sign:
+                    _sp_seen: Dict[str, Set[str]] = {}
+                    _sp_re = re.compile(r"\\(pos|move|clip|iclip|org|frz|frx|fry)(?:\([^)]*\)|-?[\d.]+)", re.IGNORECASE)
+                    for _blk in individual_blocks:
+                        for _sm in _sp_re.finditer(_blk):
+                            _sk = _sm.group(1).lower()
+                            _sp_seen.setdefault(_sk, set()).add(_sm.group(0).strip())
+                    if any(len(vals) > 1 for vals in _sp_seen.values()):
+                        _spatial_conflict = True
+
+                if not _spatial_conflict:
+                    merged_content, fill_color_hits = _merge_tag_blocks(individual_blocks)
+                    merged_block = f"{{{merged_content}}}"
+                    if is_sign and fill_color_hits > 1:
+                        try:
+                            from typesetting_matcher import TypesettingColorMatcher
+                            contrasted = TypesettingColorMatcher.ensure_sign_contrast(merged_block)
+                            if contrasted != merged_block:
+                                c_blocks = re.findall(r"\{([^{}]+)\}", contrasted)
+                                if len(c_blocks) > 1:
+                                    merged_content, _ = _merge_tag_blocks(c_blocks)
+                                    merged_block = f"{{{merged_content}}}"
+                                else:
+                                    merged_block = contrasted
+                        except Exception:
+                            pass
+                    res = f"{merged_block}{rest_of_text}"
 
         # 4. Domykanie ciągłości kursywy w monologu wewnętrznym (Standard 9.2, Zmiana 4)
         if (res.startswith("...") or res.startswith("…")) and prev_same_speaker_italic and next_same_speaker_italic:

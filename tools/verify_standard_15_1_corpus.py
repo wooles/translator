@@ -139,22 +139,7 @@ def _is_ea_surname_given(name: str) -> bool:
     parts = str(name or "").strip().split()
     if len(parts) != 2:
         return False
-    w1, w2 = parts[0], parts[1]
-    if not (w1.isalpha() and w2.isalpha()) or len(w1) > 5 or len(w2) < 2:
-        return False
-    w1l = w1.lower()
-    if w1l in sm.KNOWN_HEAD_NOUNS or w1l in sm.KNOWN_HEAD_NOUN_DECLENSIONS or w1l in _COMMON_EUR_GIVEN:
-        return False
-    if w1l in {"pan", "pani", "lord", "lady", "sir", "dr", "doc", "mr", "mrs", "ms", "king", "queen", "young", "old", "little", "big", "black", "white", "red", "blue", "dark", "third", "first", "second", "big", "great", "grand", "teitoku"}:
-        return False
-    if sm.is_polish_adjective(w1) or sm.is_polish_adjective(w2):
-        return False
-    vg = len(re.findall(r"[aeiouy]+", w1l))
-    if any(w1l.endswith(t) for t in _EA_VOWEL_TAILS) and not (len(w1l) >= 3 and w1l.endswith(("ta", "to", "ro", "ko", "no"))):
-        return True
-    if w1l.endswith(("n", "ng")) and vg == 1 and len(w1l) <= 5:
-        return True
-    return False
+    return sm._is_two_word_ea_surname_given(parts[0], parts[1])
 
 
 def _load_episode_events(ev_path: Path) -> Dict[str, Any]:
@@ -265,9 +250,7 @@ def _audit_corpus_a(corpus_dir: Path) -> Dict[str, Any]:
                 continue
             if sm.is_technical_non_person_label(str(ck)):
                 dom7["bible_non_person_remaining"] += 1
-            if isinstance(cv, dict) and (cv.get("has_verified_gender") or str(cv.get("priority") or "").upper() == "P0"):
-                continue
-            if sm.find_unique_p0_typo_match(str(ck), snap) is not None:
+            if sm._is_degraded_p0_typo_duplicate(str(ck), cv, snap):
                 dom7["bible_typo_dup_remaining"] += 1
 
         # DOM-7a: Q&A backward-binding replay on episode EN subtitles

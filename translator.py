@@ -1741,7 +1741,7 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
     # Standard 15.1b (FIX-3): word boundaries in romaji and non-architectural guard on '殿'
     feudal_jp_hit = (
         any(k in clean_jp for k in ["ござる", "でございます", "ございます", "申す", "仕る", "上様", "かしこまり", "畏まり"])
-        or bool(re.search(r"(?<![神弓本正社仏佛御金銀霊聖])殿(?!堂)", clean_jp))
+        or bool(re.search(r"(?<![神宮本正社仏佛御金銀霊聖])殿(?!堂)", clean_jp))
     )
     feudal_rom_hit = bool(re.search(r"\b(?:gozaru|gozaimasu|mousu|tsukamatsuru|dono|uesama|kashikomari)\b", rom_lower))
     if feudal_jp_hit or feudal_rom_hit:
@@ -4213,6 +4213,10 @@ def sanitize_sub_text(text: str, is_ass: bool = True, preserve_ass_tags: bool = 
         text,
     )
 
+    # Standard 15.1b (FIX-8): Always purge empty '{}' override blocks before ASS/SRT processing
+    if "{}" in text or re.search(r"\{\s+\}", text):
+        text = re.sub(r"\{\s*\}", "", text)
+
     if is_ass:
         # Convert <i> and <b> to ASS {\i1} and {\b1}
         text = re.sub(r"<i>(.*?)</i>", r"{\\i1}\1{\\i0}", text, flags=re.IGNORECASE)
@@ -6623,7 +6627,7 @@ def clean_orphaned_dialogue_dashes(text: str) -> str:
             else:
                 s = s_no_outer
                 break
-        body_clean = re.sub(r"^(?:[-–—]\s+)+|^[-–—]\s*", "", s).strip()
+        body_clean = re.sub(r"^(?:[-–—]+\s*)+", "", s).strip()
         return "".join(tags_acc), body_clean
 
     m_lead = _LEADING_ASS_OVERRIDE_BLOCK_RE.match(text)
@@ -16245,6 +16249,10 @@ class MultimodalTranslator:
                     ts_prefix_applied = TypesettingColorMatcher.ensure_sign_contrast(ts_prefix_applied, style=target_style)
 
             if is_sign_flag:
+                if "{}" in clean_translated_text or re.search(r"\{\s+\}", clean_translated_text):
+                    clean_translated_text = re.sub(r"\{\s*\}", "", clean_translated_text)
+                if ts_prefix_applied and ("{}" in ts_prefix_applied or re.search(r"\{\s+\}", ts_prefix_applied)):
+                    ts_prefix_applied = re.sub(r"\{\s*\}", "", ts_prefix_applied)
                 clean_translated_text = _strip_spurious_positioned_sign_parens(
                     clean_translated_text,
                     orig_en=getattr(orig_event, "plaintext", None) or orig_event.text or "",
