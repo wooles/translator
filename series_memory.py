@@ -11082,11 +11082,138 @@ class SeriesBible:
                 if al_folded_f and al_folded_f not in self._actor_aliases_index:
                     self._actor_aliases_index[al_folded_f] = c_name
 
+    # ------------------------------------------------------------------
+    # Standard 15.4 (DOM-B): Trwała pamięć powtarzalnych napisów serii
+    # ------------------------------------------------------------------
+    _RECURRING_SIGN_STAFF_RE = re.compile(
+        r"(?:^|\\N|\n)\s*(?:FINAL\s+|ASSISTANT\s+|ENGLISH\s+)?(?:TRANSLATION|TIMING|EDITING|TYPESETTING|QUALITY\s+CONTROL|PROOFREAD(?:ING)?|ENCOD(?:E|ING)|KARAOKE|ADAPTATION|SCRIPT|LOCALIZATION)\s*:",
+        re.IGNORECASE,
+    )
+    _RECURRING_SIGN_EP_TITLE_RE = re.compile(
+        r"\b(?:episode|ep\.?|chapter|part|act|odcinek|rozdzia[łl]|cz[ęe][śs][ćc])\s*\d+\b",
+        re.IGNORECASE,
+    )
+
+    @staticmethod
+    def normalize_recurring_sign_key(en_text: str, is_all_caps: bool = False) -> str:
+        """Canonical key for recurring on-screen signs (ASS-tag-free, whitespace-collapsed)."""
+        raw = str(en_text or "")
+        if not raw:
+            return ""
+        cleaned = re.sub(r"\{[^}]*\}", "", raw)
+        cleaned = re.sub(r"\\[Nnh]|\r?\n", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
+        if not cleaned:
+            return ""
+        return f"{cleaned}|CAPS" if is_all_caps else cleaned
+
+    def is_persistable_recurring_sign(
+        self,
+        en_text: str,
+        pl_text: str,
+        actor_name: str = "",
+        style_name: str = "",
+    ) -> bool:
+        """Returns True only for clean, reusable on-screen signs eligible for series-wide caching."""
+        raw_en = str(en_text or "")
+        raw_pl = str(pl_text or "")
+        if not raw_en.strip() or not raw_pl.strip():
+            return False
+        if re.search(r"\\p[1-9]\b", raw_en) or re.search(r"\\p[1-9]\b", raw_pl):
+            return False
+
+        en_clean = re.sub(r"\s+", " ", re.sub(r"\\[Nnh]|\r?\n", " ", re.sub(r"\{[^}]*\}", "", raw_en))).strip()
+        pl_clean = re.sub(r"\s+", " ", re.sub(r"\\[Nnh]|\r?\n", " ", re.sub(r"\{[^}]*\}", "", raw_pl))).strip()
+        if not en_clean or not pl_clean:
+            return False
+        if len(en_clean) > 100 or len(pl_clean) > 100:
+            return False
+
+        actor_up = str(actor_name or "").strip().upper()
+        style_low = str(style_name or "").strip().lower()
+        if actor_up in ("CREDITS", "STAFF", "STAFF_METADATA") or any(k in style_low for k in ("credit", "staff")):
+            return False
+        if self._RECURRING_SIGN_STAFF_RE.search(re.sub(r"\{[^}]*\}", "", raw_en)) or self._RECURRING_SIGN_STAFF_RE.search(re.sub(r"\{[^}]*\}", "", raw_pl)):
+            return False
+
+        if actor_up in ("EPTITLE", "EP_TITLE", "EPISODE_TITLE") or "eptitle" in actor_up.lower() or "eptitle" in style_low:
+            return False
+        if self._RECURRING_SIGN_EP_TITLE_RE.search(en_clean):
+            return False
+
+        # Reject short parenthesized SFX onomatopoeia on FX/SFX tracks while preserving full SIGN / OP / ED plates
+        if (
+            re.search(r"\b(?:fx|sfx)\b", f"{actor_name} {style_name}", re.IGNORECASE)
+            and len(pl_clean.split()) <= 2
+            and pl_clean.startswith("(")
+            and pl_clean.endswith(")")
+        ):
+            return False
+
+        # Reject untranslated multi-word English signs unless matching a known character/glossary term
+        if en_clean.lower() == pl_clean.lower() and len(en_clean.split()) >= 2:
+            en_low = en_clean.lower()
+            known_keys = set()
+            for bucket in ("characters", "glossary"):
+                b_val = self.data.get(bucket, {}) if isinstance(self.data, dict) else {}
+                if isinstance(b_val, dict):
+                    for k in b_val.keys():
+                        if k:
+                            known_keys.add(str(k).strip().lower())
+            if en_low not in known_keys:
+                return False
+
+        return True
+
+    def get_recurring_sign(self, en_text: str, is_all_caps: bool = False) -> Optional[str]:
+        """Returns cached canonical PL translation for a recurring series sign, or None."""
+        rs_map = self.data.get("recurring_signs") if isinstance(self.data, dict) else None
+        if not isinstance(rs_map, dict) or not rs_map:
+            return None
+        key = self.normalize_recurring_sign_key(en_text, is_all_caps=is_all_caps)
+        if not key:
+            return None
+        val = rs_map.get(key)
+        return str(val) if isinstance(val, str) and val.strip() else None
+
+    def record_episode_signs(self, sign_pairs: List[Dict[str, Any]]) -> int:
+        """Persists clean recurring signs into self.data['recurring_signs'] using first-write-wins."""
+        if not sign_pairs or not isinstance(self.data, dict):
+            return 0
+        added = 0
+        for pair in sign_pairs:
+            if not isinstance(pair, dict):
+                continue
+            en_txt = str(pair.get("en") or "")
+            pl_txt = str(pair.get("pl") or "")
+            actor_n = str(pair.get("actor") or "")
+            style_n = str(pair.get("style") or "")
+            is_caps = bool(pair.get("is_all_caps", False))
+            if not self.is_persistable_recurring_sign(en_txt, pl_txt, actor_name=actor_n, style_name=style_n):
+                continue
+            key = self.normalize_recurring_sign_key(en_txt, is_all_caps=is_caps)
+            if not key:
+                continue
+            existing = self.data.get("recurring_signs")
+            if isinstance(existing, dict) and key in existing:
+                continue
+            clean_pl = re.sub(r"\{[^}]*\}", "", pl_txt).strip()
+            if not clean_pl:
+                continue
+            if not isinstance(existing, dict):
+                existing = {}
+                self.data["recurring_signs"] = existing
+            existing[key] = clean_pl
+            added += 1
+        return added
+
     def save(self):
         """Saves current Series Bible state to disk (Thread-Safe)."""
         with self._lock:
             try:
                 dump_data = copy.deepcopy(self.data)
+                if isinstance(dump_data, dict) and "recurring_signs" in dump_data and not dump_data["recurring_signs"]:
+                    dump_data.pop("recurring_signs", None)
                 # Multi-Season Hygiene (INC-AVT-058): jeśli plik bazowy (sezon 1 / brak sezonu), nie zapisuj zanieczyszczeń z sequeli
                 from metadata import extract_canonical_series_and_season
                 file_stem = self.file_path.stem if hasattr(self, "file_path") and self.file_path else ""

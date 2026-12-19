@@ -13202,6 +13202,15 @@ class MultimodalTranslator:
         if not pass1_items:
             return []
 
+        _pre_sign_ids = getattr(self, "_pre_translated_sign_ids", None) or set()
+        if _pre_sign_ids:
+            pass1_items = [
+                it for it in pass1_items
+                if (it.get("orig_idx") not in _pre_sign_ids) and (it.get("id") not in _pre_sign_ids)
+            ]
+            if not pass1_items:
+                return []
+
         detailed_scores = [self._score_phase2_editorial_risk_detailed(it) for it in pass1_items]
         pos_scores = sorted([sc for sc, _, _ in detailed_scores if sc > 0])
         if pos_scores:
@@ -14694,6 +14703,75 @@ class MultimodalTranslator:
             except Exception:
                 logger.debug("Wywołanie funkcji postępu zakończone wyjątkiem", exc_info=True)
 
+    def _record_episode_recurring_signs(
+        self,
+        final_subs: "pysubs2.SSAFile",
+        qg_fixes: Optional[List[str]] = None,
+        all_caps_sign_masters: Optional[set] = None,
+        dry_run: bool = False,
+    ) -> int:
+        """
+        Standard 15.4 (DOM-B): Zapisuje nowe powtarzalne napisy ekranowe do SeriesBible['recurring_signs']
+        w trybie first-write-wins.
+        """
+        sb = getattr(self, "series_bible", None)
+        if sb is None or not hasattr(sb, "record_episode_signs"):
+            return 0
+        try:
+            _en_warnings_lower = {
+                str(_qf).lower()
+                for _qf in (qg_fixes or [])
+                if "nieprzetłumaczony angielski" in str(_qf)
+            }
+            _sign_pairs: List[Dict[str, Any]] = []
+            for _idx, _ev in enumerate(final_subs.events):
+                if getattr(_ev, "is_comment", False):
+                    continue
+                _src_en = str(getattr(_ev, "source_en", "") or "").strip()
+                _raw_pl = str(getattr(_ev, "text", "") or "").strip()
+                if not _src_en or not _raw_pl:
+                    continue
+                if is_ass_vector_drawing(_raw_pl) or is_ass_vector_drawing(_src_en):
+                    continue
+                if is_song_line(_ev, _raw_pl) or is_song_line(_ev, _src_en):
+                    continue
+                _is_staff_s = False
+                if getattr(self, "style_report", None) is not None and hasattr(self.style_report, "classify_single_event"):
+                    try:
+                        from style_matrix import EventRole
+                        _st_s, _ = self.style_report.classify_single_event(_ev)
+                        _is_staff_s = (_st_s == EventRole.STAFF_METADATA)
+                    except Exception:
+                        _is_staff_s = False
+                if _is_staff_s:
+                    continue
+                _is_sign_s = bool(detect_event_visual_type(_ev, "", style_report=getattr(self, "style_report", None)).get("is_sign", False))
+                if not _is_sign_s:
+                    continue
+                _en_probe = re.sub(r"\{[^}]*\}", "", _src_en).replace(r"\N", " ").strip()[:30].lower()
+                if _en_warnings_lower and _en_probe and any(_en_probe in _w for _w in _en_warnings_lower):
+                    continue
+                _en_letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", re.sub(r"\{[^}]*\}", "", _src_en))
+                _is_caps = bool(
+                    (all_caps_sign_masters and _idx in all_caps_sign_masters)
+                    or (len(_en_letters) >= 2 and _en_letters.isupper())
+                )
+                _sign_pairs.append({
+                    "en": _src_en,
+                    "pl": _raw_pl,
+                    "actor": str(getattr(_ev, "name", "") or ""),
+                    "style": str(getattr(_ev, "style", "") or ""),
+                    "is_all_caps": _is_caps,
+                })
+            added_signs = sb.record_episode_signs(_sign_pairs)
+            if added_signs > 0 and not dry_run and hasattr(sb, "save"):
+                sb.save()
+                print(f"  [Pamięć Napisów Serii]: Zapisano {added_signs} nowych powtarzalnych plansz do Biblii Serialu.")
+            return added_signs
+        except Exception:
+            logger.debug("Zapis powtarzalnych napisów serii zakończony wyjątkiem", exc_info=True)
+            return 0
+
     def _auto_ingest_episode_to_tm(
         self,
         final_subs: "pysubs2.SSAFile",
@@ -15095,6 +15173,7 @@ class MultimodalTranslator:
 
         history: List[Dict[str, str]] = []
         translated_results: Dict[int, str] = {}
+        self._pre_translated_sign_ids: set = set()
         translated_regions: Dict[int, str] = {}
         translated_typesetting: Dict[int, Any] = {}
         translated_addressees: Dict[int, str] = {}
@@ -15229,6 +15308,43 @@ class MultimodalTranslator:
                         clean_p = p.strip()
                         if len(clean_p) >= 3 and clean_p not in self.character_registry:
                             self.character_registry[clean_p] = b_desc
+
+        # Standard 15.4 (DOM-B): Odczyt powtarzalnych napisów ekranowych z pamięci serii przed F1 (0 PLN)
+        pre_translated_sign_ids: set = set()
+        if self.series_bible and hasattr(self.series_bible, "get_recurring_sign"):
+            for orig_idx, ev, clean, ts_prefix in raw_entries:
+                if orig_idx in translated_results:
+                    continue
+                if is_song_line(ev, clean) or is_ass_vector_drawing(getattr(ev, "text", "")):
+                    continue
+                _is_staff_pre = False
+                if getattr(self, "style_report", None) is not None and hasattr(self.style_report, "classify_single_event"):
+                    try:
+                        from style_matrix import EventRole
+                        _st_pre, _ = self.style_report.classify_single_event(ev)
+                        _is_staff_pre = (_st_pre == EventRole.STAFF_METADATA)
+                    except Exception:
+                        _is_staff_pre = False
+                if _is_staff_pre:
+                    continue
+                _is_sign_evt = bool(
+                    detect_event_visual_type(ev, "", style_report=getattr(self, "style_report", None)).get("is_sign", False)
+                )
+                if not _is_sign_evt:
+                    continue
+                _is_caps_pre = (orig_idx in all_caps_sign_masters)
+                _cached_sign_pl = self.series_bible.get_recurring_sign(clean, is_all_caps=_is_caps_pre)
+                if _cached_sign_pl:
+                    if _is_caps_pre:
+                        _cached_sign_pl = _uppercase_preserving_ass_tags(_cached_sign_pl)
+                    translated_results[orig_idx] = _cached_sign_pl
+                    pre_translated_sign_ids.add(orig_idx)
+        self._pre_translated_sign_ids = pre_translated_sign_ids
+        if pre_translated_sign_ids:
+            print(
+                f"  [Pamięć Napisów Serii]: Dopasowano {len(pre_translated_sign_ids)} powtarzalnych plansz "
+                f"z Biblii Serialu (0 zapytań API)."
+            )
 
         # 0b. Episode Profiler (Pre-pass Glossary & Relationship Matrix)
         profile_cache_path = None
@@ -16653,6 +16769,13 @@ class MultimodalTranslator:
             qg_fixes=qg_fixes if "qg_fixes" in locals() else None,
             video_path=video_path,
             subs_file=subs_file,
+        )
+        # Standard 15.4 (DOM-B): Trwała pamięć powtarzalnych napisów ekranowych serii (first-write-wins)
+        self._record_episode_recurring_signs(
+            final_subs,
+            qg_fixes=qg_fixes if "qg_fixes" in locals() else None,
+            all_caps_sign_masters=all_caps_sign_masters if "all_caps_sign_masters" in locals() else None,
+            dry_run=bool(getattr(self, "dry_run", False)),
         )
         
         # Remove checkpoint and temporary profile cache files only upon truly 100% complete dialogue translation
