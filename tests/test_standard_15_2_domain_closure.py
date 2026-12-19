@@ -248,6 +248,19 @@ def test_15_2_dom_c_toponym_preps_declension_and_mutators():
     assert once_trail == "Nagłówek"
     assert ev_trail.text == once_trail
 
+    # Adjacent comment blocks, empty {\i1}{\i0}, and {\N} must be 1-pass idempotent
+    for raw_idem in (
+        "{note one}{old: note two}Tekst dialogowy.",
+        r"{\fad(175,0)}{comment A}{comment B}Tekst.",
+        r"{\i1}{\i0}Pierwsza część,\Ndruga część.",
+        r"Ci, którzy mogą się ruszać,\Nzajmijcie się zadaniami. {\N}",
+    ):
+        ev_i = pysubs2.SSAEvent(start=0, end=4000, style="Main", name="", text=raw_idem)
+        gate_trail._run_phase_7_hygiene(ev_i, 0, [], is_sign=False, enforce_line_split=False, report_cps_fixes=False, text_before=raw_idem, strict_positive_domain=True)
+        p1 = ev_i.text
+        gate_trail._run_phase_7_hygiene(ev_i, 0, [], is_sign=False, enforce_line_split=False, report_cps_fixes=False, text_before=p1, strict_positive_domain=True)
+        assert ev_i.text == p1
+
     dyn = sm._get_dynamic_canon_compound_oblique_corrections()
     assert not any("Band" in p or "Wonderland" in p for p, _ in dyn)
 

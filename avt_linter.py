@@ -6593,7 +6593,8 @@ class EpisodeQualityGate:
         # 1. Naprawa zniekształconego otwarcia tagu ASS {(\an8} -> {\an8}
         res = re.sub(r"\{[\(]*\(+[\/\\]*", r"{\\", res)
         res = re.sub(r"\{[\(]+(?=[a-zA-Z])", r"{\\", res)
-        # Standard 15.1b (FIX-8): Strip empty '{}' blocks and repair unbalanced '{...{' / dangling trailing '{'
+        # Standard 15.1b (FIX-8) & 15.2: Strip empty/whitespace/line-break-only '{}' blocks and repair unbalanced '{...{' / dangling trailing '{'
+        res = re.sub(r"\{\s*\\[Nnh]\s*\}", "", res)
         if "{}" in res or re.search(r"\{\s+\}", res):
             res = re.sub(r"\{\s*\}", "", res)
         if res.count("{") > res.count("}"):
@@ -6650,6 +6651,7 @@ class EpisodeQualityGate:
 
         # 2. Deduplikacja nadmiarowych znaczników {\i0} oraz czyszczenie osieroconych {\i0}
         # Liczymy \i1 i \i0 we WSZYSTKICH blokach {...} (w tym scalonych typu {\an8\i1}), aby 2. przebieg był w 100% idempotentny.
+        res = re.sub(r"\{\\i1\}\{\\i0\}", "", res)
         res = re.sub(r"(?:\{\\i0\}\s*){2,}", r"{\\i0}", res)
         def _count_ass_italic_tag(s: str, val: str) -> int:
             total = 0
@@ -6670,7 +6672,9 @@ class EpisodeQualityGate:
             tag_blocks_str = m_blocks.group(1)
             rest_of_text = m_blocks.group(2)
             individual_blocks = re.findall(r"\{([^{}]+)\}", tag_blocks_str)
-            if len(individual_blocks) > 1:
+            # Standard 15.2 (DOM-B): Merge ONLY real ASS override tag blocks (each containing '\');
+            # never merge non-ASS editorial comments like {alt: ...}{old: ...} into '{\alt: ...\old: ...}'.
+            if len(individual_blocks) > 1 and all("\\" in _b for _b in individual_blocks):
                 canonical_tag_order = {
                     'pos': 1, 'move': 1, 'an': 1,
                     '1c': 2, 'c': 2, '2c': 3, '3c': 4, '4c': 5,
@@ -6748,7 +6752,7 @@ class EpisodeQualityGate:
 
                 if not _spatial_conflict:
                     merged_content, fill_color_hits = _merge_tag_blocks(individual_blocks)
-                    merged_block = f"{{{merged_content}}}"
+                    merged_block = f"{{{merged_content}}}" if merged_content else ""
                     if is_sign and fill_color_hits > 1:
                         try:
                             from typesetting_matcher import TypesettingColorMatcher
