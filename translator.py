@@ -9655,7 +9655,7 @@ class MultimodalTranslator:
                         relation_tag = f" [TELEMETRIA: załamanie_energii_seiyū (szok/zamilknięcie, Ac=SHOCK_DROP)]"
                     elif (is_shot_cut or time_gap_ms >= 3800) and (is_prev_private_request or is_curr_delayed_agreement):
                         relation_tag = f" [🎬 CIĘCIE SCENY (FFmpeg) / DYSKONTINUITET CZASOWY: Nowe ujęcie (pauza {time_gap_ms/1000.0:.1f}s) / Zmiana sceny (Filar CLXV) – nowa rozmowa, otwarcie interakcji]"
-                    elif (is_shot_cut or time_gap_ms >= 3800) and not is_split_continuation:
+                    elif (time_gap_ms >= 3800 or (is_shot_cut and time_gap_ms >= 1500)) and not is_split_continuation:
                         relation_tag = f" [🎬 CIĘCIE SCENY (FFmpeg) / ZMIANA SCENY: Nowe ujęcie (pauza {time_gap_ms/1000.0:.1f}s) – nowa sekwencja (Filar CLXV); zachowaj świeży początek nowej sceny]"
                     else:
                         # Standardowa analiza par sąsiedztwa w obrębie tej samej sceny
@@ -12281,9 +12281,12 @@ class MultimodalTranslator:
                         clean_en.lower().strip().startswith(w) for w in ["sure,", "sure.", "sure!", "all right,", "all right.", "yeah, what", "ok, what", "okay, what"]
                     )
 
-                    if is_shot_cut or (time_gap_ms >= 3800 and (is_prev_private_request or is_curr_delayed_agreement)):
+                    is_split_continuation = bool(
+                        prev_clean.endswith(("...", "—", "-", "…")) or clean_en.strip().startswith(("...", "…"))
+                    )
+                    if (is_shot_cut or time_gap_ms >= 3800) and (is_prev_private_request or is_curr_delayed_agreement):
                         relation_tag = f"[🎬 CIĘCIE SCENY (FFmpeg) / DYSKONTINUITET CZASOWY: Pauza {time_gap_s:.1f}s / Nowa scena (Filar CLXV) – postacie zmieniły lokację; otwarcie nowej rozmowy]"
-                    elif is_shot_cut or (time_gap_ms >= 3800 and not (prev_clean.endswith("...") or prev_clean.endswith("—") or prev_clean.endswith("-"))):
+                    elif (time_gap_ms >= 3800 or (is_shot_cut and time_gap_ms >= 1500)) and not is_split_continuation:
                         relation_tag = f"[🎬 CIĘCIE SCENY (FFmpeg) / ZMIANA SCENY: Pauza {time_gap_s:.1f}s – nowa sekwencja (Filar CLXV); zresetuj kontekst emocjonalny i spójniki z poprzedniej sceny]"
                     else:
                         # Sprawdź, czy poprzednia linijka to dyrektywa/ostrzeżenie/polecenie
@@ -12652,15 +12655,38 @@ class MultimodalTranslator:
             critical_cot = True
             reasons.append("missing_translation:+100")
         elif item.get("is_blind_draft"):
-            score += 100
-            reasons.append("blind_draft:+100")
+            # Standard 15.4 (DOM-B): Short clean on-screen signs without technical errors
+            # must not receive artificial blind_draft:+100 in F2 (prevents synonym drift inside ED/OP).
+            _is_short_clean_sign = False
+            if item.get("is_sign"):
+                _s_pl_raw = str(item.get("pl") or item.get("polish_text") or "").strip()
+                _s_en_raw = str(item.get("en") or item.get("en_text") or "").strip()
+                _s_pl_clean = re.sub(r"\{[^}]*\}", "", _s_pl_raw).replace(r"\N", " ").replace("\n", " ").strip()
+                _s_en_clean = re.sub(r"\{[^}]*\}", "", _s_en_raw).replace(r"\N", " ").replace("\n", " ").strip()
+                _s_untranslated = bool(
+                    _s_en_clean
+                    and _s_pl_clean.lower() == _s_en_clean.lower()
+                    and len(_s_en_clean.split()) >= 2
+                )
+                _s_has_cpl_or_gloss = bool(
+                    item.get("glossary_violation")
+                    or item.get("cps_warning")
+                    or (
+                        r"\N" in _s_pl_raw
+                        and max((len(re.sub(r"\{[^}]*\}", "", seg).strip()) for seg in re.split(r"\\N|\r?\n", _s_pl_raw)), default=0) > 42
+                    )
+                )
+                _is_short_clean_sign = (0 < len(_s_pl_clean) <= 42) and (not _s_untranslated) and (not _s_has_cpl_or_gloss)
+            if not _is_short_clean_sign:
+                score += 100
+                reasons.append("blind_draft:+100")
         if item.get("is_song"):
             score += 90
             critical_cot = True
             reasons.append("song:+90")
 
         calque_sc = float(item.get("calque_score", 0.0) or 0.0)
-        if calque_sc >= 0.25:
+        if calque_sc >= 0.45:
             calque_pts = int(40 + calque_sc * 40)
             score += calque_pts
             reasons.append(f"calque:+{calque_pts}")

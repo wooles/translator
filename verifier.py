@@ -1372,8 +1372,9 @@ class DialogueVerifier:
                     orig_pl = (item.get('pl') or '').strip()
                     ref_hint = f" (Szkic referencyjny: '{orig_pl}')" if orig_pl else ""
                     pl_display = (
-                        f"  Szkic PL (KWESTIA KRYTYCZNA - ANTY-KOTWICZENIE): "
-                        f"[⚠️ WYMÓG NIEZALEŻNEGO PRZEKŁADU! Przetłumacz autonomicznie z audio JP i dynamiki sceny, eliminując kalki i potaknięcia!{ref_hint}]"
+                        f"  Szkic PL (WERYFIKACJA KONTEKSTOWA): "
+                        f"[Sprawdź wierność sensu z EN/audio JP i naturalność w kontekście sceny; "
+                        f"jeśli szkic referencyjny jest już poprawny i naturalny, zachowaj go bez siłowego przepisywania.{ref_hint}]"
                     )
             else:
                 pl_display = f"  Szkic PL: {item['pl']}"
