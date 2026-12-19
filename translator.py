@@ -1738,11 +1738,17 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
     rom_lower = romaji_match[0].strip().lower() if romaji_match else clean_jp
     
     # 1. Feudal Vassal / Samurai / Humble Servitude (Gozaru, De gozaimasu, Mousu, Tsukamatsuru, Kashikomari)
-    if any(k in clean_jp for k in ["ござる", "でございます", "ございます", "申す", "仕る", "殿", "上様", "かしこまり", "畏まり"]) or any(k in rom_lower for k in ["gozaru", "gozaimasu", "mousu", "tsukamatsuru", "dono", "uesama", "kashikomari"]):
+    # Standard 15.1b (FIX-3): word boundaries in romaji and non-architectural guard on '殿'
+    feudal_jp_hit = (
+        any(k in clean_jp for k in ["ござる", "でございます", "ございます", "申す", "仕る", "上様", "かしこまり", "畏まり"])
+        or bool(re.search(r"(?<![神弓本正社仏佛御金銀霊聖])殿(?!堂)", clean_jp))
+    )
+    feudal_rom_hit = bool(re.search(r"\b(?:gozaru|gozaimasu|mousu|tsukamatsuru|dono|uesama|kashikomari)\b", rom_lower))
+    if feudal_jp_hit or feudal_rom_hit:
         return "Feudalny poddańczy / Wasal (stylizacja na 'Panie mój / Wasza Miłość', szacunek poddańczy)"
         
     # 2. Aristocratic / Ojou-sama / Noble Lady (-desu wa, -masu wa, -desu koto, -kashira, -asobase)
-    if any(k in clean_jp for k in ["ですわ", "ますわ", "ですこと", "ありませんこと", "ますのよ", "かしら", "あそばせ", "わたくし"]) or any(k in rom_lower for k in ["desu wa", "masu wa", "desu koto", "arimasen koto", "masu no yo", "kashira", "asobase", "watakushi"]):
+    if any(k in clean_jp for k in ["ですわ", "ますわ", "ですこと", "ありませんこと", "ますのよ", "かしら", "あそばせ", "わたくし"]) or bool(re.search(r"\b(?:desu\s+wa|masu\s+wa|desu\s+koto|arimasen\s+koto|masu\s+no\s+yo|kashira|asobase|watakushi)\b", rom_lower)):
         return "Arystokratyczny / Ojou-sama (elegancka, dystyngowana polszczyzna damy)"
         
     # 3. Stylizowany rejestr wojowniczki / potoczysty (-aru/-yaru) — Standard 15.1 DOM-1: bez standardowych podciągów
@@ -1767,23 +1773,34 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
         return "Szorstki żołnierski / Bojowy (męski, twardy rejestr wojskowy, brak zmiękczeń)"
 
     # 6. Rejestr młodzieńczy / chłopięcy (Boku, Ore, Oira, Boku-chan, Niichan, Neechan)
-    if any(k in clean_jp for k in ["ぼく", "ボク", "おいら", "ボクちゃん", "ぼくちゃん", "にいちゃん", "ねえちゃん"]) or any(k in rom_lower for k in ["boku ", "boku,", "boku-", "oira", "niichan", "neechan", "boku wa", "boku ga"]):
+    if any(k in clean_jp for k in ["ぼく", "ボク", "おいら", "ボクちゃん", "ぼくちゃん", "にいちゃん", "ねえちゃん"]) or bool(re.search(r"\b(?:boku|oira|niichan|neechan|boku\s+wa|boku\s+ga)\b", rom_lower)):
         return "Rejestr młodzieńczy / chłopięcy (głos dziecięcy seiyū, tożsamość podmiotu: rodzaj męski)"
 
     # 7. Rejestr dziewczęcy (Atashi, Uchi, Onii-chan, Onee-chan, -na no, -ttanano, -danano)
-    if any(k in clean_jp for k in ["あたち", "あたし", "ウチ", "お兄ちゃん", "お姉ちゃん", "おにいちゃん", "おねえちゃん", "ったなの", "だなの"]) or any(k in rom_lower for k in ["atashi", "atachi", "onii-chan", "onee-chan", "oniichan", "oneechan", "ttanano", "danano", "sorotta nano"]):
+    if any(k in clean_jp for k in ["あたち", "あたし", "ウチ", "お兄ちゃん", "お姉ちゃん", "おにいちゃん", "おねえちゃん", "ったなの", "だなの"]) or bool(re.search(r"\b(?:atashi|atachi|onii-chan|onee-chan|oniichan|oneechan|ttanano|danano|sorotta\s+nano)\b", rom_lower)):
         return "Rejestr dziewczęcy (wysoki tembr seiyū, tożsamość podmiotu: rodzaj żeński)"
 
     # 8. Youth / Casual Slang (-ssu, -yatsu, -chatt, -tteba)
-    if any(k in clean_jp for k in ["っす", "やつ", "ちゃった", "ってば"]) or any(k in rom_lower for k in ["-ssu", " ssu", "yatsu", "chatta", "tteba"]):
+    youth_jp_hit = (
+        any(k in clean_jp for k in ["ちゃった", "ってば"])
+        or bool(re.search(r"っす(?:[。！？!\?\s]|$)", clean_jp))
+        or bool(re.search(r"(?:^|[\s、。！？!\?のそのこあ])やつ(?!る)(?:[はがをにへもでな、。！？!\?\s]|$)", clean_jp))
+    )
+    youth_rom_hit = bool(re.search(r"(?:-\s*ssu\b|\b(?:ssu|yatsu|chatta|tteba)\b)", rom_lower))
+    if youth_jp_hit or youth_rom_hit:
         return "Młodzieżowy / Swobodny (luźny styl potoczny, dynamiczne skróty)"
         
     # 9. Romantic Intimate / Kokuhaku (daisuki, aishiteru, zutto issho)
-    if any(k in clean_jp for k in ["大好き", "愛してる", "ずっと一緒"]) or any(k in rom_lower for k in ["daisuki", "aishiteru", "zutto issho"]):
+    if any(k in clean_jp for k in ["大好き", "愛してる", "ずっと一緒"]) or bool(re.search(r"\b(?:daisuki|aishiteru|zutto\s+issho)\b", rom_lower)):
         return "Czuły miłosny / Kokuhaku (wyznanie miłosne 'Kocham cię', eliminacja friendzone)"
 
     # 10. Rejestr gwarowy południowo-zachodni (Chesto, Gowasu, Oddon, Jaddo, Mosu)
-    if any(k in clean_jp for k in ["チェスト", "ごわす", "でごわす", "おっどん", "じゃっど", "もす"]) or any(k in rom_lower for k in ["chesto", "gowasu", "oddon", "jaddo", "mosu"]):
+    sw_jp_hit = (
+        any(k in clean_jp for k in ["チェスト", "ごわす", "でごわす", "おっどん", "じゃっど"])
+        or bool(re.search(r"もす(?:[。！？!\?\s]|$)", clean_jp))
+    )
+    sw_rom_hit = bool(re.search(r"\b(?:chesto|gowasu|oddon|jaddo|mosu)\b", rom_lower))
+    if sw_jp_hit or sw_rom_hit:
         return "Rejestr gwarowy południowo-zachodni (fonetyczne ściągnięcia, twarda archaiczna artykulacja)"
 
     # 11. Rejestr gwarowy zachodni (-nen, -yaro, honma, akan, seyana, -dosu, oideyasu) — Standard 15.1 DOM-1: granice klauzuli/słowa
@@ -1796,11 +1813,17 @@ def detect_japanese_pragmatic_register(jp_text: str, en_text: str = "") -> Optio
         return "Rejestr gwarowy zachodni (zadziorna, błyskotliwa ekspresja potoczna)"
 
     # 12. Rejestr gwarowy północny prowincjonalny (-dabe, -daccha, ora, nda, -zura, nashite)
-    if any(k in clean_jp for k in ["だべ", "だっちゃ", "おら", "ずら", "なして"]) or any(k in rom_lower for k in ["-dabe", "-daccha", "dappe", "zura", "nashite"]):
+    north_jp_hit = (
+        any(k in clean_jp for k in ["だべ", "だっちゃ", "なして"])
+        or bool(re.search(r"(?:^|[\s、。！？!\?])おら(?:[はがもでの、。！？!\?\s]|$)", clean_jp))
+        or bool(re.search(r"ずら(?:[。！？!\?\s]|$)", clean_jp))
+    )
+    north_rom_hit = bool(re.search(r"(?:-(?:dabe|daccha|zura)\b|\b(?:dabe|daccha|dappe|ora|zura|nashite)\b)", rom_lower))
+    if north_jp_hit or north_rom_hit:
         return "Rejestr gwarowy północny prowincjonalny (ciepła, gawędziarska mowa prowincjonalna)"
 
     # 13. Rejestr szorstki półświatka (-jaken, -jakee, -noo, buchi, taigii)
-    if any(k in clean_jp for k in ["じゃけん", "じゃけえ", "たいぎい", "ぶち"]) or any(k in rom_lower for k in ["jaken", "jakee", "taigii", "buchi"]):
+    if any(k in clean_jp for k in ["じゃけん", "じゃけえ", "たいぎい", "ぶち"]) or bool(re.search(r"\b(?:jaken|jakee|taigii|buchi)\b", rom_lower)):
         return "Rejestr szorstki półświatka (bezkompromisowy żargon uliczny)"
 
     # 14. Rejestr gwarowy południowy (-to?, -bai, -tai, suitoo, batten) — Standard 15.1 DOM-1: granice słowa/klauzuli
@@ -2681,6 +2704,10 @@ def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
     # Standard 15.0 (U-5): Explicit informal regime tag overrides pan/pani heuristics
     if has_informal_regime:
         return f"na ty ({clean_addr_form})"
+
+    # Standard 15.1b (FIX-2): Mixed slash starting with explicit informal 'ty / ...' is flexible even under legacy [reżim: FORMALNY]
+    if re.match(r"^(?:na\s+|per\s+)?ty\s*/", quoted_form.strip(), re.IGNORECASE):
+        return None
 
     has_explicit_ty_quote = bool(
         re.match(r"^(?:na\s+|per\s+)?ty\b", quoted_form.strip(), re.IGNORECASE)
@@ -12626,6 +12653,24 @@ class MultimodalTranslator:
             score += 120
             critical_cot = True
             reasons.append("tv_register_drift:+120")
+            tv_dir_val = str(item.get("tv_directive") or "").strip()
+            tv_ctx_low = tv_meta_ctx.lower()
+            existing_notes_tv = str(item.get("notes") or "").strip()
+            if "dworski" in tv_ctx_low and "na ty" not in tv_ctx_low:
+                tv_lbl = tv_dir_val or "dworski"
+                note_tv = (
+                    f"[Korekta rejestru dworskiego T-V: wykryto potoczną formę 'ty' w relacji dworskiej ({tv_lbl}) "
+                    f"— zastąp ją formą dworską (tytuł dworski / pani + 3. os., bezokolicznik lub forma bezosobowa) "
+                    f"zamiast 'ty/cię/ci/-łaś/-łeś'!]"
+                )
+            else:
+                tv_lbl = tv_dir_val or "pan/pani"
+                note_tv = (
+                    f"[Korekta rejestru formalnego T-V: wykryto potoczną formę 'ty' w relacji formalnej ({tv_lbl}) "
+                    f"— zastąp ją formą 'pan/pani' + 3. os.!]"
+                )
+            if "Korekta rejestru " not in existing_notes_tv:
+                item["notes"] = f"{existing_notes_tv} {note_tv}".strip() if existing_notes_tv else note_tv
 
         # Standard 14.x-0n (RC-2): Mandatory F2 escalation for explicit verified 1P/2P gender contradictions
         has_verified_1p_mismatch = False

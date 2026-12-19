@@ -187,6 +187,31 @@ def _normalize_catchphrase_for_compare(text: str) -> str:
     return " ".join(t.lower().split()).strip()
 
 
+_FINITE_PL_VERB_RE = re.compile(
+    r"\b(?:"
+    r"jest|jesteś|jestem|jesteśmy|jesteście|są|"
+    r"był|była|było|byli|były|będę|będziesz|będzie|będziemy|będziecie|będą|"
+    r"mam|masz|ma|mamy|macie|mają|"
+    r"wiem|wiesz|wie|wiemy|wiecie|wiedzą|"
+    r"mogę|możesz|może|możemy|możecie|mogą|"
+    r"muszę|musisz|musi|musimy|musicie|muszą|"
+    r"chcę|chcesz|chce|chcemy|chcecie|chcą|"
+    r"trzeba|można|warto|"
+    r"[a-ząćęłńóśźż]{2,}(?:łem|łam|łeś|łaś|liśmy|łyśmy|liście|łyście|łby|łaby|łoby|liby|łyby|łbym|łabym|łbyś|łabyś|libyśmy|łybyśmy|libyście|łybyście)|"
+    r"[a-ząćęłńóśźż]{2,}(?:ałem|ałam|iłem|iłam|yłem|yłam|ował|owała|owało|owali|owały|ał|ała|ało|ali|ały|ił|iła|iło|ili|iły|ył|yła|yło|yli|yły|ął|ęła|ęło|ęli|ęły)|"
+    r"[a-ząćęłńóśźż]{2,}(?:ujesz|ujemy|ujecie|ują|uję|uje|iesz|isz|ysz|acie|ecie|icie|ycie|amy|emy|imy|ymy|ają|eją)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _has_finite_polish_verb(text: str) -> bool:
+    clean = re.sub(r"\{[^}]*\}", "", str(text or "")).strip()
+    if not clean:
+        return False
+    return bool(_FINITE_PL_VERB_RE.search(clean))
+
+
 def _guard_phase2_regressions(
     f1_pl: Union[str, List[Dict[str, Any]]],
     refined_pl: str = "",
@@ -233,6 +258,12 @@ def _guard_phase2_regressions(
                     or _extract_locked_catchphrase_from_notes(str(item.get("notes") or ""))
                     or locked_catchphrase
                 ),
+                duration_s=item.get("duration_s"),
+                calque_score=item.get("calque_score", 0.0),
+                is_blind_draft=item.get("is_blind_draft", False),
+                tv_directive=item.get("tv_directive"),
+                notes=item.get("notes"),
+                has_tv_register_drift=item.get("has_tv_register_drift", False),
                 **kwargs
             )
             item_out = dict(item)
@@ -274,6 +305,36 @@ def _guard_phase2_regressions(
                 return f1_pl
         except Exception:
             pass
+
+    # Standard 15.1b (FIX-2): Reject F2 regression introducing informal 'ty' drift under active formal/courtly T-V regime
+    _tv_guard_ctx = f"{kwargs.get('tv_directive') or ''} {kwargs.get('notes') or ''}".strip()
+    _f1_had_tv_drift = bool(kwargs.get("has_tv_register_drift", False))
+    if _tv_guard_ctx and f1_pl and refined_pl:
+        try:
+            from translator import _has_formal_tv_drift_in_pl as _det_tv_drift_ver
+            _f1_tv_bad = bool(_det_tv_drift_ver(f1_pl, _tv_guard_ctx))
+            _f1_had_tv_drift = _f1_had_tv_drift or _f1_tv_bad
+            if not _f1_tv_bad and _det_tv_drift_ver(refined_pl, _tv_guard_ctx):
+                return f1_pl
+        except Exception:
+            pass
+
+    # Standard 15.1b (FIX-1): Guard against F2 over-truncating sense & dropping finite verb when timing is comfortable
+    _dur_guard = kwargs.get("duration_s")
+    if _dur_guard is not None and f1_pl and refined_pl:
+        try:
+            _dur_f = float(_dur_guard)
+        except Exception:
+            _dur_f = 0.0
+        _calque_f = float(kwargs.get("calque_score", 0.0) or 0.0)
+        _is_blind_f = bool(kwargs.get("is_blind_draft", False))
+        if _dur_f >= 3.0 and _calque_f < 0.65 and not _is_blind_f and not _f1_had_tv_drift:
+            _f1_c = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", str(f1_pl)).replace(r"\N", " ").replace(r"\n", " ").replace("\n", " ")).strip()
+            _ref_c = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", str(refined_pl)).replace(r"\N", " ").replace(r"\n", " ").replace("\n", " ")).strip()
+            if 0 < len(_f1_c) <= 68 and (len(_f1_c) / _dur_f) <= 16.0:
+                if (len(_f1_c) - len(_ref_c)) / len(_f1_c) > 0.38:
+                    if _has_finite_polish_verb(_f1_c) and not _has_finite_polish_verb(_ref_c):
+                        return f1_pl
 
     # Normalize malformed ASS tags in refined text first
     refined_pl = normalize_ass_tags(refined_pl)
@@ -1035,7 +1096,7 @@ class DialogueVerifier:
                 directive_lines.append(f"    • Kondensacja: {item['condensation_directive'].strip()}")
             elif item.get('cps_warning'):
                 directive_lines.append(f"    • Tempo CPS: {item['cps_warning'].strip()}")
-            # Standard 15.1 (DOM-6c): Hard CPL <= 42 shortening directive for dialogue drafts
+            # Standard 15.1b (FIX-1): Emit BARIERA CPL only when total > 78 chars or an existing multi-line row > 42 chars
             if not item.get("is_sign") and not item_locked_cp:
                 _raw_pl_cpl = str(item.get("pl") or "")
                 if _raw_pl_cpl:
@@ -1043,10 +1104,15 @@ class DialogueVerifier:
                     _cpl_parts = [p.strip() for p in re.split(r"\\N|\\n|\n", _no_tags_cpl) if p.strip()]
                     _max_row_cpl = max((len(p) for p in _cpl_parts), default=0)
                     _tot_cpl = len(" ".join(_cpl_parts))
-                    if _tot_cpl > 80 or _max_row_cpl > 42:
+                    if _tot_cpl > 78:
                         directive_lines.append(
-                            f"    • BARIERA CPL (<= 42 zn./wiersz): Obecny szkic przekracza limit czytelności "
-                            f"(max {_max_row_cpl} zn./wiersz, łącznie {_tot_cpl} zn.) — skróć do <= 78 znaków (<= 39 zn./wiersz)!"
+                            f"    • BARIERA CPL (<= 42 zn./wiersz): Obecny szkic przekracza pojemność 2 wierszy "
+                            f"(łącznie {_tot_cpl} zn.) — skróć całość do <= 76 znaków (2 wiersze po <= 38 zn.) bez utraty kluczowego orzeczenia i sensu!"
+                        )
+                    elif len(_cpl_parts) >= 2 and _max_row_cpl > 42:
+                        directive_lines.append(
+                            f"    • BARIERA CPL (<= 42 zn./wiersz): Obecny szkic ma zbyt długi wiersz "
+                            f"(max {_max_row_cpl} zn./wiersz, łącznie {_tot_cpl} zn.) — przełam wiersze (\\N) tak, aby żaden wiersz nie przekraczał 40 znaków (skracaj tylko jeśli łączna długość przekracza 78 zn.)."
                         )
             if item.get('is_song'):
                 directive_lines.append("    • PIOSENKA: Wymóg rymu i metrum sylabicznego (Filar CXVIII - Barańczak)!")
@@ -1068,10 +1134,18 @@ class DialogueVerifier:
                 if _is_voc_confirmed
                 else " (hipoteza dyskursywna — zweryfikuj zgodność z wołaczem w kontekście sąsiednim oraz kadrem i audio przed zmianą formy F1)"
             )
+            _tv_dir_ctx = f"{item.get('tv_directive') or ''} {raw_notes_pre}".lower()
+            _is_formal_tv_active = bool(("pan/pani" in _tv_dir_ctx or "dworski" in _tv_dir_ctx) and "na ty" not in _tv_dir_ctx)
             if item.get('addressee') == 'kobieta':
-                directive_lines.append(f"    • {_addr_prefix}: kobieta (2. os. lp. żeńska: -łaś, jesteś pewna - Filar CLXIII){_addr_hyp_suffix}")
+                if _is_formal_tv_active:
+                    directive_lines.append(f"    • {_addr_prefix}: kobieta (forma formalna/dworska dla kobiety: pani / Wasza Wysokość + 3. os. żeńska — unikaj potocznego 'ty/-łaś'!){_addr_hyp_suffix}")
+                else:
+                    directive_lines.append(f"    • {_addr_prefix}: kobieta (2. os. lp. żeńska: -łaś, jesteś pewna - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'mężczyzna':
-                directive_lines.append(f"    • {_addr_prefix}: mężczyzna (2. os. lp. męska: -łeś, jesteś pewien - Filar CLXIII){_addr_hyp_suffix}")
+                if _is_formal_tv_active:
+                    directive_lines.append(f"    • {_addr_prefix}: mężczyzna (forma formalna/dworska dla mężczyzny: pan / Wasza Wysokość + 3. os. męska — unikaj potocznego 'ty/-łeś'!){_addr_hyp_suffix}")
+                else:
+                    directive_lines.append(f"    • {_addr_prefix}: mężczyzna (2. os. lp. męska: -łeś, jesteś pewien - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'kobieta_dual':
                 directive_lines.append(f"    • {_addr_prefix}: dwie kobiety (liczba podwójna niemęskoosobowa: obie byłyście - Filar CLXIII){_addr_hyp_suffix}")
             elif item.get('addressee') == 'mężczyzna_dual':
@@ -1428,7 +1502,12 @@ class DialogueVerifier:
                             prev_line_pl=prev_txt,
                             prev_line_en=prev_en,
                             locked_catchphrase=item_locked_cp_guard,
-                            is_internal_monologue=is_monologue_guard
+                            is_internal_monologue=is_monologue_guard,
+                            duration_s=orig_it.get("duration_s"),
+                            calque_score=orig_it.get("calque_score", 0.0),
+                            is_blind_draft=orig_it.get("is_blind_draft", False),
+                            tv_directive=orig_it.get("tv_directive"),
+                            notes=orig_it.get("notes"),
                         )
                         if guarded != r.refined_pl:
                             r.refined_pl = guarded
