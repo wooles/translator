@@ -1814,6 +1814,11 @@ def _fix_undecorated_male_names_impl(
                     continue
                 if re.search(rf"\b{re.escape(c_word)}\s+(?:of|the|in|for|from|at|on|de|von|van|di|da)\b", plain_scan, re.I):
                     continue
+                _m_next_tok = re.match(r"\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)", plain_scan[m_cand.end():])
+                if _m_next_tok:
+                    _next_l = _m_next_tok.group(1).lower()
+                    if _next_l in _EN_COLLECTIVE_OR_PLACE_NOUNS or (_next_l.endswith("land") and len(_next_l) > 6):
+                        continue
                 if not is_proper_noun_homonym(c_word) and not _is_ambiguous_or_female_for_male_declension(c_word, series_bible=series_bible):
                     names.append(c_word)
                     existing_name_forms.add(c_word.lower())
@@ -1865,6 +1870,12 @@ def _fix_undecorated_male_names_impl(
                 def _ins_repl(m, dn=decl_name, iform=ins_form, aform=acc_form):
                     prep = m.group(1)
                     matched_tok = m.group(2)
+                    # Standard 15.2 (DOM-C): Never inflect the first token of a foreign collective/place compound
+                    _m_follow = re.match(r"\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)", result[m.end():])
+                    if _m_follow:
+                        _fl = _m_follow.group(1).lower()
+                        if _fl in _EN_COLLECTIVE_OR_PLACE_NOUNS or (_fl.endswith("land") and len(_fl) > 6):
+                            return m.group(0)
                     prep_lower = prep.lower()
                     if prep_lower in ("z", "ze"):
                         start_pos = m.start()
@@ -3202,6 +3213,12 @@ def fix_undecorated_female_names(
                 def _ins_repl(m, n=decl_name, target_n=ins_f):
                     prep = m.group(1)
                     matched_tok = m.group(2)
+                    # Standard 15.2 (DOM-C): Never inflect the first token of a foreign collective/place compound
+                    _m_follow = re.match(r"\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)", result[m.end():])
+                    if _m_follow:
+                        _fl = _m_follow.group(1).lower()
+                        if _fl in _EN_COLLECTIVE_OR_PLACE_NOUNS or (_fl.endswith("land") and len(_fl) > 6):
+                            return m.group(0)
                     prep_lower = prep.lower()
                     if prep_lower in ("z", "ze"):
                         start_pos = m.start()

@@ -1828,6 +1828,7 @@ def _extract_sd_plural_pl_tokens(pl_clean: str) -> List[str]:
     tokens: List[str] = []
     if not pl_clean:
         return tokens
+    pl_clean = re.sub(r"\s+", " ", pl_clean.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")).strip()
     for pat in (
         scene_discourse.PL_PLURAL_PRONOUN_REGEX,
         scene_discourse.PL_PLURAL_PAST_VERB_REGEX,
@@ -2029,7 +2030,11 @@ class Probe8DiscourseAndExtraSmTracker:
             return
 
         self.sd_fp_checked_plain_you_pairs += 1
-        pl_clean = _HTML_TAG_RE.sub("", pl_no_tags).strip()
+        pl_clean = re.sub(
+            r"\s+",
+            " ",
+            _HTML_TAG_RE.sub("", pl_no_tags).replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " "),
+        ).strip()
         is_pl_plural = scene_discourse.detect_plural_addressee(pl_clean)
         if is_pl_plural:
             self.sd_fp_all_pl_plural_hits += 1

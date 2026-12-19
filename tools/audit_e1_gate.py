@@ -608,6 +608,12 @@ def _has_corrupted_double_backslash_n(
                 continue
             if episode_bare_cap_n_words and full_n_word in episode_bare_cap_n_words:
                 continue
+            # Standard 15.2 (DOM-E): Without le_entry evidence, flag mid-sentence \NN only when
+            # the tail after 'N' is a genuine Polish vowel-initial common stem (never names or valid N-words).
+            if not _PL_VOWEL_COMMON_STEM_RE.match(tail_word.lower()):
+                continue
+        elif not _PL_VOWEL_COMMON_STEM_RE.match(tail_word.lower()):
+            continue
         return True
     return False
 
@@ -1218,6 +1224,13 @@ _HONORIFIC_LEAK_RE = re.compile(
     r"(?:^|[\s„\"'(])([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}-(?:kun|chan|san|sama))\b",
     re.IGNORECASE,
 )
+_EN_DYAD_PLURAL_MARKER_RE = re.compile(
+    r"(?i:\byou\s+(?:guys|two|both|all(?!\s+right\b)|folks|people|kids|lot|three|four|girls|boys)\b)"
+    r"|(?i:\byou\s+and\s+)(?:(?i:him|her|them|my|your|his|our|the)\b|[A-Z][a-ząćęłńóśźż]+\b)"
+    r"|(?:(?i:\b(?:he|she|they))|\b[A-Z][a-ząćęłńóśźż]+)(?i:\s+and\s+you\b)"
+    r"|(?i:\b(?:the\s+two|both)\s+of\s+you\b)"
+)
+_ZWROT_QUOTED_RE = re.compile(r"Zwrot:\s*(?:'([^']+)'|\"([^\"]+)\")", re.IGNORECASE)
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 _POLISH_DIACRITIC_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
 _EN_WE_PRON_RE = re.compile(r"\b(?:we|we'd|we'll|we're|we've|our|us)\b", re.IGNORECASE)
@@ -1642,6 +1655,7 @@ def evaluate_episode_e1(
     raw_bible_relations: Dict[str, Any] = {}
     dramatic_sequences: List[Dict[str, Any]] = []
     locked_verbatim_catchphrases: set = set()
+    protected_honorific_phrases: set = set()
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
     cli_keep_honorifics: Optional[bool] = None
@@ -1732,10 +1746,27 @@ def evaluate_episode_e1(
             for cp_item in prof_p.get("character_catchphrases") or []:
                 if not isinstance(cp_item, dict):
                     continue
-                orig_p = _normalize_catchphrase_key(cp_item.get("original_phrase") or "")
-                canon_p = _normalize_catchphrase_key(cp_item.get("canonical_pl") or "")
+                orig_raw = str(cp_item.get("original_phrase") or "").strip()
+                canon_raw = str(cp_item.get("canonical_pl") or "").strip()
+                orig_p = _normalize_catchphrase_key(orig_raw)
+                canon_p = _normalize_catchphrase_key(canon_raw)
                 if orig_p and canon_p and orig_p == canon_p and len(orig_p) >= 5:
                     locked_verbatim_catchphrases.add(orig_p)
+                if len(orig_raw) >= 3:
+                    protected_honorific_phrases.add(orig_raw.lower())
+                if len(canon_raw) >= 3:
+                    protected_honorific_phrases.add(canon_raw.lower())
+        elif stage == "profile_prepass":
+            pp_prof = payload.get("profile") if isinstance(payload.get("profile"), dict) else payload
+            for cp_item in (pp_prof.get("character_catchphrases") or []) if isinstance(pp_prof, dict) else []:
+                if not isinstance(cp_item, dict):
+                    continue
+                orig_raw = str(cp_item.get("original_phrase") or "").strip()
+                canon_raw = str(cp_item.get("canonical_pl") or "").strip()
+                if len(orig_raw) >= 3:
+                    protected_honorific_phrases.add(orig_raw.lower())
+                if len(canon_raw) >= 3:
+                    protected_honorific_phrases.add(canon_raw.lower())
         elif stage == "metadata":
             _cs = str(payload.get("clean_slug") or payload.get("slug") or "").strip()
             if _cs and not meta_clean_slug:
@@ -2282,6 +2313,18 @@ def evaluate_episode_e1(
     informal_tv_senders: set = set()
     speakers_with_relations: set = set()
     for rel_key, rel_val in raw_bible_relations.items():
+        rel_txt_all = (
+            " ".join(str(v) for v in rel_val.values() if v)
+            if isinstance(rel_val, dict)
+            else str(rel_val or "")
+        )
+        for m_zw in _ZWROT_QUOTED_RE.finditer(rel_txt_all):
+            zw_raw = (m_zw.group(1) or m_zw.group(2) or "").strip()
+            zw_no_paren = re.sub(r"\([^)]*\)", "", zw_raw)
+            for alt_zw in re.split(r"[/,;]", zw_no_paren):
+                alt_clean = alt_zw.strip().lower()
+                if len(alt_clean) >= 3:
+                    protected_honorific_phrases.add(alt_clean)
         parts_rel = re.split(r"\s*(?:->|→)\s*", str(rel_key or ""), maxsplit=1)
         if len(parts_rel) != 2:
             continue
@@ -2876,6 +2919,8 @@ def evaluate_episode_e1(
                             _NON_VIRILE_2P_PL_VERB_RE.search(pl_clean_no_quotes)
                             and _PL_2P_NON_VIRILE_FEMALE_NOUN_RE.search(pl_clean_no_quotes)
                         )
+                        _en_dyad_clean = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
+                        _dyad_has_en_plural = bool(_EN_DYAD_PLURAL_MARKER_RE.search(_en_dyad_clean))
                         _dyad_flag = {
                             "code": "GENDER_2P_MISMATCH",
                             "line_id": lid,
@@ -2885,6 +2930,8 @@ def evaluate_episode_e1(
                         }
                         if _dyad_is_fem_noun_nv:
                             info_flags.append({**_dyad_flag, "downgraded_reason": "explicit_female_group_noun_2p_nv"})
+                        elif _dyad_has_en_plural:
+                            info_flags.append({**_dyad_flag, "downgraded_reason": "en_explicit_plural_or_dyad_marker"})
                         else:
                             amber_flags.append(_dyad_flag)
 
@@ -3327,11 +3374,21 @@ def evaluate_episode_e1(
                                 }
                             )
 
-            # Rule 3 (12.3.1a): HONORIFIC_LEAK (AMBER-SPOT) — active only when keep_honorifics is False
+            # Rule 3 (12.3.1a / 15.2 DOM-E): HONORIFIC_LEAK (AMBER-SPOT) — active only when keep_honorifics is False
             if cli_keep_honorifics is False:
                 hon_space = no_tags.replace(r"\N", " ").replace(r"\n", " ").replace(r"\h", " ")
-                m_hon = _HONORIFIC_LEAK_RE.search(hon_space)
-                if m_hon:
+                hon_space_low = hon_space.lower()
+                for m_hon in _HONORIFIC_LEAK_RE.finditer(hon_space):
+                    hon_tok_low = m_hon.group(1).strip().lower()
+                    if hon_tok_low in protected_honorific_phrases:
+                        continue
+                    if any(
+                        p_phr in hon_space_low
+                        and (hon_tok_low in p_phr or p_phr in hon_tok_low)
+                        for p_phr in protected_honorific_phrases
+                        if "-" in p_phr
+                    ):
+                        continue
                     amber_flags.append(
                         {
                             "code": "HONORIFIC_LEAK",
@@ -3341,6 +3398,7 @@ def evaluate_episode_e1(
                             "detail": f"Japanese honorific suffix '{m_hon.group(1)}' leaked with --no-honorifics in ASS#{ass_idx}.",
                         }
                     )
+                    break
 
             # Rule 4 (12.3.2 #9c): NUMBER_2P_MISMATCH (AMBER-SPOT)
             matched_2p_pl = _find_matched_2p_pl_token(pl_clean_no_quotes) if not is_curr_mono else None

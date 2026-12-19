@@ -787,11 +787,23 @@ def _guard_phase2_regressions(
     if has_f1_cond and not has_ref_cond:
         return f1_pl
 
-    # 19. KATEGORIA 19 (Standard 9.4, 2C.2, R3.3): Ochrona czasu przeszłego (past_to_present_tense_shift)
+    # 19. KATEGORIA 19 (Standard 9.4, 2C.2, R3.3) & Standard 15.2 (DOM-A): Ochrona czasu przeszłego (past_to_present_tense_shift)
     re_en_past = re.compile(r"\b(?:was|were|had|did|went|came|saw|felt|said|asked|took|made|got|knew|thought|could|would|wanted|[a-z]+ed)\b", re.IGNORECASE)
-    re_pl_past = re.compile(r"\b[a-ząćęłńóśźż]+(?:łem|łam|łeś|łaś|ł|ła|ło|liśmy|łyśmy|liście|łyście|li|ły)\b", re.IGNORECASE)
-    if source_en and re_en_past.search(source_en) and re_pl_past.search(f1_pl):
-        if not re_pl_past.search(refined_pl):
+    re_pl_past = re.compile(r"\b([a-ząćęłńóśźż]+)(łem|łam|łeś|łaś|ł|ła|ło|liśmy|łyśmy|liście|łyście|li|ły)\b", re.IGNORECASE)
+
+    def _has_real_pl_past(txt: str) -> bool:
+        masked_t = _blank_ass_tags_and_quotes(txt)
+        for m_p in re_pl_past.finditer(masked_t):
+            suf_p = m_p.group(2).lower()
+            if suf_p == "łem" and _is_excluded_1st_masc_match(masked_t, m_p):
+                continue
+            if suf_p == "łam" and _is_excluded_1st_fem_match(masked_t, m_p):
+                continue
+            return True
+        return False
+
+    if source_en and re_en_past.search(source_en) and _has_real_pl_past(f1_pl):
+        if not _has_real_pl_past(refined_pl):
             has_ital = (r"{\i1}" in refined_pl and r"{\i0}" in refined_pl)
             if has_ital and not f1_pl.startswith(r"{\i1}"):
                 return r"{\i1}" + f1_pl + (r"{\i0}" if not f1_pl.endswith(r"{\i0}") else "")
