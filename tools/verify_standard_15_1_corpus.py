@@ -104,6 +104,8 @@ def _is_voc_w_error_token(tok: str) -> bool:
     tl = tok.lower()
     if tl in {"śnie", "krwi", "łzach", "mgle", "mnie"}:
         return True
+    if tl.startswith("wh") and (len(tl) < 3 or tl[2] not in _NON_VOWELS):
+        return False
     return len(tl) >= 3 and tl[0] in ("w", "f") and tl[1] in _NON_VOWELS
 
 
@@ -113,7 +115,11 @@ def _is_voc_z_error_token(tok: str) -> bool:
     tl = tok.lower()
     if tl in {"sobą", "mną", "względu", "względem", "łzami", "dna"} or tl.startswith(("wszystki", "wzruszeni")):
         return True
-    for dg in ("sz", "cz", "rz"):
+    if tl.startswith("sci"):
+        return False
+    if tl.startswith("sch") and tok[0].isupper():
+        return False
+    for dg in ("sz", "cz", "rz", "sh", "zh"):
         if tl.startswith(dg):
             return len(tl) >= 4 and tl[2] in _NON_VOWELS
     return len(tl) >= 3 and tl[0] in ("s", "z", "ż", "ś", "ź") and tl[1] in _NON_VOWELS
@@ -587,19 +593,19 @@ def _audit_corpus_b(index_path: Path, extracted_dir: Path, limit_episodes: int =
                         if _is_voc_z_error_token(m.group(2)):
                             dom6["voc_z_before"] += 1
                     v1 = avt_linter.sanitize_polish_preposition_vocalization(txt)
+                    nt_after = _strip_tags_and_quotes(v1)
+                    for m in _VOC_W_CHECK_RE.finditer(nt_after):
+                        if _is_voc_w_error_token(m.group(2)):
+                            dom6["voc_w_after"] += 1
+                    for m in _VOC_Z_CHECK_RE.finditer(nt_after):
+                        if _is_voc_z_error_token(m.group(2)):
+                            dom6["voc_z_after"] += 1
                     if v1 != txt:
                         v2 = avt_linter.sanitize_polish_preposition_vocalization(v1)
                         if v1 != v2:
                             dom6["voc_idem_fail"] += 1
                             if len(dom6_samples["voc_idem_fail"]) < 5:
                                 dom6_samples["voc_idem_fail"].append(f"{v1[:60]} -> {v2[:60]}")
-                        nt_after = _strip_tags_and_quotes(v1)
-                        for m in _VOC_W_CHECK_RE.finditer(nt_after):
-                            if _is_voc_w_error_token(m.group(2)):
-                                dom6["voc_w_after"] += 1
-                        for m in _VOC_Z_CHECK_RE.finditer(nt_after):
-                            if _is_voc_z_error_token(m.group(2)):
-                                dom6["voc_z_after"] += 1
                         for sp_ph in _SAFE_Z_PHRASES + _SAFE_W_PHRASES:
                             if sp_ph.lower() in nt_orig.lower() and sp_ph.lower() not in nt_after.lower():
                                 dom6["safe_phrase_degradations"] += 1
