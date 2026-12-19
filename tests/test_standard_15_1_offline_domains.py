@@ -328,6 +328,10 @@ def test_15_1_dom6_vocalization_pipes_and_cpl42():
         # Untouched valid phrases, foreign digraphs (sh/zh/wh/sci/capitalized Sch) & tags & quotes & acronyms
         ("z szacunkiem, z czasem, z rzeką, z salonu, z zamku, w Warszawie, w WWE, w F1", "z szacunkiem, z czasem, z rzeką, z salonu, z zamku, w Warszawie, w WWE, w F1"),
         ("z show-biznesem, z shogi, z shogunem, z zhangiem, z sci-fi, z Schuberta, w whisky, w whiteboardzie", "z show-biznesem, z shogi, z shogunem, z zhangiem, z sci-fi, z Schuberta, w whisky, w whiteboardzie"),
+        ("z człowiekiem, z członkiem, z czterech, z czwartej", "z człowiekiem, z członkiem, z czterech, z czwartej"),
+        (r"Ogniu\Nw Mgle", r"Ogniu\Nwe Mgle"),
+        (r"Mówiłeś,\Nz wszystkich ludzi", r"Mówiłeś,\Nze wszystkich ludzi"),
+        ("z „czegoś” sprawę", "z „czegoś” sprawę"),
         ("z schodów, z schroniska", "ze schodów, ze schroniska"),
         (r"{\i1}z strachu{\i0} „w włoskiej”", r"{\i1}ze strachu{\i0} „w włoskiej”"),
         (r"{\p1}m 0 0 l 10 10 w wtorek{\p0}", r"{\p1}m 0 0 l 10 10 w wtorek{\p0}"),

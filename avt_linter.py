@@ -11740,7 +11740,7 @@ def sanitize_polish_preposition_vocalization(text: str) -> str:
         return text
     if re.search(r"\{[^}]*\\p[1-9]\d*", text):
         return text
-    if not re.search(r"\b[WwZz][ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", text):
+    if not re.search(r"(?:\b|(?<=\\[Nnh]))[WwZz][ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", text):
         return text
     plain_all = re.sub(r"\{[^}]*\}", "", text)
     plain_words = [w.lower() for w in re.findall(r"\b[a-zA-Z]+\b", plain_all)]
@@ -11770,9 +11770,11 @@ def sanitize_polish_preposition_vocalization(text: str) -> str:
             return False
         if tl.startswith("sch") and tok[0].isupper():
             return False
-        for dg in ("sz", "cz", "rz", "sh", "zh"):
+        for dg in ("sz", "rz"):
             if tl.startswith(dg):
                 return len(tl) >= 4 and tl[2] in _PWN_CONS
+        if tl.startswith(("cz", "sh", "zh")):
+            return False
         if len(tl) >= 3 and tl[0] in ("s", "z", "ż", "ś", "ź") and tl[1] in _PWN_CONS:
             return True
         return False

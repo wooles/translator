@@ -98,6 +98,14 @@ def _strip_tags_and_quotes(txt: str) -> str:
     )
 
 
+def _strip_tags_and_quotes_barrier(txt: str) -> str:
+    """Replaces ASS tags and quoted spans with a barrier sentinel so adjacency checks never fuse across them."""
+    return "".join(
+        "\x01" if (p and p[0] in ("{", "„", "\"", "«")) else p
+        for p in _QUOTE_OR_TAG_RE.split(str(txt or ""))
+    )
+
+
 def _is_voc_w_error_token(tok: str) -> bool:
     if tok.isupper():
         return False
@@ -119,9 +127,11 @@ def _is_voc_z_error_token(tok: str) -> bool:
         return False
     if tl.startswith("sch") and tok[0].isupper():
         return False
-    for dg in ("sz", "cz", "rz", "sh", "zh"):
+    for dg in ("sz", "rz"):
         if tl.startswith(dg):
             return len(tl) >= 4 and tl[2] in _NON_VOWELS
+    if tl.startswith(("cz", "sh", "zh")):
+        return False
     return len(tl) >= 3 and tl[0] in ("s", "z", "ż", "ś", "ź") and tl[1] in _NON_VOWELS
 
 
@@ -471,7 +481,7 @@ def _audit_corpus_a(corpus_dir: Path) -> Dict[str, Any]:
                     v2 = avt_linter.sanitize_polish_preposition_vocalization(v1)
                     if v1 != v2:
                         dom6["voc_idem_fail"] += 1
-                    nt_after = _strip_tags_and_quotes(v1)
+                    nt_after = _strip_tags_and_quotes_barrier(v1)
                     if not avt_formatter.is_ass_vector_drawing(v1):
                         for m in _VOC_W_CHECK_RE.finditer(nt_after):
                             if _is_voc_w_error_token(m.group(2)):
@@ -479,7 +489,7 @@ def _audit_corpus_a(corpus_dir: Path) -> Dict[str, Any]:
                         for m in _VOC_Z_CHECK_RE.finditer(nt_after):
                             if _is_voc_z_error_token(m.group(2)):
                                 dom6["voc_z_after"] += 1
-                    nt_before = _strip_tags_and_quotes(txt)
+                    nt_before = _strip_tags_and_quotes_barrier(txt)
                     if not avt_formatter.is_ass_vector_drawing(txt):
                         for m in _VOC_W_CHECK_RE.finditer(nt_before):
                             if _is_voc_w_error_token(m.group(2)):
@@ -585,15 +595,16 @@ def _audit_corpus_b(index_path: Path, extracted_dir: Path, limit_episodes: int =
             is_sign = bool(re.search(r"sign|title|caption|plansza|szyld", str(getattr(ev, "style", "") or ""), re.IGNORECASE))
             if not is_sign and not avt_formatter.is_ass_vector_drawing(txt) and not _is_degraded_en_skip(txt):
                 nt_orig = _strip_tags_and_quotes(txt)
-                if nt_orig and re.search(r"\b[WwZz][ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", nt_orig):
-                    for m in _VOC_W_CHECK_RE.finditer(nt_orig):
+                nt_orig_bar = _strip_tags_and_quotes_barrier(txt)
+                if nt_orig_bar and re.search(r"(?:\b|(?<=\\[Nnh]))[WwZz][ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", nt_orig_bar):
+                    for m in _VOC_W_CHECK_RE.finditer(nt_orig_bar):
                         if _is_voc_w_error_token(m.group(2)):
                             dom6["voc_w_before"] += 1
-                    for m in _VOC_Z_CHECK_RE.finditer(nt_orig):
+                    for m in _VOC_Z_CHECK_RE.finditer(nt_orig_bar):
                         if _is_voc_z_error_token(m.group(2)):
                             dom6["voc_z_before"] += 1
                     v1 = avt_linter.sanitize_polish_preposition_vocalization(txt)
-                    nt_after = _strip_tags_and_quotes(v1)
+                    nt_after = _strip_tags_and_quotes_barrier(v1)
                     for m in _VOC_W_CHECK_RE.finditer(nt_after):
                         if _is_voc_w_error_token(m.group(2)):
                             dom6["voc_w_after"] += 1
