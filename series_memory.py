@@ -4454,17 +4454,19 @@ def generate_polish_name_declension(
     if len(n) <= 1 or not any(c.isalpha() for c in n) or not is_valid_anthroponymic_phonotactics(n):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
-    # Standard 15.3 (DOM-2): Keep generic role labels and non-human creature tags indeclinable
-    # (runs before KNOWN_HEAD_NOUN_DECLENSIONS to prevent hybrids on ALL-CAPS/numbered creature labels).
-    if is_generic_actor_or_category(n) or (
-        is_nonhuman_speaker_label(n)
+    # Standard 15.3 (DOM-2): Keep ALL-CAPS/numbered generic role labels and non-human creature tags indeclinable
+    # before KNOWN_HEAD_NOUN_DECLENSIONS while leaving lowercase/Title-Case Polish head nouns
+    # and hyphenated numbered compounds (Standard 15.1 DOM-2) intact.
+    _is_hyphen_numbered = bool("-" in n and any(ch.isdigit() for ch in n))
+    _is_role_or_creature_tag = bool(
+        not _is_hyphen_numbered
         and (
             n.isupper()
             or any(ch.isdigit() for ch in n)
-            or bool(re.search(r"\s+(?:[A-Z]|\d+|kid|boy|girl|member)\s*$", n, re.IGNORECASE))
-            or len(n.split()) == 1
+            or re.search(r"\s+(?:[A-Z]|\d+|kid|boy|girl|member)\s*$", n, re.IGNORECASE)
         )
-    ):
+    )
+    if _is_role_or_creature_tag and (is_generic_actor_or_category(n) or is_nonhuman_speaker_label(n)):
         return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
     if n.lower() in KNOWN_HEAD_NOUN_DECLENSIONS:
@@ -4473,6 +4475,12 @@ def generate_polish_name_declension(
             c: (v.capitalize() if is_cap else v.lower())
             for c, v in KNOWN_HEAD_NOUN_DECLENSIONS[n.lower()].items()
         }
+
+    if not _is_hyphen_numbered and (
+        is_generic_actor_or_category(n)
+        or (is_nonhuman_speaker_label(n) and len(n.split()) == 1)
+    ):
+        return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
 
     # Ochrona przed podwójną deklinacją: formy odmienione oraz złożone deskrypcje (T(x) = x)
     if is_complex_description(n) or is_adjectival_oblique_token(n):

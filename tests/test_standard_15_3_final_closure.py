@@ -281,10 +281,15 @@ def test_15_3_dom4_post_f2_cpl_guard_and_k9_and_orphan_pull():
 
 
 @pytest.mark.unit
-def test_15_3_dom5_preserve_ampersand_in_actor_tags():
+def test_15_3_dom5_preserve_ampersand_in_ingress_and_respect_t7_export():
+    from metadata import normalize_actor_tag
+
+    norm_n, _ = normalize_actor_tag("LadyA & LadyB (F)")
+    assert norm_n == "LadyA & LadyB"
+    # T7 / R3.9 export sanitizer intentionally strips multi-voice separators before saving final .ass
     ev = pysubs2.SSAEvent(start=1000, end=3000, style="main", name="LadyA & LadyB", text="Let's go!")
     processed = split_oversized_ass_events([ev])
-    assert processed[0].name == "LadyA & LadyB"
+    assert processed[0].name == "LadyA LadyB"
 
 
 @pytest.mark.unit

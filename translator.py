@@ -953,7 +953,7 @@ def split_oversized_ass_events(events: List[pysubs2.SSAEvent]) -> List[pysubs2.S
             raw_n = ev.name.strip()
             from metadata import normalize_actor_tag
             clean_n, _ = normalize_actor_tag(raw_n)
-            clean_n = re.sub(r"\s+/\s+|[|]+", " ", clean_n).strip()
+            clean_n = re.sub(r"\s+/\s+|[|&+]+", " ", clean_n).strip()
             clean_n = re.sub(r"\s+", " ", clean_n).strip()
             ev.name = clean_n
 
@@ -10166,13 +10166,14 @@ class MultimodalTranslator:
                 is_fem_scene = self._is_female_only_scene(original_idx, active_seq=active_seq_f1, event=event)
                 _seq_has_male_f1 = False
                 if active_seq_f1 is not None:
+                    from series_memory import resolve_actor_gender as _rag_sc1
                     _seq_chars_chk1 = (
                         active_seq_f1.get("characters_present")
                         if isinstance(active_seq_f1, dict)
                         else getattr(active_seq_f1, "characters_present", None)
                     ) or []
                     for _sc_c1 in _seq_chars_chk1:
-                        _sc_g1 = resolve_actor_gender(str(_sc_c1), self.character_registry, getattr(self, "series_bible", None)) if _sc_c1 else None
+                        _sc_g1 = _rag_sc1(str(_sc_c1), self.character_registry, getattr(self, "series_bible", None)) if _sc_c1 else None
                         if _sc_g1 == "MALE":
                             _seq_has_male_f1 = True
                             break

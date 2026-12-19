@@ -3414,7 +3414,7 @@ def resolve_turn_addressee(
                             prev_is_question = "?" in (getattr(prev, "text", "") or "")
                             is_dyadic = (effective_part_count <= 2)
                             turn.target_speaker = prev.speaker
-                            if (not is_dyadic) and (prev_addressed_other or prev_is_question):
+                            if prev_addressed_other or ((not is_dyadic) and prev_is_question):
                                 turn.target_confidence = 0.75
                             else:
                                 turn.target_confidence = 0.95 if (is_dyadic and (is_ping_pong or gap_ms < 2500)) else 0.85
@@ -3475,7 +3475,10 @@ def resolve_turn_addressee(
                 is_direct_qa_link = (
                     turn_is_direct_question
                     and 0 <= forward_gap_ms <= 1800
-                    and not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries)
+                    and (
+                        forward_gap_ms <= 1000
+                        or not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries)
+                    )
                     and not next_voc
                 )
                 is_open_lookahead = (
@@ -3535,7 +3538,7 @@ def resolve_turn_addressee(
                     turn.target_gender = prev_g or getattr(previous_turn, "speaker_gender", None)
 
         # Standard 11.2.23 (DEF-02): Reset propagacji adresata na cięciu sceny lub długiej pauzie (>= 3500 ms)
-        if previous_turn is not None and not getattr(turn, "vocative_lock", False):
+        if previous_turn is not None and not getattr(turn, "vocative_lock", False) and not lookahead_resolved:
             if _is_scene_cut_or_long_gap(previous_turn.end, turn.start, scene_boundaries):
                 turn.target_speaker = "UNSPECIFIED"
                 turn.target_gender = "UNSPECIFIED"
@@ -4444,24 +4447,22 @@ class SceneDiscourseGraph:
                 telemetry["target_grammatical_gender"] = None
                 telemetry["target_p0_verified"] = False
 
-        # 4. Spójność sceny żeńskiej bez nadpisywania potwierdzonego mówcy/adresata/uczestnika męskiego (Operacja 2C.1 & Standard 15.3 DOM-1)
-        _has_male_in_scene_or_target = (
-            telemetry.get("grammatical_gender") == "MASCULINE"
-            or telemetry.get("speaker_gender") == "MALE"
-            or telemetry.get("target_gender") == "MASCULINE"
-            or telemetry.get("addressee_gender") == "MALE"
-            or bool(getattr(event, "scene_has_male_participant", False))
-            or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
+        # 4. Spójność sceny żeńskiej bez nadpisywania potwierdzonego uczestnika męskiego w grupie (Operacja 2C.1 & Standard 15.3 DOM-1)
+        _event_has_male_group = (
+            bool(getattr(event, "scene_has_male_participant", False))
+            or bool(telemetry.get("scene_has_male_participant", False))
+            or str(getattr(event, "plural_group_gender", "") or telemetry.get("plural_group_gender") or "").upper() == "VIRILE"
         )
-        if (scene_female_only or scene_female_only_val) and not _has_male_in_scene_or_target:
+        if (scene_female_only or scene_female_only_val) and not _event_has_male_group:
             telemetry["group_virility"] = "NON_VIRILE"
-            telemetry["we_virility"] = "NON_VIRILE"
+            if telemetry.get("grammatical_gender") == "MASCULINE" or telemetry.get("speaker_gender") == "MALE":
+                telemetry["we_virility"] = "VIRILE"
+            else:
+                telemetry["we_virility"] = "NON_VIRILE"
             telemetry["you_virility"] = "NON_VIRILE"
-        elif (scene_female_only or scene_female_only_val) and _has_male_in_scene_or_target:
+        elif (scene_female_only or scene_female_only_val) and _event_has_male_group:
             telemetry["group_virility"] = "VIRILE"
             telemetry["we_virility"] = "VIRILE"
-            if telemetry.get("target_gender") == "MASCULINE" or telemetry.get("addressee_gender") == "MALE":
-                telemetry["you_virility"] = "VIRILE"
 
         # Operacja 2B.3: Ochrona pojedynczej adresatki przed you_virility = VIRILE
         if telemetry.get("addressee_gender") == "FEMALE" or telemetry.get("target_gender") == "FEMININE":

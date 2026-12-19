@@ -1236,6 +1236,12 @@ _POLISH_DIACRITIC_RE = re.compile(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]")
 _EN_WE_PRON_RE = re.compile(r"\b(?:we|we'd|we'll|we're|we've|our|us)\b", re.IGNORECASE)
 
 
+_STAFF_CREDIT_LABEL_RE = re.compile(
+    r"(?:^|\\N|\n)\s*(?:FINAL\s+|ASSISTANT\s+|ENGLISH\s+)?(?:TRANSLATION|TIMING|EDITING|TYPESETTING|QUALITY\s+CONTROL|PROOFREAD(?:ING)?|ENCOD(?:E|ING)|KARAOKE|ADAPTATION|SCRIPT|LOCALIZATION)\s*:",
+    re.IGNORECASE,
+)
+
+
 def _is_credits_or_staff_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str, Any]]) -> bool:
     style_low = (getattr(ev, "style", "") or "").lower()
     if any(k in style_low for k in ("credit", "staff")):
@@ -1247,6 +1253,10 @@ def _is_credits_or_staff_event(ev: pysubs2.SSAEvent, le_entry: Optional[Dict[str
         le_actor_up = str(le_entry.get("actor") or "").strip().upper()
         le_src_low = str(le_entry.get("speaker_gender_source") or "").strip().lower()
         if le_actor_up in ("CREDITS", "STAFF", "STAFF_METADATA") or le_src_low == "staff_metadata":
+            return True
+    if ev_name_up in ("SIGN", "SIGNS", "TEXT", "TXT") or any(k in style_low for k in ("sign", "top", "title")):
+        txt_no_tags = _strip_ass_blocks(getattr(ev, "text", "") or "").strip()
+        if txt_no_tags and _STAFF_CREDIT_LABEL_RE.search(txt_no_tags):
             return True
     return False
 
@@ -3194,24 +3204,26 @@ def evaluate_episode_e1(
                                     pass
                             _downgrade_reason_u: Optional[str] = "nonhuman_deferred" if _is_nonhuman_u else None
                             if _downgrade_reason_u is None:
+                                _ev_start_20 = int(ev.start)
+                                _ev_end_20 = int(ev.end)
                                 _local_win_genders_20: set = set()
                                 _saw_other_spoken_20 = False
                                 for _dir_20 in (-1, 1):
                                     _rng_20 = range(lid - 1, -1, -1) if _dir_20 < 0 else range(lid + 1, len(pl_dialogues))
-                                    _edge_20 = ev_start_u if _dir_20 < 0 else ev_end_u
+                                    _edge_20 = _ev_start_20 if _dir_20 < 0 else _ev_end_20
                                     for _idx_20 in _rng_20:
                                         _ev_20 = pl_dialogues[_idx_20]
                                         _le_20 = _lookup_le_for_event(_idx_20, _ev_20)
                                         if _is_sign_or_song_event(_ev_20, _le_20) or _is_credits_or_staff_event(_ev_20, _le_20):
                                             continue
                                         if _dir_20 < 0:
-                                            if ev_start_u - int(_ev_20.end) > 20000:
+                                            if _ev_start_20 - int(_ev_20.end) > 20000:
                                                 break
                                             if _has_scene_boundary_between(int(_ev_20.end), _edge_20, scene_boundaries_ms):
                                                 break
                                             _edge_20 = min(_edge_20, int(_ev_20.start))
                                         else:
-                                            if int(_ev_20.start) - ev_end_u > 20000:
+                                            if int(_ev_20.start) - _ev_end_20 > 20000:
                                                 break
                                             if _has_scene_boundary_between(_edge_20, int(_ev_20.start), scene_boundaries_ms):
                                                 break
