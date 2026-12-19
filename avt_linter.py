@@ -11474,6 +11474,14 @@ class EpisodeQualityGate:
             if len(words) >= 4 and len(en_hits) >= 2 and not any(c in clean_no_tags for c in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"):
                 fixes.append(f"[Episode Quality Gate - Wykryto nieprzetłumaczony angielski] Linia #{i+1}: '{clean_no_tags[:35]}...'")
 
+        # Standard 15.1 (DOM-6a): PWN phonetic preposition vocalization (w->we, z->ze) BEFORE Step 7 line-wrapping,
+        # so wrapped lines after 'w'/'z' are already vocalized on Pass 1 (100% idempotent with Step 3/Step 7).
+        if not is_sign:
+            old_voc_t = ev.text
+            ev.text = sanitize_polish_preposition_vocalization(ev.text)
+            if ev.text != old_voc_t:
+                fixes.append(f"[Episode Quality Gate - Wokalizacja Przyimków PWN] {line_lbl}: znormalizowano wokalizację przyimka (w/we, z/ze)")
+
         # 7. STRICT AVT 2-LINE CEILING FOR DIALOGUE (Filar LVII / Netflix AVT: Maks. 2 wiersze)
         if not is_sign and r"\N" in ev.text:
             parts = [p for p in ev.text.split(r"\N") if p.strip()]
@@ -11508,13 +11516,6 @@ class EpisodeQualityGate:
             if "|" in ev.text and r"\N" in ev.text:
                 from avt_formatter import _strip_orphan_pipes_around_breaks
                 ev.text = _strip_orphan_pipes_around_breaks(ev.text, is_ass=True)
-
-        # Standard 15.1 (DOM-6a): PWN phonetic preposition vocalization (w->we, z->ze), 100% idempotent
-        if not is_sign:
-            old_voc_t = ev.text
-            ev.text = sanitize_polish_preposition_vocalization(ev.text)
-            if ev.text != old_voc_t:
-                fixes.append(f"[Episode Quality Gate - Wokalizacja Przyimków PWN] {line_lbl}: znormalizowano wokalizację przyimka (w/we, z/ze)")
 
         # 7c. STRICT AVT CPL & 2-LINE REBALANCING OVERFLOW PROTECTION (Belczyk & Netflix AVT + Standard 15.1 DOM-6c: CPL <= 42)
         if enforce_line_split and not is_sign:
@@ -11752,6 +11753,8 @@ def sanitize_polish_preposition_vocalization(text: str) -> str:
         tl = tok.lower()
         if tl in _PWN_W_CLOSED:
             return True
+        if tl.startswith("wh") and (len(tl) < 3 or tl[2] not in _PWN_CONS):
+            return False
         if len(tl) >= 3 and tl[0] in ("w", "f") and tl[1] in _PWN_CONS:
             return True
         return False
@@ -11762,7 +11765,12 @@ def sanitize_polish_preposition_vocalization(text: str) -> str:
         tl = tok.lower()
         if tl in _PWN_Z_CLOSED or tl.startswith(("wszystki", "wzruszeni")):
             return True
-        for dg in ("sz", "cz", "rz"):
+        # Foreign digraphs/clusters pronounced as single fricative/affricate or /s/ + vowel
+        if tl.startswith("sci"):
+            return False
+        if tl.startswith("sch") and tok[0].isupper():
+            return False
+        for dg in ("sz", "cz", "rz", "sh", "zh"):
             if tl.startswith(dg):
                 return len(tl) >= 4 and tl[2] in _PWN_CONS
         if len(tl) >= 3 and tl[0] in ("s", "z", "ż", "ś", "ź") and tl[1] in _PWN_CONS:

@@ -325,8 +325,10 @@ def test_15_1_dom6_vocalization_pipes_and_cpl42():
         ("w Francji, w flakonie, w śnie, w krwi, w łzach, w mgle, w mnie", "we Francji, we flakonie, we śnie, we krwi, we łzach, we mgle, we mnie"),
         ("z strachu, z szkoły, z świata, z śmiechem, z złości, z zmęczenia", "ze strachu, ze szkoły, ze świata, ze śmiechem, ze złości, ze zmęczenia"),
         ("z sobą, z mną, z wszystkimi, z względu, z względem, z wzruszeniem, z łzami, z dna", "ze sobą, ze mną, ze wszystkimi, ze względu, ze względem, ze wzruszeniem, ze łzami, ze dna"),
-        # Untouched valid phrases & tags & quotes & acronyms
+        # Untouched valid phrases, foreign digraphs (sh/zh/wh/sci/capitalized Sch) & tags & quotes & acronyms
         ("z szacunkiem, z czasem, z rzeką, z salonu, z zamku, w Warszawie, w WWE, w F1", "z szacunkiem, z czasem, z rzeką, z salonu, z zamku, w Warszawie, w WWE, w F1"),
+        ("z show-biznesem, z shogi, z shogunem, z zhangiem, z sci-fi, z Schuberta, w whisky, w whiteboardzie", "z show-biznesem, z shogi, z shogunem, z zhangiem, z sci-fi, z Schuberta, w whisky, w whiteboardzie"),
+        ("z schodów, z schroniska", "ze schodów, ze schroniska"),
         (r"{\i1}z strachu{\i0} „w włoskiej”", r"{\i1}ze strachu{\i0} „w włoskiej”"),
         (r"{\p1}m 0 0 l 10 10 w wtorek{\p0}", r"{\p1}m 0 0 l 10 10 w wtorek{\p0}"),
     ]
@@ -334,6 +336,27 @@ def test_15_1_dom6_vocalization_pipes_and_cpl42():
         out = sanitize_polish_preposition_vocalization(src)
         assert out == exp, f"{src!r} -> {out!r} != {exp!r}"
         assert sanitize_polish_preposition_vocalization(out) == out
+
+    # Phase 7 ordering: DOM-6a runs BEFORE Step 7 line-wrapping so vocalization fires on Pass 1 (not deferred to Pass 2)
+    import pysubs2
+    from avt_linter import EpisodeQualityGate
+    gate = EpisodeQualityGate()
+    long_line = (
+        r"Reporter z tygodnika ogłosił wiadomość o nowej premierze\N"
+        r"w wielkiej sali koncertowej miasta. Gość nie był związany z wszystkimi\N"
+        r"wydarzeniami ani z show-biznesem, po czym zniknął."
+    )
+    ev1 = pysubs2.SSAEvent(start=0, end=4000, style="Main", name="", text=long_line)
+    fixes1 = []
+    gate._run_phase_7_hygiene(ev1, 0, fixes1, is_sign=False, enforce_line_split=False, report_cps_fixes=False, text_before=long_line, strict_positive_domain=True)
+    assert any("Wokalizacja Przyimków PWN" in fx for fx in fixes1)
+    assert "ze wszystkimi" in ev1.text
+    assert "ze show-biznesem" not in ev1.text
+    assert "z show-biznesem" in ev1.text or r"z\Nshow-biznesem" in ev1.text
+    ev2 = pysubs2.SSAEvent(start=0, end=4000, style="Main", name="", text=ev1.text)
+    fixes2 = []
+    gate._run_phase_7_hygiene(ev2, 0, fixes2, is_sign=False, enforce_line_split=False, report_cps_fixes=False, text_before=ev1.text, strict_positive_domain=True)
+    assert not any("Wokalizacja Przyimków PWN" in fx for fx in fixes2)
 
     # Orphan pipe removal on sign split (including 3-chunk idempotence & tag-bridged pipes)
     s_out = split_subtitle_syntactically(r"{\an8}Długi tytuł rozdziału pierwszego | Część druga", max_line_len=38, is_ass=True, is_sign=True)
