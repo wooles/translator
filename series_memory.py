@@ -131,7 +131,156 @@ TECHNICAL_NON_PERSON_ACTOR_LABELS: frozenset = frozenset({
     "opening", "ending", "karaoke", "romaji", "song", "songs", "typeset",
     "typesetting", "onscreen", "on screen", "next episode", "preview",
     "eyecatch", "disclaimer", "telop", "subtitle", "subtitles",
+    "name", "speaker", "actor", "character", "voice", "unknown", "default",
+    "comment", "note", "notes", "op", "ed", "dialogue",
 })
+
+
+_GENERIC_CHAR_DESCS: frozenset = frozenset({
+    "", "postać", "postac", "kobieta (postać)", "kobieta (postac)",
+    "mężczyzna (postać)", "mezczyzna (postac)", "kobieta", "mężczyzna", "mezczyzna", "nieznana",
+})
+
+_UNTRANSLATED_EN_TITLE_GLOSS_RE = re.compile(r"^(?:Lady|Sir|Miss|Mr\.?|Mrs\.?)\s+[A-ZĄĆĘŁŃÓŚŹŻ]", re.IGNORECASE)
+
+_ENGLISH_ROLE_HEAD_WORDS: frozenset = frozenset({
+    "first", "second", "third", "fourth", "fifth", "young", "old", "little", "big",
+    "great", "grand", "black", "white", "red", "blue", "dark", "imperial", "royal",
+    "chief", "captain", "general", "commander", "lady", "lord", "master", "consort",
+    "concubine", "maid", "servant", "guard", "soldier", "man", "woman", "boy", "girl",
+    "prince", "princess", "king", "queen", "emperor", "empress", "duke", "minister",
+    "elder", "junior", "senior", "student", "teacher", "doctor", "nurse", "boss",
+})
+
+
+def _is_degraded_p0_typo_duplicate(
+    cand_name: str,
+    cand_val: Any,
+    chars_map: Dict[str, Any],
+) -> bool:
+    """
+    Standard 15.1b (FIX-4, Z1-pure): Returns True when cand_name is a 1-edit typo duplicate
+    of a strictly stronger verified P0 entry in chars_map — even if cand_name carries a legacy 'P0' tag.
+    """
+    if not cand_name or "->" in str(cand_name) or not isinstance(chars_map, dict):
+        return False
+    m = find_unique_p0_typo_match(cand_name, chars_map)
+    if m is None:
+        # Also catch 1-edit first-letter substitution for len >= 6 ONLY when cand is unverified or degraded ALL-CAPS 1-word
+        c_raw = re.sub(r"\s*\([^)]*\)", "", str(cand_name)).strip()
+        c_low = c_raw.lower()
+        if len(c_low) >= 6:
+            cands = []
+            for k, v in chars_map.items():
+                if k == cand_name or "->" in str(k) or not isinstance(v, dict):
+                    continue
+                if not v.get("has_verified_gender") or str(v.get("priority") or "").upper() != "P0":
+                    continue
+                k_forms = [str(k).strip()] + [str(a).strip() for a in (v.get("aliases") or []) if str(a).strip()]
+                for kf in k_forms:
+                    kf_l = kf.lower()
+                    if len(kf_l) == len(c_low) and kf_l[0] != c_low[0] and kf_l[1:] == c_low[1:]:
+                        cands.append((k, v))
+                        break
+            if len(cands) == 1:
+                m = cands[0]
+    if m is None:
+        return False
+    canon_key, canon_val = m
+    if canon_key == cand_name or not isinstance(canon_val, dict):
+        return False
+    if not isinstance(cand_val, dict):
+        return True
+    has_v = bool(cand_val.get("has_verified_gender"))
+    prio = str(cand_val.get("priority") or "").strip().upper()
+    if not has_v:
+        return True
+    if prio != "P0":
+        return True
+    # Legacy P0-flagged degraded duplicate: 1-word ALL-CAPS, <= 1 alias, generic description,
+    # while canonical target is multi-word Title Case OR richer aliases/description.
+    c_clean = re.sub(r"\s*\([^)]*\)", "", str(cand_name)).strip()
+    y_clean = re.sub(r"\s*\([^)]*\)", "", str(canon_key)).strip()
+    c_aliases = [a for a in (cand_val.get("aliases") or []) if str(a).strip()]
+    y_aliases = [a for a in (canon_val.get("aliases") or []) if str(a).strip()]
+    c_desc = str(cand_val.get("description") or "").strip().lower()
+    y_desc = str(canon_val.get("description") or "").strip().lower()
+    if (
+        len(c_clean.split()) == 1
+        and c_clean.isupper()
+        and len(c_aliases) <= 1
+        and c_desc in _GENERIC_CHAR_DESCS
+        and (
+            (len(y_clean.split()) >= 2 and not y_clean.isupper())
+            or len(y_aliases) > len(c_aliases) + 1
+            or (y_desc not in _GENERIC_CHAR_DESCS and len(y_desc) > len(c_desc) + 5)
+        )
+    ):
+        return True
+    return False
+
+
+def _is_two_word_ea_surname_given(w1: str, w2: str) -> bool:
+    """
+    Standard 15.1b (FIX-4 / FIX-7b, Z1-pure): Shared detector for two-word East Asian
+    'Surname Given' names (used by both female B0 and male B1 declension paths and RAM declension audit).
+    """
+    w1_l, w2_l = w1.lower(), w2.lower()
+    if not (
+        w1.isalpha()
+        and w2.isalpha()
+        and len(w1) <= 5
+        and len(w2) >= 2
+        and w1_l not in KNOWN_HEAD_NOUNS
+        and w1_l not in KNOWN_HEAD_NOUN_DECLENSIONS
+        and not is_polish_adjective(w1)
+        and not is_polish_adjective(w2)
+    ):
+        return False
+    num_prefixes = {"dwóch", "trzech", "czterech", "pięciu", "sześciu", "siedmiu", "ośmiu", "dziewięciu", "dziesięciu", "dwunastu", "wielu"}
+    if w1_l in num_prefixes:
+        return False
+    ea_vowel_tails = ("ia", "ua", "ao", "ou", "iu", "ei", "ai", "ui", "ue", "i", "u", "o", "e", "a")
+    vowel_groups_w1 = len(re.findall(r"[aeiouy]+", w1_l))
+    is_ea = (
+        (any(w1_l.endswith(t) for t in ea_vowel_tails) and not (len(w1_l) >= 3 and w1_l.endswith(("ta", "to", "ro", "ko", "no"))))
+        or (w1_l.endswith(("n", "ng")) and vowel_groups_w1 == 1 and len(w1_l) <= 5)
+    )
+    if w1_l in {
+        "jan", "ben", "dan", "don", "jon", "ken", "ron", "sam", "tom", "ren", "zen",
+        "jin", "shin", "ryan", "sean", "finn", "glen", "stan", "leon", "ivan", "alan",
+        "joe", "leo", "luka", "luca", "noah", "theo", "nico", "otto", "hugo", "enzo",
+        "kyle", "jake", "mike", "luke", "rain", "rein", "ana", "anna", "ema", "emma",
+        "eva", "ewa", "ida", "mia", "nia", "sara", "lisa", "lena", "nina", "tina",
+        "gina", "mina", "rina", "yuna", "hana", "kana", "lana", "dana", "cara", "lara",
+        "mara", "tara", "zara", "clara", "elena", "irena", "maria", "julia", "lucia",
+        "sofia", "alice", "elise", "grace", "chloe", "marie", "emily", "laura", "nora",
+        "rosa", "olga", "vera", "zoe", "aria", "anya", "elle", "elle", "risa", "misa",
+        "kura", "sena", "rena", "yuki", "aki", "ami", "aya", "ema", "mei", "rei", "saki",
+        "lila", "mila", "lola", "ella", "fiona", "alexa",
+    }:
+        return False
+    return is_ea
+
+
+def _is_degraded_declension_entry(name: str, decl_val: Dict[str, Any]) -> bool:
+    """Standard 15.1b (FIX-4): Detects degraded legacy Bible declensions requiring RAM regeneration."""
+    if not name or not isinstance(decl_val, dict):
+        return False
+    cases = [str(decl_val.get(c) or "") for c in ("M", "D", "C", "B", "N", "Ms", "W")]
+    hybrid_re = re.compile(r"[A-ZĄĆĘŁŃÓŚŹŻ]{2,}[a-ząćęłńóśźż]+")
+    if not hybrid_re.search(name) and any(hybrid_re.search(v) for v in cases):
+        return True
+    parts = name.strip().split()
+    if len(parts) == 2 and _is_two_word_ea_surname_given(parts[0], parts[1]):
+        w1_l = parts[0].lower()
+        if any(len(v.split()) == 2 and v.split()[0].lower() != w1_l for v in cases):
+            return True
+    if len(parts) >= 2 and parts[0].lower() in _ENGLISH_ROLE_HEAD_WORDS:
+        w1_l = parts[0].lower()
+        if any(len(v.split()) >= 2 and v.split()[0].lower() != w1_l and v.split()[0].lower().startswith(w1_l) for v in cases):
+            return True
+    return False
 
 
 def damerau_levenshtein_distance(a: str, b: str, max_dist: int = 2) -> int:
@@ -3184,6 +3333,23 @@ def is_polish_adjective(word: str) -> bool:
         }:
             return False
 
+    # Standard 15.1b (FIX-7b): Tighten capitalized foreign suffixes (-rna, -ista/-ysta, short 5-letter -aski/-eski/-iski/-oski/-uski)
+    if raw[0].isupper() and not _has_pl_diacritic:
+        if w.endswith("rna") and w not in {
+            "pokorna", "wierna", "pozorna", "górna", "pancerna", "obszerna",
+            "bierna", "barwna", "marna", "durna", "mizerna", "parna", "gwarna", "cerna",
+        }:
+            return False
+        if w.endswith(("ista", "ysta")) and w not in {
+            "czysta", "mglista", "soczysta", "falista", "górzysta", "srebrzysta",
+            "złocista", "kamienista", "płomienista", "przejrzysta", "puszysta",
+            "wieczysta", "oczywista", "wyrazista", "uroczysta", "kolczysta",
+            "barwista", "kwiecista", "krwista", "parzysta",
+        }:
+            return False
+        if len(w) <= 5 and w.endswith(("aski", "eski", "iski", "oski", "uski")) and w not in {"boski", "ruski"}:
+            return False
+
     # Polish adjective and adjectival participle endings (must have a non-empty stem before the suffix)
     ADJ_ENDINGS = (
         "ski", "ska", "skie", "cki", "cka", "ckie", "dzki", "dzka", "dzkie",
@@ -4208,12 +4374,20 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
                 for case in ["M", "D", "C", "B", "N", "Ms", "W"]
             }
 
-        # B0. Check for Bipartite Female Name (Operacja H3, Standard 9.10.1)
-        # e.g. [Imię 1] [Nazwisko 1] -> [Imię 1] [Nazwisko 1]; [Imię 2] [Nazwisko 2] -> [Imię 2 D] [Nazwisko 2]; [Imię 3] [Nazwisko 3] -> [Imię 3 D] [Nazwisko 3 D]
+        # B0. Check for Bipartite Female Name (Operacja H3, Standard 9.10.1 + Standard 15.1b FIX-7b)
         if len(words) == 2 and is_female:
             w1, w2 = words[0], words[1]
             w1_l = w1.lower()
             if w1_l not in KNOWN_HEAD_NOUNS and w1_l not in KNOWN_HEAD_NOUN_DECLENSIONS and w1_l not in NUMERAL_PREFIXES:
+                if _is_two_word_ea_surname_given(w1, w2):
+                    d1 = {c: w1 for c in ("M", "D", "C", "B", "N", "Ms", "W")}
+                    if len(w2) <= 2 and w2.lower().endswith("a"):
+                        d2 = {c: w2 for c in ("M", "D", "C", "B", "N", "Ms", "W")}
+                    elif w2.endswith(("a", "A")) and w2.lower() not in INDECLINABLE_FRENCH_TOPONYMS:
+                        d2 = generate_polish_name_declension(w2, "FEMALE")
+                    else:
+                        d2 = {c: w2 for c in ("M", "D", "C", "B", "N", "Ms", "W")}
+                    return {c: f"{d1[c]} {d2[c]}" for c in ("M", "D", "C", "B", "N", "Ms", "W")}
                 if w1.endswith(("a", "A")):
                     d1 = generate_polish_name_declension(w1, "FEMALE")
                 else:
@@ -4226,38 +4400,20 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
 
                 return {c: f"{d1[c]} {d2[c]}" for c in ("M", "D", "C", "B", "N", "Ms", "W")}
 
-        # B1. Standard 15.1 (DOM-2): Two-word East Asian 'Surname Given' names (short monosyllabic/vowel-final family name)
+        # B1. Standard 15.1 (DOM-2) / 15.1b (FIX-7b): Two-word East Asian 'Surname Given' names
         # Decline ONLY w2 (given name), keeping w1 (surname) uninflected across all 7 cases.
+        # Keep short <= 2-letter trailing tokens ending in -a uninflected (avoid '*Yy', '*Ny').
         if len(words) == 2 and not is_female:
             w1, w2 = words[0], words[1]
-            w1_l, w2_l = w1.lower(), w2.lower()
-            if (
-                w1.isalpha()
-                and w2.isalpha()
-                and len(w1) <= 5
-                and len(w2) >= 2
-                and w1_l not in KNOWN_HEAD_NOUNS
-                and w1_l not in KNOWN_HEAD_NOUN_DECLENSIONS
-                and w1_l not in NUMERAL_PREFIXES
-                and not is_polish_adjective(w1)
-                and not is_polish_adjective(w2)
-            ):
-                ea_vowel_tails = ("ia", "ua", "ao", "ou", "iu", "ei", "ai", "ui", "ue", "i", "u", "o", "e", "a")
-                vowel_groups_w1 = len(re.findall(r"[aeiouy]+", w1_l))
-                is_ea_surname = (
-                    (any(w1_l.endswith(t) for t in ea_vowel_tails) and not (len(w1_l) >= 3 and w1_l.endswith(("ta", "to", "ro", "ko", "no"))))
-                    or (w1_l.endswith(("n", "ng")) and vowel_groups_w1 == 1 and len(w1_l) <= 5)
-                )
-                # Guard common Polish/European 1-syllable consonant/vowel first names
-                if w1_l in {"jan", "ben", "dan", "don", "jon", "ken", "ron", "sam", "tom", "ren", "zen", "jin", "shin", "ryan", "sean", "finn", "glen", "stan", "leon", "ivan", "alan", "joe", "leo", "luka", "luca", "noah", "theo", "nico", "otto", "hugo", "enzo", "kyle", "jake", "mike", "luke", "rain", "rein"}:
-                    is_ea_surname = False
-                if is_ea_surname:
-                    d2 = generate_polish_name_declension(w2, gender if gender != "UNKNOWN" else "MALE")
-                    if d2 and d2.get("M"):
-                        return {
-                            case: f"{w1} {d2.get(case, w2)}"
-                            for case in ("M", "D", "C", "B", "N", "Ms", "W")
-                        }
+            if _is_two_word_ea_surname_given(w1, w2):
+                if len(w2) <= 2 and w2.lower().endswith("a"):
+                    return {case: f"{w1} {w2}" for case in ("M", "D", "C", "B", "N", "Ms", "W")}
+                d2 = generate_polish_name_declension(w2, gender if gender != "UNKNOWN" else "MALE")
+                if d2 and d2.get("M"):
+                    return {
+                        case: f"{w1} {d2.get(case, w2)}"
+                        for case in ("M", "D", "C", "B", "N", "Ms", "W")
+                    }
 
         # B2. Check for 2-word compound with genitive modifier (Operacja 2C.9, T4.12)
         # compound titular syntagma with genitive attribute
@@ -7747,15 +7903,13 @@ class SeriesBible:
                     if "entity_categories" in self.data and c_name in self.data["entity_categories"]:
                         del self.data["entity_categories"][c_name]
 
-            # Standard 15.0b-2 (RC-OFF-8b): Purge unverified 1-edit typo duplicates of P0 characters in RAM
+            # Standard 15.0b-2 / 15.1b (FIX-4): Purge unverified or degraded legacy-P0 1-edit typo duplicates in RAM
             chars_snapshot_rc8 = self.data.get("characters", {})
             for c_name in list(chars_snapshot_rc8.keys()):
                 if "->" in c_name:
                     continue
                 c_val = chars_snapshot_rc8.get(c_name)
-                if isinstance(c_val, dict) and (c_val.get("has_verified_gender") or str(c_val.get("priority") or "").upper() == "P0"):
-                    continue
-                if find_unique_p0_typo_match(c_name, chars_snapshot_rc8) is not None:
+                if _is_degraded_p0_typo_duplicate(str(c_name), c_val, chars_snapshot_rc8):
                     del self.data["characters"][c_name]
                     if "declensions" in self.data and c_name in self.data["declensions"]:
                         del self.data["declensions"][c_name]
@@ -9460,8 +9614,8 @@ class SeriesBible:
             self._reconcile_registry_gender_in_memory()
             self._sanitize_entity_categories_in_memory()
             self._enrich_declensions_from_profile()
-            # Standard 15.1 (DOM-7b): Final hermetic sweep removing any non-persons or 1-edit P0 typo duplicates
-            # that survived or were reconstructed during in-memory normalization/reconciliation.
+            # Standard 15.1 (DOM-7b) / 15.1b (FIX-4): Final hermetic sweep removing any non-persons,
+            # degraded legacy-P0 1-edit typo duplicates, degraded legacy declensions, and untranslated EN title locks in RAM.
             final_chars = self.data.get("characters", {})
             if isinstance(final_chars, dict):
                 for fk in list(final_chars.keys()):
@@ -9475,14 +9629,48 @@ class SeriesBible:
                             del self.data["entity_categories"][fk]
                         continue
                     fv = final_chars.get(fk)
-                    if isinstance(fv, dict) and (fv.get("has_verified_gender") or str(fv.get("priority") or "").upper() == "P0"):
-                        continue
-                    if find_unique_p0_typo_match(str(fk), final_chars) is not None:
+                    if _is_degraded_p0_typo_duplicate(str(fk), fv, final_chars):
                         del final_chars[fk]
                         if isinstance(self.data.get("declensions"), dict) and fk in self.data["declensions"]:
                             del self.data["declensions"][fk]
                         if isinstance(self.data.get("entity_categories"), dict) and fk in self.data["entity_categories"]:
                             del self.data["entity_categories"][fk]
+
+            # Standard 15.1b (FIX-4): Regenerate degraded legacy declensions in RAM (0 B on disk)
+            decl_dict_fix4 = self.data.get("declensions", {})
+            if isinstance(decl_dict_fix4, dict):
+                for d_key in list(decl_dict_fix4.keys()):
+                    d_val = decl_dict_fix4.get(d_key)
+                    if not isinstance(d_val, dict):
+                        continue
+                    if _is_degraded_declension_entry(str(d_key), d_val):
+                        c_rec_d = final_chars.get(d_key) if isinstance(final_chars, dict) else None
+                        d_gen = (
+                            str(c_rec_d.get("gender") or "")
+                            if isinstance(c_rec_d, dict) and c_rec_d.get("gender")
+                            else str(d_val.get("gender") or "UNKNOWN")
+                        ).upper()
+                        if d_gen not in ("MALE", "FEMALE", "NEUTER"):
+                            d_gen = "UNKNOWN"
+                        fresh_d = generate_polish_name_declension(str(d_key), d_gen)
+                        if fresh_d and fresh_d.get("M"):
+                            if d_gen in ("MALE", "FEMALE"):
+                                fresh_d["gender"] = d_gen
+                            decl_dict_fix4[d_key] = fresh_d
+
+            # Standard 15.1b (FIX-4): Drop untranslated English title locks (EN == PL case-insensitively) in RAM
+            for _gk in ("locked_glossary", "glossary"):
+                _gd = self.data.get(_gk)
+                if isinstance(_gd, dict):
+                    for _ek in list(_gd.keys()):
+                        _ev = _gd.get(_ek)
+                        if (
+                            isinstance(_ek, str)
+                            and isinstance(_ev, str)
+                            and _UNTRANSLATED_EN_TITLE_GLOSS_RE.match(_ek.strip())
+                            and _ek.strip().lower() == _ev.strip().lower()
+                        ):
+                            del _gd[_ek]
             # Koncowa sanityzacja aliasow i przebudowa indeksu O(1) w RAM po wszystkich korektach
             self._sanitize_aliases_in_ram()
             self._rebuild_actor_aliases_index()
