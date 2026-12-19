@@ -692,6 +692,7 @@ _INFLECTED_JP_HONORIFIC_RE = re.compile(
     r"(?<!-)\b([A-ZĄĆĘŁŃÓŚŹŻ][A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]{1,})-"
     r"(?i:(senpai|kun|chan|san|sama|sensei|dono|tan|taso|pyon|cchi|chi))"
     r"(?i:(owi|iem|em|ie|a|u|y|ę|ą|e))?\b"
+    r"(?:(?!-)|(?=-(?i:senpai|kun|chan|san|sama|sensei|dono|tan|taso|pyon|cchi|chi)(?i:owi|iem|em|ie|a|u|y|ę|ą|e)?\b))"
 )
 
 # Standard B2-7 (Z1-pure): Historical Polish steppe ruler title '-chan' (Khan) and non-honorific '-chi'
@@ -6654,7 +6655,7 @@ def clean_orphaned_dialogue_dashes(text: str) -> str:
     # 2. In-line dual speaker turn (e.g. "Gratulacje... - Rozpacz po przegranej...")
     if r"\N" not in clean_body and r"\n" not in clean_body and "\n" not in clean_body:
         dual_turn_match = re.match(
-            r"^[-–—]?\s*(.+?(?:[.!?…]+|\]|\))\s*)[-–—]\s*((?:\{[^}]*\})*\s*[-–—]?\s*[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż…\[].+)$",
+            r"^(?:[-–—]+\s*)*(.+?(?:[.!?…]+|\]|\))\s*)[-–—]\s*((?:\{[^}]*\})*\s*[-–—]?\s*[A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż…\[].+)$",
             clean_body.strip(),
             re.DOTALL,
         )

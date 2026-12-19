@@ -226,10 +226,47 @@ def _is_degraded_p0_typo_duplicate(
     return False
 
 
+_EA_SHORT_SYLLABLE_W1: frozenset[str] = frozenset({
+    "dan", "han", "ren", "jin", "shin", "zen", "ken", "jun",
+    "lin", "min", "ran", "sen", "yan", "yun",
+})
+_EA_W2_TAIL_RE = re.compile(
+    r"(?:ai|ei|ui|ao|ou|iu|ia|ua|ue|ng|an|en|in|un|yi|yu|qi|xi|zhi|chi|shi)$",
+    re.IGNORECASE,
+)
+_EA_WESTERN_CLUSTER_RE = re.compile(
+    r"(?:[qvx]|th|sh(?!i)|ch(?!i)|ll|tt|ck|st|rd|rk|rn|rt|nt|nd)",
+    re.IGNORECASE,
+)
+_CN_TWO_SYLLABLE_E_TAIL_RE = re.compile(
+    r"(?:de|ge|ke|he|le|me|ne|se|te|ze|ye)$",
+    re.IGNORECASE,
+)
+_EN_COLLECTIVE_OR_PLACE_NOUNS: frozenset[str] = frozenset({
+    "band", "club", "team", "squad", "crew", "guild", "order", "legion", "corps",
+    "wonderland", "land", "world", "city", "town", "street", "road", "park",
+    "school", "academy", "palace", "hall", "temple", "shop", "cafe", "house",
+    "station", "studio", "project", "group", "party", "clan",
+})
+_EN_FOREIGN_COMPOUND_HEADS: frozenset[str] = _EN_COLLECTIVE_OR_PLACE_NOUNS | frozenset({"lupus"})
+
+
+def _is_chinese_two_syllable_e_given(w2: str) -> bool:
+    """Detect two-syllable pinyin-like given names ending in pronounced -e (left indeclinable)."""
+    w2_l = (w2 or "").lower()
+    if not w2_l.isalpha() or not (4 <= len(w2_l) <= 8):
+        return False
+    if not _CN_TWO_SYLLABLE_E_TAIL_RE.search(w2_l):
+        return False
+    if _EA_WESTERN_CLUSTER_RE.search(w2_l) or "ph" in w2_l:
+        return False
+    return len(re.findall(r"[aeiouy]+", w2_l)) == 2
+
+
 def _is_two_word_ea_surname_given(w1: str, w2: str) -> bool:
     """
-    Standard 15.1b (FIX-4 / FIX-7b, Z1-pure): Shared detector for two-word East Asian
-    'Surname Given' names (used by both female B0 and male B1 declension paths and RAM declension audit).
+    Standard 15.1b (FIX-4 / FIX-7b) & Standard 15.2 (DOM-C, Z1-pure): Shared detector for two-word
+    East Asian 'Surname Given' names (used by both female B0 and male B1 declension paths and RAM audit).
     """
     w1_l, w2_l = w1.lower(), w2.lower()
     if not (
@@ -246,6 +283,13 @@ def _is_two_word_ea_surname_given(w1: str, w2: str) -> bool:
     num_prefixes = {"dwóch", "trzech", "czterech", "pięciu", "sześciu", "siedmiu", "ośmiu", "dziewięciu", "dziesięciu", "dwunastu", "wielu"}
     if w1_l in num_prefixes:
         return False
+    if (
+        w1_l in _EA_SHORT_SYLLABLE_W1
+        and len(w2_l) <= 7
+        and _EA_W2_TAIL_RE.search(w2_l)
+        and not _EA_WESTERN_CLUSTER_RE.search(w2_l)
+    ):
+        return True
     ea_vowel_tails = ("ia", "ua", "ao", "ou", "iu", "ei", "ai", "ui", "ue", "i", "u", "o", "e", "a")
     vowel_groups_w1 = len(re.findall(r"[aeiouy]+", w1_l))
     is_ea = (
@@ -1663,7 +1707,11 @@ def _is_ambiguous_or_female_for_male_declension(name: str, series_bible: Optiona
         return True
     if is_inherently_female_name(base, series_bible=series_bible):
         return True
+    if low in _EN_COLLECTIVE_OR_PLACE_NOUNS:
+        return True
     if low.endswith(("ine", "ette", "elle", "ille", "otte", "nne", "enne", "inne", "mme")):
+        return True
+    if low.endswith(("th", "et", "ett", "id", "is", "el")):
         return True
     if low.endswith(("e", "i", "o", "u")):
         return True
@@ -3825,8 +3873,15 @@ _RE_TOPONYMIC_PREP_GOV = re.compile(rf"\b({_PREP_PAT})\s+({_HEAD_PAT})\b(\s+[A-Z
 # 'za Zakon', 'w plac zabaw') and must never be overwritten.
 _DUAL_CASE_TOPONYM_PREPS = frozenset({
     "w", "we", "o", "po", "za", "pod", "pode", "nad", "nade", "przed", "przede",
-    "między", "pomiędzy",
+    "między", "pomiędzy", "poza",
 })
+_GORA_QUANTIFIER_NEXT_RE = re.compile(
+    r"^(?:\d+|jeden|jedna|jedno|dwa|dwie|dwóch|trzy|trzech|cztery|czterech|pięć|pięciu|"
+    r"sześć|sześciu|siedem|siedmiu|osiem|ośmiu|dziewięć|dziewięciu|dziesięć|dziesięciu|"
+    r"kilka|kilku|parę|paru|pół|tydzień|tygodni[aęu]?|miesiąc[aeu]?|rok|lata?|dzień|dni|"
+    r"godzin[aęy]?|minut[aęy]?|sekund[aęy]?)\b",
+    re.IGNORECASE,
+)
 # Head nouns that also serve as foreign geographic/toponymic prefixes ('Port Artur', 'Las Vegas', 'Loch Ness')
 _FOREIGN_TOPONYM_HEAD_HOMOGRAPHS = frozenset({
     "port", "las", "loch", "ocean", "bastion", "legion", "senat",
@@ -3849,7 +3904,7 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
     if not text:
         return ""
 
-    def _repl_toponym_prep(m):
+    def _repl_toponym_prep(m, seg_src: str = ""):
         prep = m.group(1)
         head = m.group(2)
         rest = m.group(3)
@@ -3861,7 +3916,15 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
         if not d:
             return m.group(0)
 
-        # B2-5 #1: Dual-case prepositions (w/we/o/po/za/pod/nad/przed/między):
+        next_tok = rest.strip()
+        # Standard 15.2 (DOM-C): Protect interrogative/exclamatory 'co to za <M.>' / 'cóż to za <M.>'
+        if prep_l == "za" and seg_src and re.search(r"\b(?:co|cóż)\s+to\s+$", seg_src[:m.start()], re.IGNORECASE):
+            return m.group(0)
+        # Standard 15.2 (DOM-C): Protect quantitative adverb before numeral or time unit
+        if head_l == "góra" and next_tok and _GORA_QUANTIFIER_NEXT_RE.match(next_tok):
+            return m.group(0)
+
+        # B2-5 #1: Dual-case prepositions (w/we/o/po/za/pod/nad/przed/między/poza):
         # mutate ONLY feminine -a nouns where Accusative (B) != Nominative (M).
         if prep_l in _DUAL_CASE_TOPONYM_PREPS:
             b_form = (d.get("B") or "").lower()
@@ -3869,8 +3932,7 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
             if not (head_l.endswith("a") and b_form and b_form != m_form):
                 return m.group(0)
 
-        # B2-5 #3: Foreign two-word proper name guard (Port Artur, Las Vegas, Loch Ness)
-        next_tok = rest.strip()
+        # B2-5 #3: Foreign two-word proper name guard
         if (
             head[0].isupper()
             and head_l in _FOREIGN_TOPONYM_HEAD_HOMOGRAPHS
@@ -3893,13 +3955,13 @@ def sanitize_toponymic_preposition_governance(text: str) -> str:
         else:
             case = "D"
         decl_raw = d.get(case, head)
-        # B2-5 #2: Never lowercase invariable heads (Imperium -> Imperium, Sanktuarium -> Sanktuarium)
+        # B2-5 #2: Never lowercase invariable heads
         if not decl_raw or decl_raw.lower() == head_l:
             return m.group(0)
         decl_head = decl_raw.lower()
         return f"{prep} {decl_head}{rest}"
 
-    return _apply_outside_ass_tags(text, lambda seg: _RE_TOPONYMIC_PREP_GOV.sub(_repl_toponym_prep, seg))
+    return _apply_outside_ass_tags(text, lambda seg: _RE_TOPONYMIC_PREP_GOV.sub(lambda m, s=seg: _repl_toponym_prep(m, s), seg))
 
 
 # Standard B1-2 (Z1-pure SSOT): Unified Polish non-verb noun/adverb inventories on -łem and -cie
@@ -4266,7 +4328,11 @@ def infer_relation_addressee_gender_from_description(desc_val: str) -> Optional[
     return gender_inf
 
 
-def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[str, str]:
+def generate_polish_name_declension(
+    name: str,
+    gender: str = "UNKNOWN",
+    has_verified_gender: bool = False,
+) -> Dict[str, str]:
     """
     Generates 7 grammatical cases for Japanese / foreign anime character names
     following standard Polish literary AVT phonological rules.
@@ -4290,7 +4356,7 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         main_part = m_trailing_paren.group(1).strip()
         paren_suffix = m_trailing_paren.group(2).strip()
         if main_part:
-            decl_main = generate_polish_name_declension(main_part, gender=gender)
+            decl_main = generate_polish_name_declension(main_part, gender=gender, has_verified_gender=has_verified_gender)
             if decl_main and decl_main.get("M"):
                 return {
                     case: f"{decl_main.get(case, main_part)} {paren_suffix}"
@@ -4426,9 +4492,13 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
         if len(words) == 2 and not is_female:
             w1, w2 = words[0], words[1]
             if _is_two_word_ea_surname_given(w1, w2):
-                if len(w2) <= 2 and w2.lower().endswith("a"):
+                if (len(w2) <= 2 and w2.lower().endswith("a")) or _is_chinese_two_syllable_e_given(w2):
                     return {case: f"{w1} {w2}" for case in ("M", "D", "C", "B", "N", "Ms", "W")}
-                d2 = generate_polish_name_declension(w2, gender if gender != "UNKNOWN" else "MALE")
+                d2 = generate_polish_name_declension(
+                    w2,
+                    gender if gender != "UNKNOWN" else "MALE",
+                    has_verified_gender=has_verified_gender,
+                )
                 if d2 and d2.get("M"):
                     return {
                         case: f"{w1} {d2.get(case, w2)}"
@@ -4491,7 +4561,7 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
             if w.lower().endswith(("ów", "ow", "om", "ami", "ach")):
                 return {"M": w, "D": w, "C": w, "B": w, "N": w, "Ms": w, "W": w}
-            return generate_polish_name_declension(w, gender)
+            return generate_polish_name_declension(w, gender, has_verified_gender=has_verified_gender)
         sub_decls = [_decline_sub_word(w) for w in words]
         if all(sub_decls):
             raw_multi = {
@@ -4708,7 +4778,7 @@ def generate_polish_name_declension(name: str, gender: str = "UNKNOWN") -> Dict[
 
     # 2a. Male foreign names ending in silent -e with apostrophe declension
     if not is_female and n.endswith("e") and len(n) >= 3 and n[-2].lower() in "bcdfghjklmnpqrstvwxz":
-        if g == "UNKNOWN" and not is_male and n.lower().endswith(("tte", "ette", "otte", "elle", "ille", "nne", "enne", "inne", "mme")):
+        if not (is_male and has_verified_gender) and n.lower().endswith(("tte", "ette", "otte", "elle", "ille", "nne", "enne", "inne", "mme")):
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
         if is_japanese_cv_mora_e_name(n) or n.lower() in JAPANESE_VOWEL_E_NAMES:
             return {"M": n, "D": n, "C": n, "B": n, "N": n, "Ms": n, "W": n}
@@ -5113,8 +5183,8 @@ TYPO_NORMALIZATIONS = [
     (r"(^|[^\w]|\\[Nnh])([Nn])a\s+codzień\b", r"\g<1>\g<2>a co dzień"),
     (r"(^|[^\w]|\\[Nnh])([Cc])onajmniej\b", r"\g<1>\g<2>o najmniej"),
     (r"(^|[^\w]|\\[Nnh])([Nn])arazie\b", r"\g<1>\g<2>a razie"),
-    (r"(^|[^\w]|\\[Nnh])([Zz])\s+przed\b", r"\g<1>sprzed"),
-    (r"(^|[^\w]|\\[Nnh])([Zz])\s+poza\b", r"\g<1>spoza"),
+    (r"(^|[^\w]|\\[Nnh])([Zz])\s+przed\b", lambda m: m.group(1) + ("Sprzed" if m.group(2).isupper() else "sprzed")),
+    (r"(^|[^\w]|\\[Nnh])([Zz])\s+poza\b", lambda m: m.group(1) + ("Spoza" if m.group(2).isupper() else "spoza")),
     # Chained bracket sanitization (Filar IV / LX / XCVIII)
     (r"\s*\]\s*\[\s*", r"\\N"),
     # Deformed adjective comparatives / superlatives (e.g. 'najdobrejsze' -> 'najlepsze')
@@ -5128,7 +5198,7 @@ TYPO_NORMALIZATIONS = [
     (r"(^|[^\w]|\\[Nnh])spowrotem\b", r"\g<1>z powrotem"),
     (r"(^|[^\w]|\\[Nnh])Spowrotem\b", r"\g<1>Z powrotem"),
     (r"(^|[^\w]|\\[Nnh])([Dd])latego\s+bo\b", r"\g<1>\g<2>latego że"),
-    (r"(^|[^\w]|\\[Nnh])([Oo])d\s+nienacka\b", r"\g<1>znienacka"),
+    (r"(^|[^\w]|\\[Nnh])([Oo])d\s+nienacka\b", lambda m: m.group(1) + ("Znienacka" if m.group(2).isupper() else "znienacka")),
     (r"\b((?:[A-Za-ząćęłńóśźż0-9]+\s+)?(?:raz|razy|kroć|dni|lat|godzin|minut|sekund|miesięcy|tygodni|kolejek|prób|zwycięstw|porażek))\s+pod\s+rząd\b", r"\1 z rzędu"),
     (r"\b([Dd]wa|[Tt]rzy|[Cc]ztery|[Pp]ięć|[Ss]ześć|[Ss]iedem|[Oo]siem|[Dd]ziewięć|[Dd]ziesiąt|[Kk]ilka|[Pp]arę|[Ww]iele|[Kk]olejn[a-ząćęłńóśźż]*)\s+([a-ząćęłńóśźż]+)\s+pod\s+rząd\b", r"\1 \2 z rzędu"),
     # Absolute pleonasms (Filar IV / Belczyk / PWN)
@@ -5419,6 +5489,12 @@ def _get_dynamic_canon_compound_oblique_corrections() -> List[Tuple[str, str]]:
             t0_m, t1_m = tokens[0], tokens[1]
             if _is_genitive_or_common_second_token(t0_m, t1_m):
                 continue
+            if (
+                t1_m.lower() in _EN_FOREIGN_COMPOUND_HEADS
+                or t0_m.lower() in _EN_FOREIGN_COMPOUND_HEADS
+                or (t1_m.lower().endswith("land") and len(t1_m) > 6)
+            ):
+                continue
             gen = "FEMALE" if (t0_m.endswith("a") and t1_m.endswith("a") and not t0_m.lower().endswith(("o", "e"))) else "MALE"
             d = generate_polish_name_declension(v, gen)
             if d and "M" in d and "D" in d and "N" in d and "C" in d and "B" in d and "Ms" in d:
@@ -5649,7 +5725,6 @@ def sanitize_sensory_pleonasm(text: str) -> str:
     res = text
     PLEONASMS = [
         (r"\b(pada|padał|padający|leje|lał)\s+deszcz\s+na\s+zewnątrz\b", r"\1 deszcz"),
-        (r"\bna\s+zewnątrz\s+pada\s+deszcz\b", "na zewnątrz leje"),
         (r"\b(spadać|spada|spadają|spadł|spadła|spadło|spadli|spadły|spadłem|spadłam|spadłeś|spadłaś)\s+w\s+dół\b", r"\1"),
         (r"\b(cofać|cofa|cofają|cofnął|cofnęła|cofnęło|cofnęli|cofnęły|cofam|cofasz|cofamy|cofacie)\s+się\s+w\s+tył\b", r"\1 się"),
         (r"\b(wspinać|wspina|wspinają|wspiął|wspięła|wspięło|wspinam|wspinasz|wspinamy)\s+się\s+do\s+góry\b", r"\1 się"),
