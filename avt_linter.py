@@ -7710,9 +7710,14 @@ class EpisodeQualityGate:
             has_dial_toks_curr = bool(re.search(r"\b(ja|ty|mnie|mi|cię|ciebie|tobie|nas|wam|was|jestem|jesteś|nie|to|co|jak|dlaczego|[A-Za-ząćęłńóśźż]+(?:łem|łam|łeś|łaś|ł|ła|my|cie))\b", re.sub(r"\{[^\}]*\}", "", ev.text), re.IGNORECASE))
             ev_name_lower = str(ev_name_raw).lower()
             ev_is_sub = bool(re.search(r"\bsubtitles?\b", ev_style_lower))
+            try:
+                from scene_discourse import is_sign_or_title_item as _sd_is_sign_or_title
+            except Exception:
+                _sd_is_sign_or_title = lambda _obj: False
             is_explicit_sign = bool(
-                re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", ev_style_lower)
-                or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", ev_name_lower)
+                _sd_is_sign_or_title(ev)
+                or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen|eptitle|titlecard|eyecatch|sfx|fx|credits|staff|banner|overlay|telop|onscreen)\b", ev_style_lower)
+                or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen|eptitle|titlecard|eyecatch|sfx|fx|credits|staff|banner|overlay|telop|onscreen)\b", ev_name_lower)
                 or ev_style_lower.startswith("caption")
             )
             is_bracket_title = bool(re.match(r"^\s*(?:\{[^}]*\}\s*)*\[\s*[A-ZĄĆĘŁŃÓŚŹŻ0-9]", ev.text))
@@ -7743,8 +7748,9 @@ class EpisodeQualityGate:
                 cand_name_lower = str(cand_spk_raw).lower()
                 cand_is_sub = bool(re.search(r"\bsubtitles?\b", cand_style_lower))
                 cand_is_explicit_sign = bool(
-                    re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", cand_style_lower)
-                    or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen)\b", cand_name_lower)
+                    _sd_is_sign_or_title(cand)
+                    or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen|eptitle|titlecard|eyecatch|sfx|fx|credits|staff|banner|overlay|telop|onscreen)\b", cand_style_lower)
+                    or re.search(r"\b(sign|signs|title|titles|caption|captions|typeset|typesetting|op|ed|poster|card|text|txt|board|screen|eptitle|titlecard|eyecatch|sfx|fx|credits|staff|banner|overlay|telop|onscreen)\b", cand_name_lower)
                     or cand_style_lower.startswith("caption")
                 )
                 cand_is_bracket = bool(re.match(r"^\s*(?:\{[^}]*\}\s*)*\[\s*[A-ZĄĆĘŁŃÓŚŹŻ0-9]", cand.text or ""))

@@ -2656,6 +2656,8 @@ _SIGN_ACTOR_LABELS_EXACT: frozenset[str] = frozenset({
     "sign", "signs", "title", "titles", "szyld", "szyldy", "card",
     "napis", "napisy", "text", "txt", "caption", "captions",
     "typeset", "typesetting", "board", "screen", "poster",
+    "eptitle", "titlecard", "eyecatch", "sfx", "fx",
+    "credits", "staff", "banner", "overlay", "telop", "onscreen",
 })
 
 
@@ -3212,15 +3214,10 @@ def resolve_turn_addressee(
             turn.addressee_number = first_st.addressee_number
         return turn
 
-    # Hotfix 11.1.5 (P2-1 / E-05a) & Standard 15.2 (DOM-A): Izolacja napisów ekranowych i etykiet technicznych
+    # Hotfix 11.1.5 (P2-1 / E-05a) & Standard 15.2 (DOM-A) & 15.3 (DOM-3): Zunifikowana izolacja napisów ekranowych
     is_sign_turn = (
-        getattr(turn, "is_sign", False)
-        or str(getattr(turn, "speaker", "")).strip().lower() in _SIGN_ACTOR_LABELS_EXACT
-        or any(
-            getattr(ev, "is_sign", False)
-            or str(getattr(ev, "name", "")).strip().lower() in _SIGN_ACTOR_LABELS_EXACT
-            for ev in getattr(turn, "events", [])
-        )
+        is_sign_or_title_item(turn)
+        or any(is_sign_or_title_item(ev) for ev in getattr(turn, "events", []))
     )
     if is_sign_turn:
         turn.target_speaker = None
@@ -3377,9 +3374,48 @@ def resolve_turn_addressee(
                         if gap_ms < 3500:
                             # Styk Delta_t < 3.5 s: dziedzicz z poprzedniego mówcy głośnego
                             part_count = len(getattr(turn, "scene_participants", []) or [])
-                            is_dyadic = (part_count <= 2)
+                            effective_part_count = part_count
+                            if effective_part_count == 0:
+                                _seen_spks: List[str] = []
+                                _curr_spk = getattr(turn, "speaker", "") or ""
+                                if _curr_spk and not is_discourse_ignorable(turn) and not is_sign_or_title_item(turn):
+                                    _seen_spks.append(_curr_spk)
+                                for _pt in reversed(history):
+                                    if not _pt or is_discourse_ignorable(_pt) or is_internal_monologue(_pt) or is_sign_or_title_item(_pt):
+                                        continue
+                                    if is_narrative_style(getattr(_pt, "style", "")) != is_narrative_style(getattr(turn, "style", "")):
+                                        break
+                                    if turn.start - _pt.end > 15000 or _is_scene_cut_or_long_gap(_pt.end, turn.start, scene_boundaries):
+                                        break
+                                    _ps = getattr(_pt, "speaker", "") or ""
+                                    if _ps and not is_discourse_ignorable(_ps) and not any(_is_same_character(_ps, x, series_bible=series_bible) for x in _seen_spks):
+                                        _seen_spks.append(_ps)
+                                if (
+                                    next_turn is not None
+                                    and not is_discourse_ignorable(next_turn)
+                                    and not is_internal_monologue(next_turn)
+                                    and not is_sign_or_title_item(next_turn)
+                                    and is_narrative_style(getattr(next_turn, "style", "")) == is_narrative_style(getattr(turn, "style", ""))
+                                    and (next_turn.start - turn.end) <= 15000
+                                    and not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries)
+                                ):
+                                    _ns = getattr(next_turn, "speaker", "") or ""
+                                    if _ns and not is_discourse_ignorable(_ns) and not any(_is_same_character(_ns, x, series_bible=series_bible) for x in _seen_spks):
+                                        _seen_spks.append(_ns)
+                                effective_part_count = len(_seen_spks)
+                            prev_target = getattr(prev, "target_speaker", None)
+                            prev_voc, _ = _detect_turn_vocative(prev, series_bible=series_bible)
+                            prev_addressed_other = bool(
+                                (prev_target and prev_target != "UNSPECIFIED" and not _is_same_character(prev_target, turn.speaker, series_bible=series_bible))
+                                or (prev_voc and not _is_same_character(prev_voc, turn.speaker, series_bible=series_bible))
+                            )
+                            prev_is_question = "?" in (getattr(prev, "text", "") or "")
+                            is_dyadic = (effective_part_count <= 2)
                             turn.target_speaker = prev.speaker
-                            turn.target_confidence = 0.95 if (is_dyadic and (is_ping_pong or gap_ms < 2500)) else 0.85
+                            if (not is_dyadic) and (prev_addressed_other or prev_is_question):
+                                turn.target_confidence = 0.75
+                            else:
+                                turn.target_confidence = 0.95 if (is_dyadic and (is_ping_pong or gap_ms < 2500)) else 0.85
                             _, prev_g, _ = _resolve_character_canonical_and_gender(
                                 prev.speaker, series_bible=series_bible, context_item=prev
                             )
@@ -3403,9 +3439,15 @@ def resolve_turn_addressee(
                         else:
                             break
 
-        # Krok 3: Forward Lookahead (< 2.0 s przy pytaniu 2. os. ?)
+        # Krok 3: Forward Lookahead (< 2.0 s przy pytaniu 2. os. ? oraz standardowy lookahead bez poprzedniego mówcy)
         lookahead_resolved = False
-        if not lookback_resolved and turn_has_2nd and turn.target_gender is None:
+        if (
+            not lookback_resolved
+            and turn_has_2nd
+            and turn.target_gender is None
+            and turn.target_speaker in (None, "", "UNSPECIFIED")
+            and not getattr(turn, "vocative_lock", False)
+        ):
             no_prior_speaker = (
                 previous_turn is None
                 or not previous_turn.speaker
@@ -3414,9 +3456,9 @@ def resolve_turn_addressee(
                 or is_discourse_ignorable(previous_turn.speaker)
                 or (turn.start - previous_turn.end > max_exchange_gap_ms)
             )
+            turn_is_direct_question = "?" in (getattr(turn, "text", "") or "")
             if (
-                no_prior_speaker
-                and next_turn is not None
+                next_turn is not None
                 and next_turn.speaker
                 and not _is_same_character(next_turn.speaker, turn.speaker, series_bible=series_bible)
                 and not is_discourse_ignorable(next_turn)
@@ -3428,7 +3470,18 @@ def resolve_turn_addressee(
             ):
                 forward_gap_ms = next_turn.start - turn.end
                 next_voc, _ = _detect_turn_vocative(next_turn, series_bible=series_bible)
-                if 0 <= forward_gap_ms <= 3500 and not next_voc:
+                is_direct_qa_link = (
+                    turn_is_direct_question
+                    and 0 <= forward_gap_ms <= 1800
+                    and not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries)
+                    and not next_voc
+                )
+                is_open_lookahead = (
+                    no_prior_speaker
+                    and 0 <= forward_gap_ms <= 3500
+                    and not next_voc
+                )
+                if is_direct_qa_link or is_open_lookahead:
                     if not (_is_mob_or_crowd_speaker(turn.speaker) and not _is_mob_or_crowd_speaker(next_turn.speaker)):
                         resp_speaker = next_turn.speaker
                         _, resp_gender, _ = _resolve_character_canonical_and_gender(
@@ -3444,7 +3497,7 @@ def resolve_turn_addressee(
                         if norm_resp_g or resp_speaker:
                             turn.target_speaker = resp_speaker
                             turn.target_gender = norm_resp_g
-                            turn.target_confidence = 0.85
+                            turn.target_confidence = 0.90 if is_direct_qa_link else 0.85
                             lookahead_resolved = True
 
         # Krok 4: Wymiana tur A <-> B (fallback przy braku wołacza, lookback i lookahead)
@@ -4030,12 +4083,12 @@ class SceneDiscourseGraph:
             if parsed_sg in ("MALE", "FEMALE"):
                 explicit_spk_g = parsed_sg
 
-        # 0. Obsługa napisów ekranowych (is_sign) - brak płci osobowej (Operacja 2C.1)
+        # 0. Obsługa napisów ekranowych (is_sign) - brak płci osobowej (Operacja 2C.1 & Standard 15.3 DOM-3)
         ev_is_sign = bool(
             is_sign
             or kwargs.get("is_sign")
-            or getattr(event, "is_sign", False)
-            or (clean_raw and clean_raw.lower() in ("sign", "signs", "txt", "title", "caption", "szyld", "napis", "board", "screen"))
+            or is_sign_or_title_item(event)
+            or (clean_raw and is_sign_or_title_item(type("_SignProbe", (), {"name": clean_raw, "style": ""})()))
         )
         if ev_is_sign:
             telemetry["speaker_name"] = "sign"
