@@ -7366,6 +7366,8 @@ class SeriesBible:
                                     for item in v:
                                         if item not in self.data[k]:
                                             self.data[k].append(item)
+                                elif k == "recurring_signs" and isinstance(v, dict) and v:
+                                    self.data.setdefault("recurring_signs", {}).update(v)
                     self._apply_local_overrides_in_ram()
                     self._sanitize_bible_integrity()
                     self._sanitize_loaded_bible_in_ram()
@@ -11129,14 +11131,14 @@ class SeriesBible:
         if len(en_clean) > 100 or len(pl_clean) > 100:
             return False
 
-        actor_up = str(actor_name or "").strip().upper()
+        actor_low = str(actor_name or "").strip().lower()
         style_low = str(style_name or "").strip().lower()
-        if actor_up in ("CREDITS", "STAFF", "STAFF_METADATA") or any(k in style_low for k in ("credit", "staff")):
+        if actor_low in ("credits", "staff", "staff_metadata") or any(k in style_low for k in ("credit", "staff")):
             return False
         if self._RECURRING_SIGN_STAFF_RE.search(re.sub(r"\{[^}]*\}", "", raw_en)) or self._RECURRING_SIGN_STAFF_RE.search(re.sub(r"\{[^}]*\}", "", raw_pl)):
             return False
 
-        if actor_up in ("EPTITLE", "EP_TITLE", "EPISODE_TITLE") or "eptitle" in actor_up.lower() or "eptitle" in style_low:
+        if actor_low in ("eptitle", "ep_title", "episode_title") or "eptitle" in actor_low or "eptitle" in style_low:
             return False
         if self._RECURRING_SIGN_EP_TITLE_RE.search(en_clean):
             return False
