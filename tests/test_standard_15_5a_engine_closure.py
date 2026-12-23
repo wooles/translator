@@ -901,3 +901,44 @@ def test_15_5a_dom5_cultural_material_realia_rule_in_profiler_and_lean_prompts()
         rule_window = prompt_txt[idx_rule : idx_rule + 360].lower()
         for forbidden_dish in ("ramen", "onigiri", "yakisoba", "takoyaki", "okonomiyaki", "tonkatsu", "taiyaki", "sushi"):
             assert forbidden_dish not in rule_window
+
+
+@pytest.mark.unit
+def test_15_5c_vocative_prepositional_about_and_initial_priority():
+    import scene_discourse as sd
+
+    fake_bible = SimpleNamespace(
+        data={
+            "characters": {
+                "Bob": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                "Anna": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+            },
+            "declensions": {},
+        }
+    )
+
+    # 3rd-person prepositional mentions MUST NOT be classified as addressee vocatives
+    for prep_line in (
+        "What about Anna?",
+        "I am worried about Anna!",
+        "That report is of Anna.",
+        "This gift is for Anna!",
+        "I heard it from Anna!",
+        "He went with Anna!",
+        "Run after Anna!",
+        "They stood against Anna!",
+        "You sound just like Anna!",
+        "Give the message to Anna!",
+    ):
+        name, gen = sd._detect_event_vocative(prep_line, series_bible=fake_bible, current_speaker="Marek")
+        assert (name, gen) == (None, None), f"Unexpected vocative for prepositional line {prep_line!r}: {(name, gen)}"
+
+    # Explicit initial vocative `<Name>,` has strict priority over any later mention in the same utterance
+    for init_line in (
+        "Bob, what about Anna!",
+        "Bob, run after Anna!",
+        "Bob, you sound just like Anna!",
+        "Bob, look out—Anna!",
+    ):
+        name, gen = sd._detect_event_vocative(init_line, series_bible=fake_bible, current_speaker="Marek")
+        assert name == "Bob" and gen == "MALE", f"Expected initial vocative Bob for {init_line!r}, got {(name, gen)}"

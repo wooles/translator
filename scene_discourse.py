@@ -1567,24 +1567,25 @@ def _is_same_character_uncached(
 
 
 # Standard 11.0 (FIX-C.3b): Wykrywanie przyimka bezpośrednio przed kandydatem na wołacz
+_TITLE_PAT = r"(?:Duke|Prince|Count|Lord|Lady|Baron|Viscount|King|Queen|Master|Doctor|General|Captain|Princess|Baroness|Countess)"
 _PREPOSITION_BEFORE_CAND_PAT = re.compile(
-    r"\b(?:with|in|at|from|to|into|of|for|by|about|between|among|against|towards|through|"
-    r"z|ze|w|we|do|od|o|po|na|przy|dla|bez|przez|między|przed|za|nad|pod)$",
+    r"\b(?:with|in|at|from|to|into|of|for|by|about|after|like|between|among|against|towards|through|"
+    r"z|ze|w|we|do|od|o|po|na|przy|dla|bez|przez|między|przed|za|nad|pod)"
+    rf"(?:\s+{_TITLE_PAT})*[\s\"'„«(]*$",
     re.IGNORECASE,
 )
 
 
 def _is_prepositional_context(text: str, candidate_match_start: int) -> bool:
-    """Sprawdza, czy bezpośrednio przed dopasowaniem kandydata stoi przyimek."""
+    """Sprawdza, czy bezpośrednio przed dopasowaniem kandydata stoi przyimek (EN/PL)."""
     prefix = text[:candidate_match_start].rstrip()
     if not prefix:
         return False
     return bool(_PREPOSITION_BEFORE_CAND_PAT.search(prefix))
 
 
-_TITLE_PAT = r"(?:Duke|Prince|Count|Lord|Lady|Baron|Viscount|King|Queen|Master|Doctor|General|Captain|Princess|Baroness|Countess)"
 _3RD_PERSON_PREPOSITIONS_PAT = re.compile(
-    rf"\b(?:of|on\s+behalf\s+of|for|from|under|about|with|by|to|worthy\s+of)\s+(?:{_TITLE_PAT}\s*)*$",
+    rf"\b(?:of|on\s+behalf\s+of|for|from|under|about|after|against|like|with|by|to|worthy\s+of)\s+(?:{_TITLE_PAT}\s*)*$",
     re.IGNORECASE
 )
 # Standard 15.0 (U-1): Full-domain 3rd-person syntactic context filters
@@ -1649,7 +1650,7 @@ def _is_third_person_syntactic_context(text: str, candidate_match_start: int, ca
     if prefix:
         if _PREPOSITION_BEFORE_CAND_PAT.search(prefix) or _3RD_PERSON_PREPOSITIONS_PAT.search(raw_prefix):
             return True
-        if re.search(rf"\b(?:on\s+behalf\s+of|under|about|worthy\s+of|for|from|by|of|to)\s+(?:{_TITLE_PAT}\s*)*$", raw_prefix, re.IGNORECASE):
+        if re.search(rf"\b(?:on\s+behalf\s+of|under|about|after|against|like|worthy\s+of|for|from|by|of|to)\s+(?:{_TITLE_PAT}\s*)*$", raw_prefix, re.IGNORECASE):
             return True
         if _3RD_PERSON_COORD_NON_INITIAL_PAT.search(raw_prefix) or _3RD_PERSON_COMPARATIVE_OR_WITH_PAT.search(raw_prefix):
             return True
@@ -1770,9 +1771,13 @@ def _is_real_vocative_position(
     )
 
     # A) Clause-initial vocative with trailing punctuation (Name, / Name! / Name? / Name: / Name... / Name. Next)
-    #    or standalone call line (^Name[.!?…]*$)
+    #    or standalone call line (^Name[.!?…]*$).
+    #    Standard 15.5c: Explicit sentence/clause-initial vocative `<Name>,` gets priority 0 so it
+    #    unconditionally takes precedence over any later mention in the same utterance.
     if at_clause_start:
         if not after_s or re.match(r"^(?:,|!|\?|:|\.\.\.|…|\.(?:\s|$)|[.!?…—–\"'”»]+$)", after_s):
+            if not before_no_title:
+                return 0
             return 2
 
     # B) After comma/dash/ellipsis/exclamation at end of clause/sentence
@@ -1957,9 +1962,10 @@ def _detect_event_vocative(
 
     # 5. Sprawdzenie zakotwiczonych imion w wołaczu bez SeriesBible
     for m in VOCATIVE_PUNCT_ANCHOR_REGEX.finditer(clean):
-        if _is_prepositional_context(clean, m.start()) or _is_third_person_syntactic_context(clean, m.start(), m.end()):
+        g_idx = 1 if m.group(1) else (2 if m.group(2) else 3)
+        if _is_prepositional_context(clean, m.start(g_idx)) or _is_third_person_syntactic_context(clean, m.start(g_idx), m.end(g_idx)):
             continue
-        matched_name = m.group(1) or m.group(2) or m.group(3)
+        matched_name = m.group(g_idx)
         if (
             matched_name
             and matched_name != current_speaker

@@ -1029,3 +1029,306 @@ def test_15_5b_tv_register_drift_denoising_ironic_bare_name_and_vocative_switch(
     res = evaluate_episode_e1(ev_p, pl_p, en_p)
     tv_flags = [f for f in res["amber_flags"] if f["code"] == "TV_REGISTER_DRIFT"]
     assert [f["ass_idx"] for f in tv_flags] == [4]
+
+
+# ===========================================================================
+# STANDARD 15.5c: 6 Dry-Run Micro-Calibration Regression Tests
+# ===========================================================================
+
+def test_15_5c_mirror_sign_top_style_not_skipped_as_op_song(tmp_path: Path):
+    rows_en = [
+        # style="top" MUST NOT be skipped by substring "op" -> typo caught!
+        (1000, 4000, "top", "SIGN", "Central Library"),
+        (1500, 3500, "Default", "Alice", "Central Library"),
+        # True OP song style MUST still be skipped!
+        (10000, 13000, "OP", "OP", "Golden Horizon"),
+        (10500, 12500, "Default", "Alice", "Golden Horizon"),
+    ]
+    rows_pl = [
+        (1000, 4000, "top", "SIGN", "Bibloteka Centralna"),
+        (1500, 3500, "Default", "Alice", "Biblioteka Centralna"),
+        (10000, 13000, "OP", "OP", "Zloty Horyzont"),
+        (10500, 12500, "Default", "Alice", "Złoty Horyzont"),
+    ]
+    en_p = _write_ass(tmp_path / "en.ass", rows_en)
+    pl_p = _write_ass(tmp_path / "pl.ass", rows_pl)
+    ev_p = _write_events(tmp_path / "ev.jsonl", [_base_cli_init()])
+
+    res = evaluate_episode_e1(ev_p, pl_p, en_p)
+    typo_flags = [f for f in res["amber_flags"] if f["code"] == "MIRROR_SIGN_TYPO_DRIFT"]
+    assert [f["ass_idx"] for f in typo_flags] == [1]
+
+
+def test_15_5c_polish_non_vocative_starters_have_imperative_and_possessive_only_drift():
+    # 1. Polish interjections/discourse starters are NOT singular personal name vocatives
+    for pl_non_voc in (
+        "Hej, zatrzymaj się!",
+        "Cześć, jak leci?",
+        "Słuchaj, idziemy dalej.",
+        "Dobra, zaczynamy teraz.",
+        "Naprawdę, nie wiem.",
+        "Przepraszam, spóźniłem się.",
+        "Spójrz, tam coś jest.",
+        "Chwila, zaczekaj!",
+    ):
+        assert translator._has_singular_name_vocative(pl_non_voc) is False, f"False vocative on {pl_non_voc!r}"
+    assert translator._has_singular_name_vocative("Marku, chodź tutaj!") is True
+
+    # 2. Expanded EN imperative starters ('have') & object/particle followers ('some', 'any', 'more', 'another', 'your', 'here', 'there')
+    assert translator._has_en_2p_or_imperative("Have some tea.") is True
+    assert translator._has_en_2p_or_imperative("Have another seat.") is True
+    assert translator._has_en_2p_or_imperative("Grab some more.") is True
+    assert translator._has_en_2p_or_imperative("Stand here.") is True
+    assert translator._has_en_2p_or_imperative("Wait there.") is True
+    assert translator._has_en_2p_or_imperative("Have I lost my mind?") is False
+
+    # 3. Possessive-only PL singular ('twój/twoja') next to explicit EN 2P plural marker does NOT trigger drift
+    no_drift_items = [
+        {"id": 0, "speaker": "Alice", "start_ms": 1000, "end_ms": 2500, "en": "The lot of you, stay back!", "pl": "Wszyscy się cofnijcie!"},
+        {"id": 1, "speaker": "Alice", "start_ms": 3000, "end_ms": 4500, "en": "Your leader already left.", "pl": "Twój przywódca już odszedł."},
+    ]
+    assert translator._detect_intra_turn_2p_number_drift(no_drift_items) == {}
+
+    # Contrast: personal 2P singular verb/pronoun next to explicit EN 2P plural marker STILL triggers drift
+    real_drift_items = [
+        {"id": 0, "speaker": "Alice", "start_ms": 1000, "end_ms": 2500, "en": "The lot of you, stay back!", "pl": "Wszyscy się cofnijcie!"},
+        {"id": 1, "speaker": "Alice", "start_ms": 3000, "end_ms": 4500, "en": "Don't take another step!", "pl": "Nie rób kolejnego kroku!"},
+    ]
+    drift_res = translator._detect_intra_turn_2p_number_drift(real_drift_items)
+    assert 0 in drift_res and 1 in drift_res
+
+
+def test_15_5c_scene_diagnosis_group_1p_plural_self_and_same_role_prefix_guards(tmp_path: Path):
+    rows_en = [
+        (1000, 2500, "Default", "Alice", "Calm down."),
+        # Negative A (1P plural self in EN 'we' / PL 'pomożemy' talking TO 1 person after 5s gap) -> NO flag
+        (8000, 9500, "Default", "Alice", "We will help you right now!"),
+        # Negative B (same generic role prefix Bandit 3 & Bandit 4; Bandit 3's earlier 'we' is NOT opposite reply) -> NO flag
+        (16000, 17500, "Default", "Bandit 3", "We came here for the cargo."),
+        (18000, 19500, "Default", "Bandit 4", "Hand over the key!"),
+        (20000, 21500, "Default", "Bob", "Never!"),
+        # Positive control (Guard 1 -> Alice 'Drop your weapon!' -> Guard 2 'We won't yield!') -> STILL flagged
+        (28000, 29500, "Default", "Guard 1", "Halt right there!"),
+        (30000, 31500, "Default", "Alice", "Drop your weapon!"),
+        (32000, 33500, "Default", "Guard 2", "We will not yield!"),
+    ]
+    rows_pl = [
+        (1000, 2500, "Default", "Alice", "Spokojnie."),
+        (8000, 9500, "Default", "Alice", "Zaraz ci pomożemy!"),
+        (16000, 17500, "Default", "Bandit 3", "Przyszliśmy po ten ładunek."),
+        (18000, 19500, "Default", "Bandit 4", "Oddaj ten klucz!"),
+        (20000, 21500, "Default", "Bob", "Nigdy!"),
+        (28000, 29500, "Default", "Guard 1", "Stój tam!"),
+        (30000, 31500, "Default", "Alice", "Rzuć broń!"),
+        (32000, 33500, "Default", "Guard 2", "Nie ustąpimy!"),
+    ]
+    en_p = _write_ass(tmp_path / "en.ass", rows_en)
+    pl_p = _write_ass(tmp_path / "pl.ass", rows_pl)
+
+    ev_p = _write_events(
+        tmp_path / "ev.jsonl",
+        [
+            _base_cli_init(),
+            {
+                "stage": "phase1_batch",
+                "batch_id": 0,
+                "payload": {"batch_id": 0, "raw_response": {"scene_diagnosis": {"dramatic_context": "Grupa ratowników na placu."}}},
+            },
+            {
+                "stage": "phase1_batch",
+                "batch_id": 1,
+                "payload": {"batch_id": 1, "raw_response": {"scene_diagnosis": {"dramatic_context": "Krótka wymiana na drodze."}}},
+            },
+            {
+                "stage": "line_evolution",
+                "payload": {"line_id": 1, "batch_id": 0, "start_ms": 8000, "end_ms": 9500, "actor": "Alice", "en_text": rows_en[1][4], "linter_pl": rows_pl[1][4], "telemetry_tag": "[Mówca: Alice (FEMALE)]", "notes_meta": {"obs13c_target_conf": 0.0}},
+            },
+            {
+                "stage": "line_evolution",
+                "payload": {"line_id": 3, "batch_id": 1, "start_ms": 18000, "end_ms": 19500, "actor": "Bandit 4", "en_text": rows_en[3][4], "linter_pl": rows_pl[3][4], "telemetry_tag": "[Mówca: Bandit 4]", "notes_meta": {"obs13c_target_conf": 0.0}},
+            },
+            {
+                "stage": "line_evolution",
+                "payload": {"line_id": 6, "batch_id": 1, "start_ms": 30000, "end_ms": 31500, "actor": "Alice", "en_text": rows_en[6][4], "linter_pl": rows_pl[6][4], "telemetry_tag": "[Mówca: Alice (FEMALE)]", "notes_meta": {"obs13c_target_conf": 0.0}},
+            },
+        ],
+    )
+    res = evaluate_episode_e1(ev_p, pl_p, en_p)
+    grp_idx = [f["ass_idx"] for f in res["amber_flags"] if f["code"] == "SCENE_DIAGNOSIS_GROUP_SINGULAR_CONFLICT"]
+    assert grp_idx == [7]
+
+
+def test_15_5c_cross_episode_recap_300s_tail_window_pre_ending_cliffhanger(tmp_path: Path):
+    # Previous episode ends at 24:00 (1_440_000 ms). Tail 300s = 1_140_000..1_440_000 ms.
+    prev_en = _write_ass(
+        tmp_path / "prev.en.ass",
+        [
+            (900000, 903000, "Default", "Alice", "Why did you leave the archive?"),          # 540s before end -> outside 300s
+            (1220000, 1223000, "Default", "Alice", "What are you planning right now?"),      # 220s before end (pre-ED cliffhanger) -> inside 300s!
+            (1435000, 1440000, "Default", "Bob", "Next time on the show."),
+        ],
+    )
+    prev_pl = _write_ass(
+        tmp_path / "prev.pl.ass",
+        [
+            (900000, 903000, "Default", "Alice", "Czemu opuściliście archiwum?"),
+            (1220000, 1223000, "Default", "Alice", "Co wy teraz planujecie?"),
+            (1435000, 1440000, "Default", "Bob", "W następnym odcinku."),
+        ],
+    )
+    curr_en = _write_ass(
+        tmp_path / "curr.en.ass",
+        [
+            (5000, 8000, "Default", "Alice", "Why did you leave the archive?"),
+            (15000, 18000, "Default", "Alice", "What are you planning right now?"),
+        ],
+    )
+    curr_pl = _write_ass(
+        tmp_path / "curr.pl.ass",
+        [
+            (5000, 8000, "Default", "Alice", "Czemu opuściłeś archiwum?"),
+            (15000, 18000, "Default", "Alice", "Co ty teraz planujesz?"),
+        ],
+    )
+    ev_p = _write_events(tmp_path / "ev.jsonl", [_base_cli_init()])
+    res = evaluate_episode_e1(ev_p, curr_pl, curr_en, prev_en_path=prev_en, prev_pl_path=prev_pl)
+    recap_idx = [f["ass_idx"] for f in res["amber_flags"] if f["code"] == "CROSS_EPISODE_RECAP_DRIFT"]
+    assert recap_idx == [2]
+
+
+def test_15_5c_p0_pl_vocative_suppresses_false_gender_2p_and_f2_ignored_p0(tmp_path: Path):
+    rows_en = [
+        # Line 1: Upstream mistakenly tagged Adresat=Anna (FEMININE) from 'about Anna',
+        # but PL has explicit P0 MALE vocative 'Marku,' matching masculine 'zrobiłeś' -> suppress both!
+        (1000, 3000, "Default", "Alice", "Marek, you did well about Anna."),
+        # Line 2: Real conflict — PL vocative 'Anno,' is P0 FEMALE, yet PL uses masculine 'zrobiłeś' -> BOTH fire!
+        (4000, 6000, "Default", "Alice", "Anna, you did well."),
+    ]
+    rows_pl = [
+        (1000, 3000, "Default", "Alice", "Marku, zrobiłeś to świetnie."),
+        (4000, 6000, "Default", "Alice", "Anno, zrobiłeś to świetnie."),
+    ]
+    en_p = _write_ass(tmp_path / "en.ass", rows_en)
+    pl_p = _write_ass(tmp_path / "pl.ass", rows_pl)
+
+    ev_p = _write_events(
+        tmp_path / "ev.jsonl",
+        [
+            _base_cli_init(),
+            {
+                "stage": "series_bible",
+                "payload": {
+                    "character_registry": {
+                        "Alice": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                        "Marek": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                        "Anna": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                    }
+                },
+            },
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": 0,
+                    "start_ms": 1000,
+                    "end_ms": 3000,
+                    "actor": "Alice",
+                    "en_text": rows_en[0][4],
+                    "telemetry_tag": "[Mówca: Alice (FEMALE) | Adresat: Anna (FEMININE)]",
+                    "phase1_pl": rows_pl[0][4],
+                    "phase2_pl": rows_pl[0][4],
+                    "linter_pl": rows_pl[0][4],
+                    "f2_selected": True,
+                    "f2_score_reasons": ["verified_2p_gender_mismatch:+250"],
+                    "notes_meta": {"obs13c_target_conf": 0.95},
+                    "verified_gender_conflict_flag": {"person": "2P", "expected_gender": "FEMALE", "offending_token": "zrobiłeś"},
+                },
+            },
+            {
+                "stage": "line_evolution",
+                "payload": {
+                    "line_id": 1,
+                    "start_ms": 4000,
+                    "end_ms": 6000,
+                    "actor": "Alice",
+                    "en_text": rows_en[1][4],
+                    "telemetry_tag": "[Mówca: Alice (FEMALE) | Adresat: Anna (FEMININE)]",
+                    "phase1_pl": rows_pl[1][4],
+                    "phase2_pl": rows_pl[1][4],
+                    "linter_pl": rows_pl[1][4],
+                    "f2_selected": True,
+                    "f2_score_reasons": ["verified_2p_gender_mismatch:+250"],
+                    "notes_meta": {"obs13c_target_conf": 0.95},
+                    "verified_gender_conflict_flag": {"person": "2P", "expected_gender": "FEMALE", "offending_token": "zrobiłeś"},
+                },
+            },
+        ],
+    )
+    res = evaluate_episode_e1(ev_p, pl_p, en_p)
+    g2_idx = [f["ass_idx"] for f in res["amber_flags"] if f["code"] == "GENDER_2P_MISMATCH"]
+    f2_ign_idx = [f["ass_idx"] for f in res["red_flags"] if f["code"] == "F2_IGNORED_P0_CONFLICT"]
+    assert g2_idx == [2]
+    assert f2_ign_idx == [2]
+
+
+def test_15_5c_tv_register_drift_unmatched_unregistered_vocative_suppression(tmp_path: Path):
+    rows_en = [
+        # Line 1: Final vocative to unregistered character 'Tomku' (!= Boss) -> suppressed
+        (1000, 3000, "Default", "Alice", "Pass me that, Tomek!"),
+        # Line 2: Initial vocative to unregistered character 'Kasiu' (!= Boss) -> suppressed
+        (4000, 6000, "Default", "Alice", "Kasia, look at this!"),
+        # Line 3: Initial interjection 'Hej,' (in _NON_VOCATIVE_STARTERS) -> REAL TV_REGISTER_DRIFT
+        (7000, 9000, "Default", "Alice", "Hey, give me that report!"),
+        # Line 4: Initial formal title 'Prezesie,' -> REAL TV_REGISTER_DRIFT
+        (10000, 12000, "Default", "Alice", "Chairman, give me that report!"),
+        # Line 5: Initial imperative verb 'Zobacz,' (NOT a vocative name) -> REAL TV_REGISTER_DRIFT
+        (13000, 15000, "Default", "Alice", "Look what you did!"),
+        # Line 6: Vocative matching adr_name_verified ('Bossie,') -> REAL TV_REGISTER_DRIFT
+        (16000, 18000, "Default", "Alice", "Boss, give me that report!"),
+    ]
+    rows_pl = [
+        (1000, 3000, "Default", "Alice", "Podaj mi to, Tomku!"),
+        (4000, 6000, "Default", "Alice", "Kasiu, spójrz na to!"),
+        (7000, 9000, "Default", "Alice", "Hej, daj mi ten raport!"),
+        (10000, 12000, "Default", "Alice", "Prezesie, daj mi ten raport!"),
+        (13000, 15000, "Default", "Alice", "Zobacz, co zrobiłeś!"),
+        (16000, 18000, "Default", "Alice", "Bossie, daj mi ten raport!"),
+    ]
+    en_p = _write_ass(tmp_path / "en.ass", rows_en)
+    pl_p = _write_ass(tmp_path / "pl.ass", rows_pl)
+
+    ev_p = _write_events(
+        tmp_path / "ev.jsonl",
+        [
+            _base_cli_init(),
+            {
+                "stage": "series_bible",
+                "payload": {
+                    "character_registry": {
+                        "Alice": {"gender": "FEMALE", "priority": "P0", "has_verified_gender": True},
+                        "Boss": {"gender": "MALE", "priority": "P0", "has_verified_gender": True},
+                    },
+                    "relations": {
+                        "Alice->Boss": "Zwrot: 'Pan Dyrektor' (przełożony)",
+                    },
+                },
+            },
+            *[
+                {
+                    "stage": "line_evolution",
+                    "payload": {
+                        "line_id": i,
+                        "start_ms": rows_en[i][0],
+                        "end_ms": rows_en[i][1],
+                        "actor": "Alice",
+                        "en_text": rows_en[i][4],
+                        "linter_pl": rows_pl[i][4],
+                        "telemetry_tag": "[Mówca: Alice (FEMALE) | Adresat: Boss (MASCULINE)]",
+                    },
+                }
+                for i in range(len(rows_en))
+            ],
+        ],
+    )
+    res = evaluate_episode_e1(ev_p, pl_p, en_p)
+    tv_idx = [f["ass_idx"] for f in res["amber_flags"] if f["code"] == "TV_REGISTER_DRIFT"]
+    assert tv_idx == [3, 4, 5, 6]

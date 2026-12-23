@@ -4554,6 +4554,11 @@ _NON_VOCATIVE_STARTERS = frozenset({
     "finally", "guys", "everyone", "everybody", "team", "class", "people", "folks", "friends", "kids", "boys",
     "girls", "men", "women", "ladies", "gentlemen", "soldiers", "warriors", "troops", "comrades", "doctor", "coach",
     "teacher", "sensei", "captain", "boss",
+    # Standard 15.5c: Polskie wykrzykniki, partykuły i otwarcia dyskursywne (nie są wołaczem imiennym)
+    "hej", "ej", "o", "ach", "och", "aha", "cześć", "halo", "słuchaj", "słuchajcie", "proszę", "dzięki", "dziękuję",
+    "przepraszam", "wybacz", "cóż", "dobra", "dobrze", "tak", "nie", "jasne", "pewnie", "oczywiście", "poważnie",
+    "naprawdę", "serio", "doprawdy", "chwila", "czekaj", "zaraz", "właśnie", "wreszcie", "zresztą", "przecież",
+    "chyba", "może", "wiem", "widzisz", "patrz", "spójrz",
 })
 
 _EN_2P_PRON_RE = re.compile(
@@ -4565,7 +4570,7 @@ _EN_IMPERATIVE_START_RE = re.compile(
     r"^(?:please\s+)?(?:call|come|go|look|listen|wait|stop|don['’]t|do\s+not|tell|show|take|give|leave|run|stay|be|"
     r"hurry|keep|hold|try|think|open|shut|close|check|read|write|put|get|send|meet|bring|ask|answer|follow|help|"
     r"join|trust|forget|remember|watch|grab|hit|throw|catch|pitch|swing|stand|sit|wake|calm|cheer|hang|move|step|"
-    r"transfer|sign\s+up|hand\s+over)\b",
+    r"transfer|sign\s+up|hand\s+over|have)\b",
     re.IGNORECASE,
 )
 
@@ -4629,7 +4634,8 @@ _EN_TRAILING_EPITHET_VOCATIVE_RE = re.compile(
 _EN_IMP_FOLLOW_OBJ_OR_PARTICLE = frozenset({
     "it", "them", "him", "her", "me", "us",
     "this", "that", "these", "those",
-    "the", "my", "our", "a", "an",
+    "the", "my", "our", "your", "a", "an",
+    "some", "any", "more", "another", "here", "there",
     "up", "down", "out", "off", "away", "back", "over",
     "harder", "faster", "closer", "still",
 })
@@ -6449,6 +6455,23 @@ _PL_2P_SG_PRON_DRIFT_RE = re.compile(
     r"nasi|wasi|jej|jego|ich)\b))\b",
     re.IGNORECASE,
 )
+_PL_2P_SG_PERSONAL_PRON_DRIFT_RE = re.compile(
+    r"\b(?:ty|cię|ciebie|tobie|tobą|"
+    r"ci(?!\s+(?:wszyscy|sami|którzy|ludzie|żołnierze|rycerze|mężczyźni|chłopcy|goście|"
+    r"uczniowie|strażnicy|słudzy|starsi|młodsi|inni|drudzy|dwaj|trzej|obaj|tamci|moi|"
+    r"nasi|wasi|jej|jego|ich)\b))\b",
+    re.IGNORECASE,
+)
+_PL_2P_SG_POSSESSIVE_ONLY_DRIFT_RE = re.compile(
+    r"\b(?:twój|twoj[aąeiu]\w*)\b",
+    re.IGNORECASE,
+)
+_EN_EXPLICIT_2P_PLURAL_MARKER_DRIFT_RE = re.compile(
+    r"\b(?:the\s+lot\s+of\s+you|all\s+of\s+you|you\s+guys|you\s+all(?!\s+right\b)|"
+    r"y['’]?all|you\s+lot|you\s+folks|you\s+people|you\s+two|you\s+three|"
+    r"both\s+of\s+you|everyone|everybody|ladies\s+and\s+gentlemen)\b",
+    re.IGNORECASE,
+)
 _PL_2P_SG_VERB_DRIFT_RE = re.compile(
     r"\b(?:[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś)|jesteś|będziesz|masz|wiesz|chcesz|"
     r"możesz|musisz|powinieneś|powinnaś|robisz|widzisz|słyszysz|mówisz|myślisz|idziesz|"
@@ -6460,7 +6483,7 @@ _PL_2P_SG_VERB_DRIFT_RE = re.compile(
     re.IGNORECASE,
 )
 _PL_2P_SG_IMP_DRIFT_RE = re.compile(
-    r"\b(?:stój|chodź|zrób|daj|weź|patrz|spójrz|słuchaj|posłuchaj|czekaj|zaczekaj|poczekaj|"
+    r"\b(?:stój|chodź|rób|zrób|daj|weź|patrz|spójrz|słuchaj|posłuchaj|czekaj|zaczekaj|poczekaj|"
     r"uciekaj|ruszaj|zostaw|puść|odejdź|wracaj|wróć|uważaj|przestań|spadaj|wynoś|siadaj|"
     r"usiądź|wstań|padnij|kryj|broń|walcz|atakuj|pomóż|powiedz|odpowiedz|pytaj|otwórz|"
     r"zamknij|milcz|bądź|trzymaj|łap|rzuć|bij|zabij|zniszcz|pokaż|sprawdź|zobacz|bierz|"
@@ -6568,30 +6591,33 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
             return True
         return False
 
-    def _has_pl_2p_singular(clean_pl: str, clean_en: str) -> bool:
+    def _classify_pl_2p_singular(clean_pl: str, clean_en: str) -> str:
+        """Returns 'personal' (strong 2P sg verb/imp/pronoun), 'possessive_only' (only twój/twoj*), or ''."""
         if not clean_pl:
-            return False
+            return ""
         if clean_en and is_generic_impersonal_you(clean_en):
-            return False
-        for m_pr in _PL_2P_SG_PRON_DRIFT_RE.finditer(clean_pl):
+            return ""
+        for m_pr in _PL_2P_SG_PERSONAL_PRON_DRIFT_RE.finditer(clean_pl):
             if m_pr.group(0).lower() == "ci" and m_pr.start() == 0 and m_pr.group(0)[0].isupper():
                 continue
-            return True
+            return "personal"
         if _PL_2P_SG_VERB_DRIFT_RE.search(clean_pl):
-            return True
+            return "personal"
         for m_sz in _PL_2P_SG_PRES_SZ_RE.finditer(clean_pl):
             if m_sz.group(1).lower() not in _PL_2P_SG_PRES_SZ_EXCLUSIONS:
-                return True
+                return "personal"
         if _PL_2P_SG_IMP_DRIFT_RE.search(clean_pl):
             if _PL_IMPERSONAL_ONLY_RE.search(clean_pl):
-                return False
+                return ""
             if not clean_en or _has_en_2p_or_imperative(clean_en):
-                return True
+                return "personal"
         if not _PL_IMPERSONAL_ONLY_RE.search(clean_pl) and (not clean_en or _has_en_2p_or_imperative(clean_en)):
             for m_gi in _PL_2P_SG_GEN_IMP_RE.finditer(clean_pl):
                 if m_gi.group(1).lower() not in _PL_2P_SG_GEN_IMP_NOUN_EXCLUSIONS:
-                    return True
-        return False
+                    return "personal"
+        if _PL_2P_SG_POSSESSIVE_ONLY_DRIFT_RE.search(clean_pl):
+            return "possessive_only"
+        return ""
 
     # Build spoken turns of same speaker (gap <= 4500 ms, split on sign/song/monologue/other speaker/new singular vocative)
     turns: List[List[int]] = []
@@ -6653,6 +6679,7 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
             continue
         plural_pos: List[int] = []
         singular_pos: List[int] = []
+        poss_only_singular: set = set()
         for pos in turn_positions:
             it = pass1_items[pos]
             en_txt = str(it.get("en") or "")
@@ -6665,12 +6692,19 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
             else:
                 if bool(it.get("vocative_lock")) or _has_singular_name_vocative(en_txt):
                     continue
-                if _has_pl_2p_singular(pl_clean, en_txt):
+                sg_kind = _classify_pl_2p_singular(pl_clean, en_txt)
+                if sg_kind:
                     singular_pos.append(pos)
+                    if sg_kind == "possessive_only":
+                        poss_only_singular.add(pos)
 
         if plural_pos and singular_pos:
             for p_pos in plural_pos:
+                p_en = str(pass1_items[p_pos].get("en") or "")
+                p_has_explicit_en_pl = bool(_EN_EXPLICIT_2P_PLURAL_MARKER_DRIFT_RE.search(p_en))
                 for s_pos in singular_pos:
+                    if s_pos in poss_only_singular and p_has_explicit_en_pl:
+                        continue
                     drift_map.setdefault(p_pos, [])
                     if s_pos not in drift_map[p_pos]:
                         drift_map[p_pos].append(s_pos)
