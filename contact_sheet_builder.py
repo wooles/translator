@@ -99,11 +99,13 @@ def select_2p_contact_sheet_targets(
         if pos >= len(line_metadata):
             break
         meta = line_metadata[pos] or {}
+        is_mixed = bool(meta.get("is_mixed_scene"))
+        is_uncertain_num = bool(meta.get("is_uncertain_2p_number"))
         if (
             meta.get("is_sign")
             or meta.get("is_song")
             or meta.get("is_internal_monologue")
-            or not meta.get("is_mixed_scene")
+            or (not is_mixed and not is_uncertain_num)
             or not meta.get("is_2p_line")
             or meta.get("is_generic_2p")
         ):
@@ -115,15 +117,21 @@ def select_2p_contact_sheet_targets(
         end_ms = int(getattr(ev, "end", start_ms) or start_ms)
         ts_ms = (start_ms + end_ms) // 2
         speaker = str(meta.get("speaker") or getattr(ev, "name", "") or "").strip()
-        is_uncertain = bool(meta.get("is_uncertain_2p"))
+        is_uncertain_mixed = is_mixed and bool(meta.get("is_uncertain_2p"))
+        is_priority_uncertain = is_uncertain_mixed or is_uncertain_num
+        reason = (
+            "uncertain_2p_mixed"
+            if is_uncertain_mixed
+            else ("uncertain_2p_number" if is_uncertain_num else "all_2p_mixed_c_plus")
+        )
         target = ContactSheetTarget(
             local_id=pos + 1,
             orig_idx=orig_idx,
             timestamp_ms=ts_ms,
             speaker=speaker,
-            reason=("uncertain_2p_mixed" if is_uncertain else "all_2p_mixed_c_plus"),
+            reason=reason,
         )
-        if is_uncertain:
+        if is_priority_uncertain:
             uncertain_targets.append(target)
         else:
             certain_targets.append(target)
@@ -319,6 +327,10 @@ def format_contact_sheet_prompt_index(sheet_manifests: List[Dict[str, Any]]) -> 
         if tile_strs:
             lines.append(f"- Arkusz #{s_idx}: {', '.join(tile_strs)}")
     lines.append(
-        "Wykorzystaj kadry L#<id> do bezpośredniego potwierdzenia płci i liczby adresata (na kogo patrzy lub wskazuje mówca w scenie)."
+        "Wykorzystaj kadry L#<id> do bezpośredniego sprawdzenia z obrazu dwóch kwestii: "
+        "(1) płeć adresata (dla wszystkich form rodzajowych kierowanych do rozmówcy — czasowników, "
+        "orzeczników oraz rzeczownikowych wołaczy i epitetów) oraz "
+        "(2) liczba odbiorców stojących przed mówcą (1 osoba -> l. poj., >= 2 osoby stojące razem jako grupa -> l. mn., "
+        "nawet jeśli odezwała się tylko jedna z nich)."
     )
     return "\n".join(lines)

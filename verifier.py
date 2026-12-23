@@ -391,6 +391,8 @@ def _guard_phase2_regressions(
                 tv_directive=item.get("tv_directive"),
                 notes=item.get("notes"),
                 has_tv_register_drift=item.get("has_tv_register_drift", False),
+                verified_gender_conflict_flag=item.get("verified_gender_conflict_flag"),
+                has_intra_turn_2p_number_drift=item.get("has_intra_turn_2p_number_drift", False),
                 **kwargs
             )
             item_out = dict(item)
@@ -530,15 +532,22 @@ def _guard_phase2_regressions(
                     return f1_pl
 
     # 5. KATEGORIA 5: Forma czasownika 1. i 2. os. zgodna z P0 i EN
+    # Standard 15.5a: Gdy znana jest płeć P0 mówcy/adresata, NIGDY nie cofaj poprawnej naprawy F2
+    # korygującej błędny rodzaj z F1; fallback ochrony rodzaju F1 obowiązuje wyłącznie przy braku P0.
     spk_norm = (speaker_p0_gender or "").upper()
     f1_has_1st_masc, f1_has_1st_fem = _detect_1st_person_past_genders(f1_pl)
     ref_has_1st_masc, ref_has_1st_fem = _detect_1st_person_past_genders(refined_pl)
 
-    if spk_norm in ("MALE", "MASCULINE") or (f1_has_1st_masc and not f1_has_1st_fem):
+    if spk_norm in ("MALE", "MASCULINE"):
         if ref_has_1st_fem and not ref_has_1st_masc:
             return f1_pl
-    elif spk_norm in ("FEMALE", "FEMININE") or (f1_has_1st_fem and not f1_has_1st_masc):
+    elif spk_norm in ("FEMALE", "FEMININE"):
         if ref_has_1st_masc and not ref_has_1st_fem:
+            return f1_pl
+    else:
+        if f1_has_1st_masc and not f1_has_1st_fem and ref_has_1st_fem and not ref_has_1st_masc:
+            return f1_pl
+        elif f1_has_1st_fem and not f1_has_1st_masc and ref_has_1st_masc and not ref_has_1st_fem:
             return f1_pl
 
     tgt_norm = (target_p0_gender or "").upper()
@@ -547,11 +556,16 @@ def _guard_phase2_regressions(
     ref_has_2nd_masc = bool(re.search(r"\b[a-ząćęłńóśźż]+(?:łeś|łbyś)\b", refined_pl, re.IGNORECASE))
     ref_has_2nd_fem = bool(re.search(r"\b[a-ząćęłńóśźż]+(?:łaś|łabyś)\b", refined_pl, re.IGNORECASE))
 
-    if tgt_norm in ("MALE", "MASCULINE") or (f1_has_2nd_masc and not f1_has_2nd_fem):
+    if tgt_norm in ("MALE", "MASCULINE"):
         if ref_has_2nd_fem and not ref_has_2nd_masc:
             return f1_pl
-    elif tgt_norm in ("FEMALE", "FEMININE") or (f1_has_2nd_fem and not f1_has_2nd_masc):
+    elif tgt_norm in ("FEMALE", "FEMININE"):
         if ref_has_2nd_masc and not ref_has_2nd_fem:
+            return f1_pl
+    else:
+        if f1_has_2nd_masc and not f1_has_2nd_fem and ref_has_2nd_fem and not ref_has_2nd_masc:
+            return f1_pl
+        elif f1_has_2nd_fem and not f1_has_2nd_masc and ref_has_2nd_masc and not ref_has_2nd_fem:
             return f1_pl
 
     # KATEGORIA 5b (Standard 9.5, 2B.2, R1.1, R1.7) & Standard 15.2 (DOM-A): p0_speaker_gender_concordance
@@ -599,8 +613,8 @@ def _guard_phase2_regressions(
             if en_past:
                 return f1_pl
 
-    if tgt_norm in ("MALE", "MASCULINE", "FEMALE", "FEMININE"):
-        re_past_2nd = re.compile(r"\b[a-ząćęłńóśźż]+(?:łeś|łaś|łbyś|łabyś)\b", re.IGNORECASE)
+    if tgt_norm in ("MALE", "MASCULINE", "FEMALE", "FEMININE") and not kwargs.get("has_intra_turn_2p_number_drift", False):
+        re_past_2nd = re.compile(r"\b[a-ząćęłńóśźż]+(?:łeś|łaś|łbyś|łabyś|liście|łyście|libyście|łybyście)\b", re.IGNORECASE)
         if re_past_2nd.search(f1_pl) and not re_past_2nd.search(refined_pl):
             en_past = bool(re.search(r"\b(?:was|were|had|did|went|came|saw|heard|found|told|said|arrived|\w+ed)\b", source_en, re.IGNORECASE)) if source_en else True
             if en_past:
@@ -650,7 +664,7 @@ def _guard_phase2_regressions(
         if re.search(r",\s*że\s+to\b", f1_pl, re.IGNORECASE) and not re.search(r",\s*że\s+to\b", refined_pl, re.IGNORECASE):
             return f1_pl
         f1_has_id = bool(re.search(r"\b(?:ty|tobie|tobą|ciebie|cię)\b", f1_pl, re.IGNORECASE))
-        ref_has_id = bool(re.search(r"\b(?:ty|tobie|tobą|ciebie|cię)\b", refined_pl, re.IGNORECASE))
+        ref_has_id = bool(re.search(r"\b(?:ty|tobie|tobą|ciebie|cię|wy|was|wam|wami)\b", refined_pl, re.IGNORECASE))
         if f1_has_id and not ref_has_id:
             return f1_pl
 
@@ -1309,11 +1323,44 @@ class DialogueVerifier:
             if _raw_tgt_conf is None:
                 _raw_tgt_conf = item.get("target_confidence")
             _eff_tgt_conf = float(_raw_tgt_conf) if _raw_tgt_conf is not None else 0.0
+            _vgcf = item.get("verified_gender_conflict_flag")
+            _vgcf_active = False
+            _vgcf_person = ""
+            if isinstance(_vgcf, dict) and str(_vgcf.get("person") or "").upper() in ("1P", "2P"):
+                _vgcf_person = str(_vgcf.get("person")).upper()
+                _vgcf_expected = str(_vgcf.get("expected_gender") or "").upper()
+                _vgcf_token = str(_vgcf.get("offending_token") or "").strip()
+                if _vgcf_person == "2P":
+                    if _eff_tgt_conf >= 0.90:
+                        _vgcf_active = True
+                elif _vgcf_person == "1P":
+                    _spk_c_v = item.get("speaker_confidence")
+                    _spk_g_v = str(item.get("speaker_gender") or "").strip().upper()
+                    if (
+                        (_spk_c_v is not None and float(_spk_c_v) >= 0.90)
+                        or (_spk_c_v is None and _spk_g_v in ("MALE", "FEMALE", "MASCULINE", "FEMININE", "MĘŻCZYZNA", "KOBIETA"))
+                    ):
+                        _vgcf_active = True
+                if _vgcf_active:
+                    _role_lbl = "mówcy" if _vgcf_person == "1P" else "adresata"
+                    _exp_pl = (
+                        "kobieta / rodzaj żeński"
+                        if _vgcf_expected in ("FEMALE", "FEMININE")
+                        else ("mężczyzna / rodzaj męski" if _vgcf_expected in ("MALE", "MASCULINE") else _vgcf_expected)
+                    )
+                    _detail_str = f"forma '{_vgcf_token}', oczekiwano: {_exp_pl}" if _vgcf_token else f"oczekiwano: {_exp_pl}"
+                    directive_lines.insert(
+                        0,
+                        f"    • KONFLIKT RODZAJU (P0): Szkic F1 zawiera formę niezgodną z potwierdzoną płcią {_role_lbl} "
+                        f"({_detail_str}) — skoryguj końcówkę rodzajową lub formę rzeczownika/wołacza, "
+                        f"chyba że sąsiedni wołacz imienny jawnie wskazuje innego rozmówcę."
+                    )
             _is_voc_confirmed = bool(item.get("vocative_lock")) or (_eff_tgt_conf >= 0.98)
             _addr_prefix = "Adresat (potwierdzony wołaczem)" if _is_voc_confirmed else "Adresat"
+            _suppress_addr_hyp = _is_voc_confirmed or (_vgcf_active and _vgcf_person == "2P")
             _addr_hyp_suffix = (
                 ""
-                if _is_voc_confirmed
+                if _suppress_addr_hyp
                 else " (hipoteza dyskursywna — zweryfikuj zgodność z wołaczem w kontekście sąsiednim oraz kadrem i audio przed zmianą formy F1)"
             )
             _tv_dir_ctx = f"{item.get('tv_directive') or ''} {raw_notes_pre}".lower()
@@ -1359,6 +1406,27 @@ class DialogueVerifier:
                 and len(item.get("en", "").split()) >= 2
                 and not item.get("is_sign")
             )
+            _f2_reasons_list = [str(r) for r in (item.get("f2_score_reasons") or [])]
+            _has_hard_p0_conflict = bool(
+                _vgcf_active
+                or item.get("verified_gender_conflict_flag")
+                or item.get("en_1p_pl_3p_person_mismatch")
+                or item.get("has_en_1p_pl_3p_person_mismatch")
+                or item.get("tv_register_drift")
+                or item.get("has_tv_register_drift")
+                or item.get("intra_turn_2p_number_drift")
+                or item.get("has_intra_turn_2p_number_drift")
+                or any(
+                    r.startswith((
+                        "verified_1p_gender_mismatch:",
+                        "verified_2p_gender_mismatch:",
+                        "en_1p_pl_3p_person_mismatch:",
+                        "tv_register_drift:",
+                        "intra_turn_2p_number_drift:",
+                    ))
+                    for r in _f2_reasons_list
+                )
+            )
             if is_untranslated:
                 pl_display = "  Szkic PL: [TELEMETRIA: brak_przekładu_faza_1: przetłumacz od zera z EN i audio JP]"
             elif item.get("is_blind_draft"):
@@ -1368,6 +1436,8 @@ class DialogueVerifier:
                         f"  Szkic PL: [⚠️ UKRYTO: Wykryto mechaniczną kalkę angielską (Calque Score: {calque_sc:.2f}). "
                         f"WYMÓG AUTONOMICZNEJ KREACJI OD ZERA Z EN I AUDIO JP!]"
                     )
+                elif _has_hard_p0_conflict:
+                    pl_display = f"  Szkic PL: {item['pl']}"
                 else:
                     orig_pl = (item.get('pl') or '').strip()
                     ref_hint = f" (Szkic referencyjny: '{orig_pl}')" if orig_pl else ""
@@ -1691,6 +1761,8 @@ class DialogueVerifier:
                             is_blind_draft=orig_it.get("is_blind_draft", False),
                             tv_directive=orig_it.get("tv_directive"),
                             notes=orig_it.get("notes"),
+                            verified_gender_conflict_flag=orig_it.get("verified_gender_conflict_flag"),
+                            has_intra_turn_2p_number_drift=orig_it.get("has_intra_turn_2p_number_drift", False),
                         )
                         if guarded != r.refined_pl:
                             r.refined_pl = guarded

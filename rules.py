@@ -2356,6 +2356,9 @@ AKTYWNY KANON POZYTYWNEGO RZEMIOSŁA AVT (BARAŃCZAK, BELCZYK, SZARKOWSKA):
 7. KONDENSACJA I ZEROWA ANAFORA:
 - Eliminuj watę słowną i zbędne zaimki osobowe ("ja", "mój", "twoja"), gdy osoba i relacja jednoznacznie wynikają z końcówki czasownika i obrazu.
 - Korzystaj ze swobody polskiego szyku zdania, by dialog oddychał razem z aktorem na ekranie.
+
+8. REALIA KULTURY MATERIALNEJ (OCHRONA PRZED ANGIELSKĄ KALKĄ OPISOWĄ):
+- Dla pojęć kultury materialnej (kulinaria, ubiór, przedmioty codziennego użytku) rozpoznawalnych w polskiej popkulturze i obecnych w japońskiej ścieżce językowej preferuj zwięzłą, utrwaloną nazwę oryginalną zamiast dosłownego przekładu angielskiej opisowej kalki, o ile pasuje to do epoki utworu i nie kłóci się z oficjalnym kanonem.
 """
 
 STANDARD_9_CORE_RULES_PROMPT = r"""

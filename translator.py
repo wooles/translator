@@ -73,7 +73,8 @@ from profiler import (
 from whisper_engine import JapaneseWhisperEngine
 from whisper_disambiguator import WhisperDisambiguator
 from avt_linter import (
-    AVTLinter, harmonize_text_2nd_person_plural, harmonize_verbal_gender_1st_and_2nd,
+    AVTLinter, PREDICATE_NOUNS_INSTRUMENTAL_PAIRS,
+    harmonize_text_2nd_person_plural, harmonize_verbal_gender_1st_and_2nd,
     harmonize_copula_and_predicate_adjective, harmonize_2nd_person_predicate_nouns,
     strip_false_ablative_instrumental, fix_masculine_vocative_tz,
     has_2nd_person_plural_verb,
@@ -130,7 +131,10 @@ from speaker_diarizer import SpeakerVoiceClassifier
 from typesetting_matcher import TypesettingColorMatcher, VisualTypesettingData
 from user_feedback import UserFeedbackManager
 from glossary_manager import GlossaryManager
-from scene_discourse import DualVoiceTagPreserver, DeicticDiscourseEngine, DiarizationSanityChecker, build_discourse_topology, SceneDiscourseGraph
+from scene_discourse import (
+    DualVoiceTagPreserver, DeicticDiscourseEngine, DiarizationSanityChecker,
+    build_discourse_topology, SceneDiscourseGraph, _is_mob_or_crowd_speaker,
+)
 from client_factory import format_friendly_api_error, patch_google_genai_schema_sanitizer
 from pipeline_logger import EpisodeFlightRecorder
 
@@ -4070,6 +4074,172 @@ def _deduplicate_episode_signs(
     return raw_entries, sub_to_master, all_caps_sign_orig_indices
 
 
+def _collect_deduplicated_locational_sign_walls(
+    raw_all_entries: List[Tuple[int, Any, str, str]],
+    kept_orig_indices: Optional[set] = None,
+    style_report: Optional[Any] = None,
+) -> List[int]:
+    """
+    Standard 15.5a (Domena 2): Collects `start` timestamps (ms) of locational on-screen
+    sign/title cards (`is_sign`, `top` style, or `SIGN*`/`EPTITLE` actor) that were removed
+    by `_deduplicate_episode_signs`, excluding short 1-word SFX onomatopoeia (< 1500 ms),
+    vector drawings, staff metadata, and song lyrics.
+    """
+    wall_starts: List[int] = []
+    for orig_idx, ev, clean, ts_prefix in (raw_all_entries or []):
+        if kept_orig_indices is not None and orig_idx in kept_orig_indices:
+            continue
+        raw_text = str(getattr(ev, "text", "") or "")
+        if is_ass_vector_drawing(raw_text) or is_song_line(ev, clean):
+            continue
+        if style_report is not None and hasattr(style_report, "classify_single_event"):
+            st_r, _ = style_report.classify_single_event(ev)
+            if st_r == EventRole.STAFF_METADATA:
+                continue
+        vtype_ev = detect_event_visual_type(ev, ts_prefix, style_report=style_report)
+        style_low = str(getattr(ev, "style", "") or "").strip().lower()
+        actor_low = str(getattr(ev, "name", "") or "").strip().lower()
+        is_locational_sign = bool(
+            vtype_ev.get("is_sign", False)
+            or ("top" in style_low)
+            or actor_low.startswith("sign")
+            or actor_low == "eptitle"
+        )
+        if not is_locational_sign:
+            continue
+        start_ms = int(getattr(ev, "start", 0) or 0)
+        end_ms = int(getattr(ev, "end", start_ms) or start_ms)
+        dur_ms = max(0, end_ms - start_ms)
+        words = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9]+", str(clean or ""))
+        is_sfx_tag = bool(re.search(r"\b(?:sfx|fx)\b", f"{actor_low} {style_low}"))
+        if dur_ms < 1500 and (len(words) <= 1 or is_sfx_tag):
+            continue
+        wall_starts.append(start_ms)
+    return sorted(set(wall_starts))
+
+
+def _build_effective_scene_boundaries(
+    scene_cuts_ms: Optional[List[int]] = None,
+    black_intervals_ms: Optional[List[Tuple[int, int]]] = None,
+    dedup_sign_wall_ms: Optional[List[int]] = None,
+) -> Tuple[List[int], List[int]]:
+    """
+    Standard 15.5a (Domena 2): Unifies FFmpeg shot cuts, Fade-to-Black intervals
+    (start & midpoint), and deduplicated locational SIGN walls into
+    (effective_scene_boundaries, hard_scene_boundaries).
+    """
+    hard_walls: set = set()
+    for b_item in (black_intervals_ms or []):
+        try:
+            b_start, b_end = int(b_item[0]), int(b_item[1])
+            hard_walls.add(b_start)
+            if b_end > b_start:
+                hard_walls.add((b_start + b_end) // 2)
+        except (TypeError, ValueError, IndexError):
+            continue
+    for s_ts in (dedup_sign_wall_ms or []):
+        try:
+            hard_walls.add(int(s_ts))
+        except (TypeError, ValueError):
+            continue
+
+    effective: set = set(hard_walls)
+    for c_ts in (scene_cuts_ms or []):
+        try:
+            effective.add(int(c_ts))
+        except (TypeError, ValueError):
+            continue
+
+    return sorted(effective), sorted(hard_walls)
+
+
+def _select_batch_reference_frame_timestamps(
+    untranslated_in_batch: List[Tuple[int, Any, str, str]],
+    style_report: Optional[Any] = None,
+) -> List[int]:
+    """
+    Standard 15.5a (Domena 2): Selects batch reference frame timestamps while preventing
+    SIGN starvation:
+    - Caps Step 2 (SIGN frames) at `max(1, max_frames_for_batch - 3)` so at least 3 slots
+      remain for scenic context (start, post-gap >= 4000 ms transition / middle, end).
+    - Prioritizes timestamps immediately following the largest inter-scene gaps (>= 4000 ms)
+      before uniform middle sampling.
+    """
+    n_items = len(untranslated_in_batch or [])
+    if n_items == 0:
+        return []
+
+    max_frames_for_batch = min(8, max(4, n_items // 10))
+
+    def _mid_ts(ev_obj: Any) -> int:
+        return (int(getattr(ev_obj, "start", 0) or 0) + int(getattr(ev_obj, "end", 0) or 0)) // 2
+
+    def _is_far(ts: int, chosen_list: List[int]) -> bool:
+        return all(abs(ts - ex) >= 1500 for ex in chosen_list)
+
+    # Step 1: Start frame
+    start_ts = _mid_ts(untranslated_in_batch[0][1])
+    selected_ts: List[int] = [start_ts]
+
+    # Step 2: Signs / on-screen captions, capped to guarantee >= 3 scenic context slots
+    max_sign_frames = max(1, max_frames_for_batch - 3)
+    sign_added = 0
+    for _, ev, clean_txt, ts_pref in untranslated_in_batch:
+        vtype = detect_event_visual_type(ev, ts_pref, style_report=style_report)
+        if vtype.get("is_sign") or (str(clean_txt or "").startswith("[") and str(clean_txt or "").endswith("]")):
+            sign_ts = _mid_ts(ev)
+            if _is_far(sign_ts, selected_ts):
+                selected_ts.append(sign_ts)
+                sign_added += 1
+                if sign_added >= max_sign_frames or len(selected_ts) >= max_frames_for_batch:
+                    break
+
+    # Reserve 1 slot for Step 4 (end frame) when distinct from already selected timestamps
+    end_ts = _mid_ts(untranslated_in_batch[-1][1]) if n_items >= 2 else None
+    reserve_end = bool(end_ts is not None and _is_far(end_ts, selected_ts))
+    end_guard_list = [end_ts] if reserve_end and end_ts is not None else []
+
+    # Step 3a: Prioritize timestamps right after the largest inter-scene gaps (>= 4000 ms)
+    middle_budget = max(0, max_frames_for_batch - len(selected_ts) - (1 if reserve_end else 0))
+    if middle_budget > 0 and n_items >= 3:
+        gap_candidates: List[Tuple[int, int, int]] = []
+        for idx_g in range(1, n_items):
+            prev_end_g = int(getattr(untranslated_in_batch[idx_g - 1][1], "end", 0) or 0)
+            curr_start_g = int(getattr(untranslated_in_batch[idx_g][1], "start", 0) or 0)
+            gap_ms_g = curr_start_g - prev_end_g
+            if gap_ms_g >= 4000:
+                gap_candidates.append((gap_ms_g, idx_g, _mid_ts(untranslated_in_batch[idx_g][1])))
+        gap_candidates.sort(key=lambda t: (-t[0], t[1]))
+        for _, _, g_ts in gap_candidates:
+            if middle_budget <= 0:
+                break
+            if _is_far(g_ts, selected_ts + end_guard_list):
+                selected_ts.append(g_ts)
+                middle_budget -= 1
+
+    # Step 3b: Uniform middle sampling for any remaining scenic context slots
+    if middle_budget > 0 and n_items >= 3:
+        if n_items >= 8:
+            for s_i in range(1, middle_budget + 1):
+                idx_slot = min(n_items - 1, (s_i * n_items) // (middle_budget + 1))
+                m_ts = _mid_ts(untranslated_in_batch[idx_slot][1])
+                if _is_far(m_ts, selected_ts + end_guard_list):
+                    selected_ts.append(m_ts)
+                    middle_budget -= 1
+                    if middle_budget <= 0:
+                        break
+        else:
+            m_ts = _mid_ts(untranslated_in_batch[n_items // 2][1])
+            if _is_far(m_ts, selected_ts + end_guard_list):
+                selected_ts.append(m_ts)
+
+    # Step 4: End of scene / reaction frame
+    if end_ts is not None and len(selected_ts) < max_frames_for_batch and _is_far(end_ts, selected_ts):
+        selected_ts.append(end_ts)
+
+    return sorted(selected_ts)[:max_frames_for_batch]
+
+
 def _build_clean_f2_character_registry(
     character_registry: Optional[Dict[str, Any]],
     episode_profile: Any = None,
@@ -4387,17 +4557,158 @@ _EN_COMP_DIRECT_YOU_RE = re.compile(
 )
 
 
+_EN_TRAILING_EPITHET_VOCATIVE_RE = re.compile(
+    r",\s*(?:(?:you|little|stupid|dumb|silly|poor|dear|sweet|crazy|damn|damned|filthy|dirty|"
+    r"pathetic|worthless|arrogant|noisy|annoying|stubborn|lazy|lucky|clever|sly|old|young|"
+    r"big|small|good|bad|my)\s+){0,2}"
+    r"(?:idiot|idiots|moron|morons|fool|fools|dummy|dummies|jerk|jerks|bastard|bastards|"
+    r"scum|scumbag|punk|punks|brat|brats|loser|losers|coward|cowards|creep|creeps|"
+    r"freak|freaks|weirdo|weirdos|pervert|perverts|traitor|traitors|liar|liars|"
+    r"maniac|maniacs|lunatic|lunatics|psycho|psychos|buffoon|dimwit|blockhead|bonehead|"
+    r"knucklehead|dumbass|jackass|asshole|wretch|vermin|weakling|simpleton|imbecile|"
+    r"nitwit|rascal|scoundrel|villain|fiend|klutz|crybaby|smartass|wiseguy|slacker|"
+    r"amateur|amateurs|novice|rookie|rookies|newbie|peasant|commoner|mortal|mortals|"
+    r"runt|shrimp|squirt|twerp|chump|sucker|dork|nerd|geek|kid|kiddo|kids|boy|boys|"
+    r"girl|girls|lad|lass|pal|pals|buddy|bud|dude|dudes|bro|brother|sis|sister|"
+    r"man|men|woman|women|lady|ladies|gentlemen|sweetheart|honey|darling|dear|babe|baby|"
+    r"champ|chief|boss|captain|commander|general|sir|ma['’]am|madam|miss|mister|master|"
+    r"mistress|lord|milord|milady|prince|princess|king|queen|sensei|senpai|coach|doc|"
+    r"doctor|professor|teacher|partner|comrade|comrades|friend|friends|mate|mates|"
+    r"stranger|warrior|knight|soldier|soldiers|hero|guard|servant|maid|guys|folks|"
+    r"fellas|everyone|everybody|people)"
+    r"[\s\"'”»)\]]*[!?.…]*$",
+    re.IGNORECASE,
+)
+
+_EN_IMP_FOLLOW_OBJ_OR_PARTICLE = frozenset({
+    "it", "them", "him", "her", "me", "us",
+    "this", "that", "these", "those",
+    "the", "my", "our", "a", "an",
+    "up", "down", "out", "off", "away", "back", "over",
+    "harder", "faster", "closer", "still",
+})
+
+_EN_NON_IMPERATIVE_STARTERS = frozenset({
+    # 1P/3P pronouns, demonstratives & quantifiers
+    "i", "we", "he", "she", "it", "they", "me", "us", "him", "her", "them",
+    "my", "our", "his", "its", "their", "mine", "ours", "hers", "theirs",
+    "this", "that", "these", "those", "who", "whom", "whose", "which", "what",
+    "someone", "somebody", "something", "anyone", "anybody", "anything",
+    "everyone", "everybody", "everything", "no", "none", "nobody", "nothing",
+    "one", "some", "any", "all", "both", "each", "every", "either", "neither",
+    "many", "much", "most", "several", "few", "other", "another", "such",
+    "self", "myself", "himself", "herself", "itself", "ourselves", "themselves",
+    # Articles
+    "a", "an", "the",
+    # Conjunctions
+    "and", "or", "nor", "but", "yet", "so", "for", "if", "when", "while", "where",
+    "whereas", "whether", "because", "since", "although", "though", "even", "unless",
+    "until", "till", "before", "after", "once", "as", "than", "lest",
+    # Prepositions
+    "in", "on", "at", "to", "of", "from", "with", "without", "within", "by", "about",
+    "above", "across", "against", "along", "amid", "among", "around", "behind", "below",
+    "beneath", "beside", "besides", "between", "beyond", "despite", "during", "except",
+    "inside", "into", "near", "off", "onto", "out", "outside", "over", "past", "per",
+    "round", "through", "throughout", "toward", "towards", "under", "underneath",
+    "unlike", "up", "upon", "via", "down", "away",
+    # Auxiliaries & modals (except bare 'do'/'have' which form valid imperatives)
+    "am", "is", "are", "was", "were", "been", "being", "has", "had", "does", "did",
+    "will", "would", "shall", "should", "can", "could", "may", "might", "must", "ought",
+    # Sentence adverbs & modifiers
+    "not", "never", "always", "often", "sometimes", "usually", "rarely", "seldom", "ever",
+    "already", "still", "just", "only", "also", "too", "very", "quite", "rather", "pretty",
+    "really", "truly", "actually", "honestly", "seriously", "basically", "literally",
+    "probably", "possibly", "maybe", "perhaps", "surely", "certainly", "definitely",
+    "obviously", "clearly", "apparently", "fortunately", "unfortunately", "hopefully",
+    "frankly", "finally", "eventually", "suddenly", "immediately", "soon", "now", "then",
+    "today", "tomorrow", "yesterday", "tonight", "here", "there", "everywhere", "somewhere",
+    "nowhere", "anywhere", "however", "therefore", "moreover", "furthermore", "meanwhile",
+    "otherwise", "instead", "anyway", "anyhow", "nonetheless", "nevertheless", "regardless",
+    "especially", "particularly", "exactly", "almost", "nearly", "hardly", "barely",
+    "scarcely", "indeed", "well", "right", "left", "straight", "forward", "further",
+    "farther", "faster", "harder", "closer", "better", "worse", "more", "less",
+    "first", "second", "third", "next", "last", "again", "way", "enough", "half", "twice",
+    # Interjections & exclamations
+    "oh", "ah", "uh", "um", "hm", "hmm", "huh", "hey", "hi", "hello", "bye", "goodbye",
+    "yes", "yeah", "yep", "yup", "nope", "nah", "okay", "ok", "alright", "fine", "sure",
+    "wow", "whoa", "woah", "oof", "ouch", "ow", "aw", "aww", "ew", "ugh", "sigh",
+    "ha", "haha", "heh", "hehe", "phew", "yay", "hooray", "bravo", "damn", "darn",
+    "shoot", "crap", "hell", "heck", "god", "gosh", "jeez", "man", "boy", "girl",
+    "dude", "bro", "thanks", "thank", "sorry", "please", "pardon", "welcome", "congrats",
+    "cheers", "alas", "bingo", "shh", "psst", "oi", "yo", "tsk", "hmph",
+    # Common non-verb adjectives & nouns starting verbless fragments
+    "how", "why", "good", "bad", "nice", "great", "true", "false", "real", "fake",
+    "new", "old", "big", "small", "long", "short", "high", "low", "hot", "cold",
+    "warm", "cool", "dark", "light", "full", "empty", "dead", "alive", "safe", "free",
+    "ready", "late", "early", "same", "different", "wrong", "fair", "weird", "strange",
+    "funny", "crazy", "stupid", "dumb", "smart", "sweet", "cute", "ugly", "happy", "sad",
+    "mad", "angry", "glad", "afraid", "scared", "tired", "busy", "hungry", "thirsty",
+    "sick", "perfect", "awesome", "amazing", "terrible", "horrible", "awful",
+    "impossible", "possible", "easy", "hard", "simple", "tough", "rough", "loud",
+    "quiet", "silent", "alone", "together", "time", "day", "night", "morning", "evening",
+    "thing", "stuff", "work", "life", "world", "place", "home", "room", "door", "hand",
+    "head", "heart", "mind", "name", "people", "person", "friend", "family", "mom", "dad",
+    "mother", "father", "brother", "sister", "son", "daughter", "sir", "lady", "lord",
+    "king", "queen", "prince", "princess", "captain", "doctor", "master", "sensei",
+    "senpai", "boss", "chief", "coach", "teacher", "guy", "kid", "child", "baby",
+    "dear", "honey", "darling", "part", "kind", "sort", "lot", "bit", "piece", "rest",
+    "whole", "course",
+})
+
+_EN_LEADING_INTERJECTION_STRIP_RE = re.compile(
+    r"^(?:(?:hey|oi|yo|well|oh|ah|uh|um|ugh|heh|hm|hmm|now|okay|ok|alright|all\s+right|"
+    r"fine|right|sure|yes|yeah|no|nope|come\s+on|c['’]mon|please|excuse\s+me|sorry)\s*,\s*)+",
+    re.IGNORECASE,
+)
+_EN_LEADING_VOCATIVE_STRIP_RE = re.compile(
+    r"^[A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż0-9_-]{1,}(?:-(?:san|kun|chan|sama|senpai|sensei|dono))?,\s+"
+)
+
+
 def _has_en_2p_or_imperative(clean_en: str) -> bool:
-    """Returns True if cleaned EN text contains 2nd-person pronouns, comparative/prepositional 'you', or an imperative verb clause."""
+    """
+    Returns True if cleaned EN text contains 2nd-person pronouns, comparative/prepositional 'you',
+    a trailing epithetic/personal vocative (', <epithet>'), or an imperative verb clause
+    (explicit starter or generalized base-verb + object/particle syntax).
+    """
     txt = re.sub(r"\{[^}]*\}", "", str(clean_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
     if not txt:
         return False
     if _EN_2P_PRON_RE.search(txt) or _EN_POLITE_IMPERATIVE_RE.search(txt) or _EN_PREP_COMP_YOU_RE.search(txt):
         return True
-    body = re.sub(r"^[A-ZĄĆĘŁŃÓŚŹŻ][A-Za-zĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż0-9_-]{1,},\s+", "", txt).strip()
-    body = re.sub(r"^[\"'„”»(\[]+\s*", "", body).strip()
-    if _EN_IMPERATIVE_START_RE.search(body) and not body.endswith("?"):
+    if _EN_TRAILING_EPITHET_VOCATIVE_RE.search(txt):
         return True
+
+    body = _EN_LEADING_VOCATIVE_STRIP_RE.sub("", txt).strip()
+    body = re.sub(r"^[\"'„”»(\[\-–—]+\s*", "", body).strip()
+    if _EN_IMPERATIVE_START_RE.search(body) and not body.rstrip(" \"'”»)]").endswith("?"):
+        return True
+
+    # Generalized English imperative syntax (Standard 15.5a Domena 3):
+    # Strip optional leading interjection(s), vocative, and 'please'/'just', then verify base verb + obj/particle.
+    imp_body = re.sub(r"^[\"'„”»(\[\-–—]+\s*", "", txt).strip()
+    for _ in range(2):
+        prev_imp = imp_body
+        imp_body = _EN_LEADING_INTERJECTION_STRIP_RE.sub("", imp_body).strip()
+        imp_body = _EN_LEADING_VOCATIVE_STRIP_RE.sub("", imp_body).strip()
+        if imp_body == prev_imp:
+            break
+    imp_body = re.sub(r"^(?:please|just)\s+", "", imp_body, flags=re.IGNORECASE).strip()
+    if imp_body and not imp_body.rstrip(" \"'”»)]").endswith("?"):
+        m_imp = re.match(r"^([A-Za-z][A-Za-z'’-]*)\s+([A-Za-z]+)\b", imp_body)
+        if m_imp:
+            first_w = m_imp.group(1).lower()
+            second_w = m_imp.group(2).lower()
+            if (
+                len(first_w) >= 2
+                and "'" not in first_w
+                and "’" not in first_w
+                and first_w not in _EN_NON_IMPERATIVE_STARTERS
+                and not first_w.endswith(("ed", "ing"))
+                and not (first_w.endswith("s") and not first_w.endswith("ss"))
+                and second_w in _EN_IMP_FOLLOW_OBJ_OR_PARTICLE
+            ):
+                return True
     return False
 
 
@@ -5684,12 +5995,118 @@ def _strip_ass_and_quotes_for_13x4b(pl_text: str) -> str:
     return re.sub(r"\s+", " ", txt).strip()
 
 
+_EPICENE_PRED_INST_PROTECTED_F2 = frozenset({
+    "potworem", "dzieckiem", "włóczęgą", "tchórzem",
+})
+_MASC_PRED_INST_F2: frozenset = frozenset(
+    m.strip().lower()
+    for m, f in PREDICATE_NOUNS_INSTRUMENTAL_PAIRS
+    if m.strip().lower() != f.strip().lower()
+    and " " not in m.strip()
+    and m.strip().lower() not in _EPICENE_PRED_INST_PROTECTED_F2
+)
+_FEM_PRED_INST_F2: frozenset = frozenset(
+    f.strip().lower()
+    for m, f in PREDICATE_NOUNS_INSTRUMENTAL_PAIRS
+    if m.strip().lower() != f.strip().lower()
+    and " " not in f.strip()
+    and f.strip().lower() not in _EPICENE_PRED_INST_PROTECTED_F2
+)
+_ALL_PRED_INST_F2: frozenset = _MASC_PRED_INST_F2 | _FEM_PRED_INST_F2
+
+_MASC_2P_VOCATIVE_EPITHETS_F2: frozenset = frozenset({
+    "idioto", "kretynie", "debilu", "wariacie", "szaleńcze",
+    "smarkaczu", "gówniarzu", "chłoptasiu", "głupku", "durniu",
+    "zboczeńcu", "dziwaku", "nieudaczniku", "biedaku", "szczęściarzu",
+})
+_FEM_2P_VOCATIVE_EPITHETS_F2: frozenset = frozenset({
+    "idiotko", "kretynko", "wariatko", "smarkulo", "gówniaro",
+    "kłamczucho", "zdrajczyni", "dziwaczko", "biedaczko", "szczęściaro",
+})
+_ALL_2P_VOCATIVE_EPITHETS_F2: frozenset = _MASC_2P_VOCATIVE_EPITHETS_F2 | _FEM_2P_VOCATIVE_EPITHETS_F2
+
+_COPULA_1P_PRED_F2_RE = re.compile(
+    r"\b(?:jestem|byłem|byłam|zostałem|zostałam|stałem\s+się|stałam\s+się)\b",
+    re.IGNORECASE,
+)
+_COPULA_2P_PRED_F2_RE = re.compile(
+    r"\b(?:jesteś|bądź|byłeś|byłaś|zostałeś|zostałaś)\b",
+    re.IGNORECASE,
+)
+_COPULA_GAP_STOPWORDS_F2 = frozenset({
+    "z", "ze", "przed", "przede", "nad", "nade", "pod", "pode",
+    "między", "pomiędzy", "za", "poza", "wraz", "razem", "przeciw",
+    "przeciwko", "wobec", "przy", "u", "od", "do", "dla", "o", "na",
+    "w", "we", "bez", "przez", "ale", "lecz", "że", "bo", "gdy",
+    "kiedy", "jeśli", "czy", "jak", "niż", "a", "i", "oraz", "lub", "albo",
+})
+_VOCATIVE_PREP_GUARD_F2_RE = re.compile(
+    r"(?:^|(?<!\w))(?:o|w|we|na|po|przy|do|od|dla|u|bez|z|ze|przez)\s+$",
+    re.IGNORECASE,
+)
+_ZDR_3P_GUARD_F2_RE = re.compile(
+    r"(?:^|(?<!\w))(?:ta|tę|tej|ona|to|jakaś|jest|była|została|każda|nasza|wasza|ich|jej|jego)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _match_copula_predicate_noun_f2(
+    clean: str,
+    copula_re: re.Pattern,
+    target_nouns: frozenset,
+) -> Optional[str]:
+    """Matches `<copula> [0..3 modifiers without prepositions/conjunctions] <instrumental_noun>` in clean PL."""
+    if not clean or not target_nouns:
+        return None
+    for m_cop in copula_re.finditer(clean):
+        tail = clean[m_cop.end():]
+        m_seg = re.match(r"^\s+([^.,!?;:\n]{1,65})", tail)
+        if not m_seg:
+            continue
+        words = re.findall(r"[a-ząćęłńóśźż]+", m_seg.group(1), flags=re.IGNORECASE)
+        for idx_w, w in enumerate(words[:4]):
+            w_low = w.lower()
+            if w_low in _COPULA_GAP_STOPWORDS_F2:
+                break
+            if w_low in target_nouns:
+                return f"{m_cop.group(0)} {w}"
+    return None
+
+
+def _match_2p_vocative_epithet_f2(clean: str, target_vocatives: frozenset) -> Optional[str]:
+    """Matches unambiguous gendered 2P personal vocative/epithet outside prepositional/3P contexts."""
+    if not clean or not target_vocatives:
+        return None
+    for m in re.finditer(r"\b([a-ząćęłńóśźż]{4,})\b", clean, flags=re.IGNORECASE):
+        tok_low = m.group(1).lower()
+        if tok_low not in target_vocatives:
+            continue
+        prefix = clean[:m.start()]
+        if _VOCATIVE_PREP_GUARD_F2_RE.search(prefix):
+            continue
+        if tok_low == "zdrajczyni" and _ZDR_3P_GUARD_F2_RE.search(prefix):
+            continue
+        return m.group(1)
+    return None
+
+
 def _has_polish_2p_sg_gendered_form(pl_text: str) -> bool:
-    """Returns True when Polish draft contains a gendered 2nd-person singular verb (past/cond or subjunctive)."""
+    """
+    Returns True when Polish draft contains a gendered 2nd-person singular form
+    (past/cond verb, subjunctive, predicate adjective/noun, or gendered personal vocative epithet).
+    """
     clean = _strip_ass_and_quotes_for_13x4b(pl_text)
     if not clean:
         return False
-    return bool(_PL_2P_SG_PAST_COND_RE.search(clean) or _PL_2P_SG_SUBJUNCTIVE_RE.search(clean))
+    if _PL_2P_SG_PAST_COND_RE.search(clean) or _PL_2P_SG_SUBJUNCTIVE_RE.search(clean):
+        return True
+    if _MASC_2P_PRED_F2_RE.search(clean) or _FEM_2P_PRED_F2_RE.search(clean):
+        return True
+    if _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _ALL_PRED_INST_F2):
+        return True
+    if _match_2p_vocative_epithet_f2(clean, _ALL_2P_VOCATIVE_EPITHETS_F2):
+        return True
+    return False
 
 
 # Standard 14.x-0n (RC-2): Deterministic verified 1P/2P gender mismatch detectors for mandatory F2 escalation
@@ -5884,7 +6301,7 @@ def _extract_verified_addressee_gender_f2(item: Dict[str, Any]) -> Optional[str]
 
 
 def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optional[str]) -> Optional[str]:
-    """Returns the first offending 1P Polish token when draft contradicts verified speaker gender."""
+    """Returns the first offending 1P Polish token/predicate when draft contradicts verified speaker gender."""
     spk_bin = _normalize_binary_gender_f2(speaker_gender)
     if not spk_bin or not pl_text:
         return None
@@ -5897,6 +6314,9 @@ def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optiona
             if w_low.endswith("łam") and _is_non_past_or_noun_lam_f2(w_low, clean, m.start()):
                 continue
             return m.group(1)
+        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2)
+        if m_pred:
+            return m_pred
     elif spk_bin == "FEMALE":
         for m in _MASC_1P_MISMATCH_F2_RE.finditer(clean):
             w_low = m.group(1).lower()
@@ -5905,11 +6325,14 @@ def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optiona
             if w_low.endswith("łem") and is_prepositional_non_verb_lem(clean, m.start()):
                 continue
             return m.group(1)
+        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2)
+        if m_pred:
+            return m_pred
     return None
 
 
 def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional[str]) -> Optional[str]:
-    """Returns the first offending 2P singular Polish form when draft contradicts verified addressee gender."""
+    """Returns the first offending 2P singular Polish form/predicate/vocative when draft contradicts verified addressee gender."""
     tgt_bin = _normalize_binary_gender_f2(target_gender)
     if not tgt_bin or not pl_text:
         return None
@@ -5921,12 +6344,295 @@ def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional
             m = pat.search(clean)
             if m:
                 return m.group(0)
+        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2)
+        if m_pred:
+            return m_pred
+        m_voc = _match_2p_vocative_epithet_f2(clean, _MASC_2P_VOCATIVE_EPITHETS_F2)
+        if m_voc:
+            return m_voc
     elif tgt_bin == "MALE":
         for pat in (_FEM_2P_VERB_F2_RE, _SUBJUNCTIVE_2P_FEM_F2_RE, _FEM_2P_PRED_F2_RE):
             m = pat.search(clean)
             if m:
                 return m.group(0)
+        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2)
+        if m_pred:
+            return m_pred
+        m_voc = _match_2p_vocative_epithet_f2(clean, _FEM_2P_VOCATIVE_EPITHETS_F2)
+        if m_voc:
+            return m_voc
     return None
+
+
+_PL_2P_PLURAL_PRON_DRIFT_RE = re.compile(
+    r"\b(?:wy|was|wam|wami|wasz(?:a|e|ego|emu|ej|ym|ych|ymi|ą)?)\b",
+    re.IGNORECASE,
+)
+_PL_2P_PLURAL_PAST_DRIFT_RE = re.compile(
+    r"\b[a-ząćęłńóśźż]{2,}(?:liście|łyście|libyście|łybyście)\b",
+    re.IGNORECASE,
+)
+_PL_2P_PLURAL_IMP_CIE_DRIFT_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{3,}(?:ajcie|ujcie|ijcie|yjcie|ójcie|ejcie|źcie|dźcie|ńcie|ście|lcie|rcie|wcie|pcie|bcie|mcie|zcie|żcie|czcie|szczcie|acie|ecie|icie|ycie))\b",
+    re.IGNORECASE,
+)
+_PL_2P_PLURAL_CIE_NOUN_EXCLUSIONS = frozenset({
+    "życie", "bycie", "picie", "mycie", "szycie", "wycie", "bicie", "rycie", "tycie", "krycie",
+    "odkrycie", "przeżycie", "użycie", "spożycie", "zużycie", "zażycie", "wykrycie", "nakrycie",
+    "przykrycie", "zakrycie", "zdobycie", "przybycie", "przebycie", "nabycie", "pozbycie",
+    "odbycie", "rozbicie", "zabicie", "pobicie", "odbicie", "przebicie", "wybicie", "wbicie",
+    "szczęście", "nieszczęście", "wejście", "wyjście", "zejście", "dojście", "odejście",
+    "nadejście", "przejście", "podejście", "zajście", "przyjście", "rozejście",
+    "zdjęcie", "ujęcie", "pojęcie", "zajęcie", "przyjęcie", "podjęcie", "odjęcie", "wyjęcie",
+    "objęcie", "przejęcie", "nacięcie", "przecięcie", "rozcięcie", "odcięcie", "wycięcie",
+    "cięcie", "zgięcie", "wygięcie", "ugięcie", "napięcie", "spięcie", "zapięcie", "odpięcie",
+    "wspięcie", "klęcie", "przeklęcie", "zaklęcie", "dęcie", "zadęcie", "wszczęcie",
+    "rozpoczęcie", "poczęcie", "wzięcie", "powzięcie", "dziecię", "trzecie", "stulecie",
+    "tysiąclecie", "dziesięciolecie", "bracie", "tacie", "liście", "goście", "wieście",
+    "babcie", "ciocie", "teście", "otwarcie", "wsparcie", "starcie", "oparcie", "natarcie",
+    "rozdarcie", "żarcie", "parcie", "tarcie", "darcie", "umarcie", "poparcie", "skrycie",
+    "ukrycie", "kobiecie", "planecie", "rakiecie", "gazecie", "diecie", "monecie", "poecie",
+    "karecie", "palecie", "toalecie", "kasecie", "tablecie", "robocie", "ochocie", "sierocie",
+    "istocie", "cnocie", "psocie", "dobrocie", "głupocie", "powiecie", "świecie", "mieście",
+}) | POLISH_NON_VERB_CIE_SSOT
+
+_PL_2P_SG_PRON_DRIFT_RE = re.compile(
+    r"\b(?:ty|cię|ciebie|tobie|tobą|twój|twoj[aąeiu]\w*|"
+    r"ci(?!\s+(?:wszyscy|sami|którzy|ludzie|żołnierze|rycerze|mężczyźni|chłopcy|goście|"
+    r"uczniowie|strażnicy|słudzy|starsi|młodsi|inni|drudzy|dwaj|trzej|obaj|tamci|moi|"
+    r"nasi|wasi|jej|jego|ich)\b))\b",
+    re.IGNORECASE,
+)
+_PL_2P_SG_VERB_DRIFT_RE = re.compile(
+    r"\b(?:[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś)|jesteś|będziesz|masz|wiesz|chcesz|"
+    r"możesz|musisz|powinieneś|powinnaś|robisz|widzisz|słyszysz|mówisz|myślisz|idziesz|"
+    r"stoisz|siedzisz|dasz|weźmiesz|pójdziesz|przyjdziesz|zrobisz|powiesz|dostaniesz|"
+    r"zostaniesz|znasz|czujesz|rozumiesz|pamiętasz|zapomnisz|wybaczysz|wierzysz|ufasz|"
+    r"szukasz|czekasz|patrzysz|słuchasz|pytasz|odpowiesz|pomożesz|walczysz|uciekasz|"
+    r"wracasz|uważasz|przestaniesz|trzymasz|łapiesz|rzucisz|bijesz|pokażesz|sprawdzisz|"
+    r"zobaczysz|bierzesz|jesz|pijesz|śpisz)\b",
+    re.IGNORECASE,
+)
+_PL_2P_SG_IMP_DRIFT_RE = re.compile(
+    r"\b(?:stój|chodź|zrób|daj|weź|patrz|spójrz|słuchaj|posłuchaj|czekaj|zaczekaj|poczekaj|"
+    r"uciekaj|ruszaj|zostaw|puść|odejdź|wracaj|wróć|uważaj|przestań|spadaj|wynoś|siadaj|"
+    r"usiądź|wstań|padnij|kryj|broń|walcz|atakuj|pomóż|powiedz|odpowiedz|pytaj|otwórz|"
+    r"zamknij|milcz|bądź|trzymaj|łap|rzuć|bij|zabij|zniszcz|pokaż|sprawdź|zobacz|bierz|"
+    r"jedz|pij|śpij|obudź|pamiętaj|zapomnij|wybacz|przeproś|uwierz|zaufaj|biegnij|skacz|"
+    r"szukaj|znajdź|oddaj|przynieś|zanieś|podnieś|połóż|wyjdź|wejdź|zejdź|przejdź|podejdź|"
+    r"cofnij|zatrzymaj|pchnij|ciągnij|strzelaj|uderz|kopnij|tnij|unikaj|leć|płyń|jedź|"
+    r"pomyśl|zastanów|spróbuj|zacznij|skończ|zostań|wybierz|zdecyduj|obiecaj|mów|gadaj|"
+    r"krzycz|odpocznij|uspokój|dołącz|pozwól|zabierz|odsuń|przesuń|naciśnij|wciśnij|"
+    r"pilnuj|chroń|ratuj|ocal|idź|przyjdź|pójdź|wiej|zmykaj|zwiewaj|bój|martw|płacz|"
+    r"śmiej|dotykaj|poddawaj|kłam|żartuj|przesadzaj|przejmuj|denerwuj|gniewaj|przeszkadzaj)\b",
+    re.IGNORECASE,
+)
+_PL_2P_SG_GEN_IMP_RE = re.compile(
+    r"(?:^|(?:[,;–—\-]|[.!?])\s*|\b(?:nie|proszę|już|zaraz|natychmiast|szybko|lepiej|tylko|no|po\s+prostu)\s+)"
+    r"([a-ząćęłńóśźż]{3,}(?:aj|uj|ij|yj))\b",
+    re.IGNORECASE,
+)
+_PL_2P_SG_GEN_IMP_NOUN_EXCLUSIONS = frozenset({
+    "kraj", "raj", "maj", "gaj", "zwyczaj", "urodzaj", "rodzaj", "obyczaj", "tramwaj",
+    "huk", "wuj", "bój", "strój", "pokój", "zdrój", "gnój", "słój", "rój", "kij", "ryj",
+    "krój", "nabój", "rozbój", "przebój", "postój", "przestój", "zastój", "niepokój",
+    "spokój", "zbój", "sój", "łój", "szuja", "kraj", "olej", "klej", "kolej", "złodziej",
+    "dobrodziej", "kołodziej", "czarodziej", "bylej", "dalej", "wyżej", "niżej", "bliżej",
+    "gorzej", "lepiej", "łatwiej", "trudniej", "szybciej", "wolniej", "mocniej", "słabiej",
+    "więcej", "mniej", "później", "wcześniej", "dawniej", "dzisiaj", "wczoraj", "tutaj",
+    "bodaj", "niechaj", "wszak", "zazwyczaj",
+})
+_PL_2P_SG_PRES_SZ_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{3,}(?:asz|esz|isz|ysz))\b",
+    re.IGNORECASE,
+)
+_PL_2P_SG_PRES_SZ_EXCLUSIONS = frozenset({
+    "nasz", "wasz", "marsz", "farsz", "wiersz", "grosz", "kosz", "klosz", "tusz", "plusz",
+    "mysz", "wesz", "klawisz", "afisz", "derwisz", "fetysz", "haszysz", "gulasz", "pałasz",
+    "kalosz", "rozkosz", "arkusz", "ratusz", "geniusz", "kapelusz", "pióropusz", "fundusz",
+    "korsarz", "lekarz", "pisarz", "cesarz", "kucharz", "malarz", "murarz", "piekarz",
+    "stolarz", "żeglarz", "gospodarz", "sekretarz", "korytarz", "cmentarz", "ołtarz",
+    "kalendarz", "komentarz", "rycerz", "żołnierz", "pasterz", "harcerz", "talerz",
+    "kołnierz", "pancerz", "pacierz", "macierz", "kalisz", "tomasz", "łukasz", "mateusz",
+    "tadeusz", "dariusz", "mariusz", "juliusz", "szkic", "flesz", "płaszcz",
+})
+_PL_IMPERSONAL_ONLY_RE = re.compile(
+    r"\b(?:trzeba|można|warto|należy|wystarczy|wypada)\b",
+    re.IGNORECASE,
+)
+_SCENE_DIAG_GROUP_CUE_RE = re.compile(
+    r"\b(?:grup[aęyią]|tłum\w*|gang\w*|oddział\w*|band[aęyą]|drużyn\w*|zgra\w*|ekip[aęyą]|"
+    r"uczni(?:ów|owie)|żołnierz\w*|strażnik\w*|bandyt\w*|opryszk\w*|chuligan\w*|napastnik\w*|"
+    r"przeciwnik\w*|wrog(?:ów|owie)|wszystkich|kilk(?:u|a|oro)\s+osób|wielu\s+rozmówc\w*|"
+    r"group|crowd|gang|squad|thugs|bandits|soldiers|guards|students)\b",
+    re.IGNORECASE,
+)
+
+
+def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dict[int, List[int]]:
+    """
+    Standard 15.5a (Domena 3): Pure deterministic detector for intra-turn 2nd-person number drift
+    (plural <-> singular switch within the same speaker turn, gap <= 4500 ms, no splitting singular vocative).
+    Returns mapping {conflicted_pos: [partner_pos, ...]} for F2 scoring (+200) and A1 pairing.
+    """
+    if not pass1_items or len(pass1_items) < 2:
+        return {}
+
+    _unknown_spk = frozenset({"", "unknown", "/", "none", "postać", "postac"})
+
+    def _item_speaker(it: Dict[str, Any]) -> str:
+        for k in ("speaker_name", "speaker", "raw_actor", "actor"):
+            v = str(it.get(k) or "").strip()
+            if v:
+                cl = extract_clean_speaker_name(v).strip().lower()
+                if cl and cl not in _unknown_spk:
+                    return cl
+        ev_o = it.get("event")
+        if ev_o is not None:
+            v = str(getattr(ev_o, "name", "") or "").strip()
+            if v:
+                cl = extract_clean_speaker_name(v).strip().lower()
+                if cl and cl not in _unknown_spk:
+                    return cl
+        return ""
+
+    def _item_times(it: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
+        st = it.get("start_ms")
+        en = it.get("end_ms")
+        ev_o = it.get("event")
+        if st is None:
+            st = it.get("start") if it.get("start") is not None else (getattr(ev_o, "start", None) if ev_o is not None else None)
+        if en is None:
+            en = it.get("end") if it.get("end") is not None else (getattr(ev_o, "end", None) if ev_o is not None else None)
+        return (int(st) if st is not None else None), (int(en) if en is not None else None)
+
+    def _has_pl_2p_plural(clean_pl: str) -> bool:
+        if not clean_pl:
+            return False
+        if _PL_2P_PLURAL_PRON_DRIFT_RE.search(clean_pl) or _PL_2P_PLURAL_PAST_DRIFT_RE.search(clean_pl):
+            return True
+        if has_2nd_person_plural_verb(clean_pl):
+            return True
+        for m in _PL_2P_PLURAL_IMP_CIE_DRIFT_RE.finditer(clean_pl):
+            tok_l = m.group(1).lower()
+            if tok_l in _PL_2P_PLURAL_CIE_NOUN_EXCLUSIONS:
+                continue
+            if is_prepositional_non_verb_cie(clean_pl, m.start(1)):
+                continue
+            return True
+        return False
+
+    def _has_pl_2p_singular(clean_pl: str, clean_en: str) -> bool:
+        if not clean_pl:
+            return False
+        if clean_en and is_generic_impersonal_you(clean_en):
+            return False
+        for m_pr in _PL_2P_SG_PRON_DRIFT_RE.finditer(clean_pl):
+            if m_pr.group(0).lower() == "ci" and m_pr.start() == 0 and m_pr.group(0)[0].isupper():
+                continue
+            return True
+        if _PL_2P_SG_VERB_DRIFT_RE.search(clean_pl):
+            return True
+        for m_sz in _PL_2P_SG_PRES_SZ_RE.finditer(clean_pl):
+            if m_sz.group(1).lower() not in _PL_2P_SG_PRES_SZ_EXCLUSIONS:
+                return True
+        if _PL_2P_SG_IMP_DRIFT_RE.search(clean_pl):
+            if _PL_IMPERSONAL_ONLY_RE.search(clean_pl):
+                return False
+            if not clean_en or _has_en_2p_or_imperative(clean_en):
+                return True
+        if not _PL_IMPERSONAL_ONLY_RE.search(clean_pl) and (not clean_en or _has_en_2p_or_imperative(clean_en)):
+            for m_gi in _PL_2P_SG_GEN_IMP_RE.finditer(clean_pl):
+                if m_gi.group(1).lower() not in _PL_2P_SG_GEN_IMP_NOUN_EXCLUSIONS:
+                    return True
+        return False
+
+    # Build spoken turns of same speaker (gap <= 4500 ms, split on sign/song/monologue/other speaker/new singular vocative)
+    turns: List[List[int]] = []
+    curr_turn: List[int] = []
+    curr_spk = ""
+    prev_end_ms: Optional[int] = None
+
+    for pos, it in enumerate(pass1_items):
+        if it.get("is_sign") or it.get("is_song"):
+            if curr_turn:
+                turns.append(curr_turn)
+                curr_turn = []
+                curr_spk = ""
+                prev_end_ms = None
+            continue
+        if it.get("is_internal_monologue") or it.get("is_thought"):
+            if curr_turn:
+                turns.append(curr_turn)
+                curr_turn = []
+                curr_spk = ""
+                prev_end_ms = None
+            continue
+
+        spk = _item_speaker(it)
+        st_ms, en_ms = _item_times(it)
+        en_txt = str(it.get("en") or "")
+        has_new_sg_voc = bool(it.get("vocative_lock")) or _has_singular_name_vocative(en_txt)
+
+        if not spk:
+            if curr_turn:
+                turns.append(curr_turn)
+                curr_turn = []
+                curr_spk = ""
+                prev_end_ms = None
+            continue
+
+        gap_ok = True
+        if prev_end_ms is not None and st_ms is not None:
+            gap_ok = (st_ms - prev_end_ms) <= 4500
+        elif it.get("time_gap_ms") is not None:
+            gap_ok = int(it["time_gap_ms"]) <= 4500
+
+        if curr_turn and spk == curr_spk and gap_ok and not has_new_sg_voc:
+            curr_turn.append(pos)
+            prev_end_ms = en_ms if en_ms is not None else prev_end_ms
+        else:
+            if curr_turn:
+                turns.append(curr_turn)
+            curr_turn = [pos]
+            curr_spk = spk
+            prev_end_ms = en_ms
+
+    if curr_turn:
+        turns.append(curr_turn)
+
+    drift_map: Dict[int, List[int]] = {}
+    for turn_positions in turns:
+        if len(turn_positions) < 2:
+            continue
+        plural_pos: List[int] = []
+        singular_pos: List[int] = []
+        for pos in turn_positions:
+            it = pass1_items[pos]
+            en_txt = str(it.get("en") or "")
+            pl_clean = _strip_ass_and_quotes_for_13x4b(str(it.get("pl") or it.get("polish_text") or ""))
+            if not pl_clean:
+                continue
+            has_pl = _has_pl_2p_plural(pl_clean)
+            if has_pl:
+                plural_pos.append(pos)
+            else:
+                if bool(it.get("vocative_lock")) or _has_singular_name_vocative(en_txt):
+                    continue
+                if _has_pl_2p_singular(pl_clean, en_txt):
+                    singular_pos.append(pos)
+
+        if plural_pos and singular_pos:
+            for p_pos in plural_pos:
+                for s_pos in singular_pos:
+                    drift_map.setdefault(p_pos, [])
+                    if s_pos not in drift_map[p_pos]:
+                        drift_map[p_pos].append(s_pos)
+                    drift_map.setdefault(s_pos, [])
+                    if p_pos not in drift_map[s_pos]:
+                        drift_map[s_pos].append(p_pos)
+
+    return drift_map
 
 
 _PL_DWORSKI_TY_DRIFT_RE = re.compile(
@@ -7384,6 +8090,9 @@ class MultimodalTranslator:
         self.character_registry: Dict[str, str] = {}
         self.combined_glossary: Dict[str, str] = {}
         self.series_bible = None
+        self._scene_cuts_attempted: bool = False
+        self.effective_scene_boundaries: List[int] = []
+        self.hard_scene_boundaries: List[int] = []
         # Standard 13.x-4b: Cross-Batch Sticky T-V Memory (seq_key -> {speaker_low: (target_name, tv_directive)})
         self._sticky_tv_by_sequence: Dict[str, Dict[str, Tuple[str, str]]] = {}
         self._sticky_tv_last_ms: Dict[str, Tuple[str, str, str, int]] = {}
@@ -10886,24 +11595,70 @@ class MultimodalTranslator:
         sb_inst = getattr(self, "series_bible", None)
         char_reg = getattr(self, "character_registry", None)
         style_rep = getattr(self, "style_report", None)
+        eff_boundaries = (
+            getattr(self, "effective_scene_boundaries", None)
+            or getattr(self, "scene_cuts_ms", None)
+            or []
+        )
+        _ordinal_role_re = re.compile(
+            r"^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\s_-]{1,24}\s+(?:[A-Z]|\d+)$"
+        )
+        _en_1p_pl_re = re.compile(r"\b(?:we|us|our|ours|we['’](?:re|ve|ll|d))\b", re.IGNORECASE)
 
-        metadata_list: List[Dict[str, Any]] = []
-        for pos, (orig_idx, ev, clean_txt, ts_pref) in enumerate(batch_events):
-            vtype = detect_event_visual_type(ev, ts_pref, style_report=style_rep)
-            is_sign = bool(vtype.get("is_sign"))
-            is_song = bool(is_song_line(ev, clean_txt))
-            st_low = str(getattr(ev, "style", "") or "").lower()
-            raw_spk = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
-            clean_spk = extract_clean_speaker_name(raw_spk).strip() if raw_spk else ""
-            is_mono = bool(
+        def _is_group_or_ordinal_speaker(raw_name: str) -> bool:
+            s_raw = str(raw_name or "").strip()
+            if not s_raw:
+                return False
+            if is_generic_actor_or_category(s_raw) or _is_mob_or_crowd_speaker(s_raw) or is_plural_actor(s_raw):
+                return True
+            if _ordinal_role_re.match(s_raw):
+                return True
+            return False
+
+        # Pre-pass lightweight per-position flags for +/- 4 dialogue window lookup
+        pos_info: List[Dict[str, Any]] = []
+        for orig_idx, ev, clean_txt, ts_pref in batch_events:
+            vt = detect_event_visual_type(ev, ts_pref, style_report=style_rep)
+            i_sign = bool(vt.get("is_sign"))
+            i_song = bool(is_song_line(ev, clean_txt))
+            st_l = str(getattr(ev, "style", "") or "").lower()
+            r_spk = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+            c_spk = extract_clean_speaker_name(r_spk).strip() if r_spk else ""
+            i_mono = bool(
                 getattr(ev, "is_internal_monologue", False)
                 or getattr(ev, "italic", 0) in (1, -1)
-                or any(k in st_low for k in ("italic", "thought", "internal"))
-                or raw_spk.lower().endswith(("/i", "\\i"))
+                or any(k in st_l for k in ("italic", "thought", "internal"))
+                or r_spk.lower().endswith(("/i", "\\i"))
             )
+            a_seq = _get_active_dramatic_sequence(eff_ep_prof, ev)
+            pos_info.append({
+                "orig_idx": orig_idx,
+                "ev": ev,
+                "clean_txt": clean_txt,
+                "is_sign": i_sign,
+                "is_song": i_song,
+                "is_mono": i_mono,
+                "raw_spk": r_spk,
+                "clean_spk": c_spk,
+                "active_seq": a_seq,
+                "start": int(getattr(ev, "start", 0) or 0),
+                "end": int(getattr(ev, "end", 0) or 0),
+            })
 
-            active_seq = _get_active_dramatic_sequence(eff_ep_prof, ev)
+        metadata_list: List[Dict[str, Any]] = []
+        for pos, info in enumerate(pos_info):
+            orig_idx = info["orig_idx"]
+            ev = info["ev"]
+            clean_txt = info["clean_txt"]
+            is_sign = info["is_sign"]
+            is_song = info["is_song"]
+            is_mono = info["is_mono"]
+            raw_spk = info["raw_spk"]
+            clean_spk = info["clean_spk"]
+            active_seq = info["active_seq"]
+
             is_mixed_scene = False
+            is_confirmed_closed_dyad = False
             if active_seq is not None:
                 seq_fo = bool(
                     active_seq.get("female_only_scene", False)
@@ -10915,12 +11670,23 @@ class MultimodalTranslator:
                     if isinstance(active_seq, dict)
                     else getattr(active_seq, "male_only_scene", False)
                 )
+                seq_chars = (
+                    active_seq.get("characters_present")
+                    if isinstance(active_seq, dict)
+                    else getattr(active_seq, "characters_present", None)
+                ) or []
+                seq_topo = str(
+                    (active_seq.get("topology_type") if isinstance(active_seq, dict) else getattr(active_seq, "topology_type", ""))
+                    or ""
+                ).strip().upper()
+                if (
+                    seq_topo == "DYAD"
+                    and 1 <= len(seq_chars) <= 2
+                    and not any(_is_group_or_ordinal_speaker(str(cp)) for cp in seq_chars)
+                    and (not clean_spk or any(str(cp).strip().lower() == clean_spk.lower() for cp in seq_chars))
+                ):
+                    is_confirmed_closed_dyad = True
                 if not seq_fo and not seq_mo:
-                    seq_chars = (
-                        active_seq.get("characters_present")
-                        if isinstance(active_seq, dict)
-                        else getattr(active_seq, "characters_present", None)
-                    ) or []
                     seq_genders = {
                         _resolve_k15_participant_gender(
                             str(cp),
@@ -10968,6 +11734,85 @@ class MultimodalTranslator:
             )
             is_uncertain_2p = not has_confident_tgt
 
+            # Standard 15.5a (Domena 3): is_uncertain_2p_number (independent of is_mixed_scene)
+            is_uncertain_2p_number = False
+            if (
+                not is_sign
+                and not is_song
+                and not is_mono
+                and is_2p_line
+                and not is_generic_2p
+                and not has_confident_tgt
+                and not is_confirmed_closed_dyad
+            ):
+                curr_start_ms = info["start"]
+                # Find previous spoken dialogue line (in batch or lookback_history)
+                prev_diag_end: Optional[int] = None
+                prev_diag_raw_spk = ""
+                for p_i in range(pos - 1, -1, -1):
+                    p_inf = pos_info[p_i]
+                    if p_inf["is_sign"] or p_inf["is_song"] or p_inf["is_mono"]:
+                        continue
+                    prev_diag_end = p_inf["end"]
+                    prev_diag_raw_spk = p_inf["raw_spk"] or p_inf["clean_spk"]
+                    break
+                if prev_diag_end is None and lookback_history:
+                    for lb_it in reversed(lookback_history):
+                        if lb_it.get("is_internal_monologue") or lb_it.get("is_thought"):
+                            continue
+                        prev_diag_end = int(lb_it.get("end_ms") or lb_it.get("end") or 0)
+                        prev_diag_raw_spk = str(lb_it.get("speaker") or "").strip()
+                        break
+
+                cond_gap_or_boundary = False
+                if prev_diag_end is not None:
+                    if (curr_start_ms - prev_diag_end) >= 4000:
+                        cond_gap_or_boundary = True
+                    elif eff_boundaries and any(prev_diag_end <= b <= curr_start_ms for b in eff_boundaries):
+                        cond_gap_or_boundary = True
+
+                cond_prev_group_speaker = _is_group_or_ordinal_speaker(prev_diag_raw_spk) if prev_diag_raw_spk else False
+
+                cond_window_plural = False
+                opp_speakers: set = set()
+                curr_spk_low = (clean_spk or raw_spk).lower()
+                # Scan up to 4 dialogue lines backward and 4 forward within same scene/sequence
+                for step_dir in (-1, 1):
+                    collected = 0
+                    scan_idx = pos + step_dir
+                    anchor_prev_end = info["start"] if step_dir == -1 else info["end"]
+                    while 0 <= scan_idx < len(pos_info) and collected < 4:
+                        n_inf = pos_info[scan_idx]
+                        scan_idx += step_dir
+                        if n_inf["is_sign"] or n_inf["is_song"] or n_inf["is_mono"]:
+                            continue
+                        if active_seq is not None and n_inf["active_seq"] is not None and n_inf["active_seq"] is not active_seq:
+                            break
+                        if step_dir == -1:
+                            t_lo, t_hi = n_inf["end"], anchor_prev_end
+                            anchor_prev_end = n_inf["start"]
+                        else:
+                            t_lo, t_hi = anchor_prev_end, n_inf["start"]
+                            anchor_prev_end = n_inf["end"]
+                        if eff_boundaries and t_hi > t_lo and any(t_lo <= b <= t_hi for b in eff_boundaries):
+                            break
+                        collected += 1
+                        other_spk = (n_inf["raw_spk"] or n_inf["clean_spk"]).strip()
+                        other_low = (n_inf["clean_spk"] or n_inf["raw_spk"]).strip().lower()
+                        if other_spk and other_low != curr_spk_low:
+                            opp_speakers.add(other_spk.lower())
+                            if _en_1p_pl_re.search(n_inf["clean_txt"]):
+                                cond_window_plural = True
+                                break
+                    if cond_window_plural:
+                        break
+                if len(opp_speakers) >= 2:
+                    cond_window_plural = True
+
+                is_uncertain_2p_number = bool(
+                    cond_gap_or_boundary or cond_prev_group_speaker or cond_window_plural
+                )
+
             metadata_list.append(
                 {
                     "orig_idx": orig_idx,
@@ -10978,6 +11823,7 @@ class MultimodalTranslator:
                     "is_2p_line": is_2p_line,
                     "is_generic_2p": is_generic_2p,
                     "is_uncertain_2p": is_uncertain_2p,
+                    "is_uncertain_2p_number": is_uncertain_2p_number,
                     "speaker": clean_spk or raw_spk,
                 }
             )
@@ -11078,44 +11924,10 @@ class MultimodalTranslator:
         temp_audio_file = None
         try:
             if video_path and os.path.exists(video_path):
-                raw_timestamps: List[int] = []
-            
-                # 1. Start line
-                raw_timestamps.append((untranslated_in_batch[0][1].start + untranslated_in_batch[0][1].end) // 2)
-
-                N = len(untranslated_in_batch)
-                max_frames_for_batch = min(8, max(4, N // 10))
-
-                # 2. Priority: Signs and On-screen captions for OCR
-                for _, ev, clean_txt, ts_pref in untranslated_in_batch:
-                    vtype = detect_event_visual_type(ev, ts_pref, style_report=getattr(self, "style_report", None))
-                    if vtype.get("is_sign") or (clean_txt.startswith("[") and clean_txt.endswith("]")):
-                        sign_ts = (ev.start + ev.end) // 2
-                        raw_timestamps.append(sign_ts)
-                        if len(raw_timestamps) >= max_frames_for_batch:
-                            break
-
-                # 3. Middle / Scene transition frames
-                if N >= 8 and len(raw_timestamps) < max_frames_for_batch:
-                    step_slots = max(2, max_frames_for_batch - len(raw_timestamps) - 1)
-                    for s_i in range(1, step_slots + 1):
-                        idx_slot = min(N - 1, (s_i * N) // (step_slots + 1))
-                        raw_timestamps.append((untranslated_in_batch[idx_slot][1].start + untranslated_in_batch[idx_slot][1].end) // 2)
-                elif N >= 3 and len(raw_timestamps) < 3:
-                    raw_timestamps.append((untranslated_in_batch[N // 2][1].start + untranslated_in_batch[N // 2][1].end) // 2)
-
-                # 4. End of scene / Reaction frame
-                if N >= 2 and len(raw_timestamps) < max_frames_for_batch:
-                    raw_timestamps.append((untranslated_in_batch[-1][1].start + untranslated_in_batch[-1][1].end) // 2)
-
-                # Sort and deduplicate timestamps (min 1500ms apart)
-                raw_timestamps = sorted(raw_timestamps)
-                deduped_ts: List[int] = []
-                for ts in raw_timestamps:
-                    if not deduped_ts or all(abs(ts - existing) >= 1500 for existing in deduped_ts):
-                        deduped_ts.append(ts)
-                    if len(deduped_ts) >= max_frames_for_batch:
-                        break
+                deduped_ts = _select_batch_reference_frame_timestamps(
+                    untranslated_in_batch,
+                    style_report=getattr(self, "style_report", None),
+                )
 
                 for ts in deduped_ts:
                     try:
@@ -12451,6 +13263,29 @@ class MultimodalTranslator:
                 and not is_plural_or_dual_addr
             ):
                 _eff_p2_tgt_cat = "mężczyzna" if tgt_gram_tag == "MASCULINE" else "kobieta"
+            # Standard 15.5a (Domena 3): Neutral F2 verification hint for 2P number (singular vs plural)
+            has_plural_lookahead_hint = bool(getattr(event, "plural_group_lookahead_hint", False))
+            has_diag_group_hint = bool(
+                not vtype.get("is_sign")
+                and not is_internal_monologue
+                and not is_voc_f2
+                and _has_en_2p_or_imperative(clean_en)
+                and tgt_conf == 0.0
+                and time_gap_ms >= 4000
+                and bool(scene_desc and _SCENE_DIAG_GROUP_CUE_RE.search(scene_desc))
+            )
+            plural_num_hint_active = bool(
+                (has_plural_lookahead_hint or has_diag_group_hint)
+                and not vtype.get("is_sign")
+                and not is_internal_monologue
+                and not is_voc_f2
+            )
+            if plural_num_hint_active and "[Weryfikacja liczby 2P:" not in notes:
+                notes = (
+                    f"{notes} [Weryfikacja liczby 2P: kontekst odpowiedzi lub sceny wskazuje na możliwą grupę odbiorców "
+                    f"— zweryfikuj z kadrem i dialogiem liczbę 2. osoby (l. poj. vs l. mn.)]"
+                ).strip()
+
             pass1_items.append({
                 "id": batch_id,
                 "orig_idx": orig_idx,
@@ -12482,6 +13317,7 @@ class MultimodalTranslator:
                 "target_gender": _eff_p2_tgt_cat,
                 "target_confidence": tgt_conf,
                 "vocative_lock": bool(getattr(event, "vocative_lock", False)),
+                "plural_group_lookahead_hint": plural_num_hint_active,
                 "raw_addressee_hypothesis": addressee_cat if tgt_conf < 0.90 else None,
                 "addressee_label": addressee_label if tgt_conf >= 0.90 else "",
                 "telemetry_tag": line_dry_telemetry,
@@ -13212,6 +14048,7 @@ class MultimodalTranslator:
                 return []
 
         detailed_scores = [self._score_phase2_editorial_risk_detailed(it) for it in pass1_items]
+        intra_turn_drift_map = _detect_intra_turn_2p_number_drift(pass1_items)
         pos_scores = sorted([sc for sc, _, _ in detailed_scores if sc > 0])
         if pos_scores:
             n_pos = len(pos_scores)
@@ -13222,6 +14059,12 @@ class MultimodalTranslator:
 
         chosen_map: Dict[int, Any] = {}
         linked_pairs: List[Tuple[int, int]] = []
+        drift_linked_pairs: List[Tuple[int, int]] = []
+        for d_pos, d_partners in intra_turn_drift_map.items():
+            for d_p in d_partners:
+                pair_t = (min(d_pos, d_p), max(d_pos, d_p))
+                if pair_t not in drift_linked_pairs:
+                    drift_linked_pairs.append(pair_t)
         evicted_positions: set = set()
         obs40_evicted_positions: set = set()
         added_partner_positions: set = set()
@@ -13251,6 +14094,11 @@ class MultimodalTranslator:
                             sc_out += hard_bonus - 250
                             r_list[r_i] = f"{tag_pfx}+{hard_bonus}"
                         break
+            if pos_i in intra_turn_drift_map:
+                l1_escalated_positions.add(pos_i)
+                hard_l1_gender_positions.add(pos_i)
+                sc_out += 200
+                r_list.append("intra_turn_2p_number_drift:+200")
             return sc_out
 
         if len(pass1_items) <= 10:
@@ -13260,6 +14108,8 @@ class MultimodalTranslator:
                 prev_it = pass1_items[pos - 1] if pos > 0 else prev_batch_tail
                 is_spk_ch = self._is_speaker_change_lowercase(prev_it, it)
                 base_sc, is_crit, reasons = detailed_scores[pos]
+                if pos in intra_turn_drift_map:
+                    is_crit = True
                 is_high_cps, cps_bonus = self._compute_obs40_cps_bonus(it, reasons, p90_weight)
                 is_high_cpl, cpl_bonus = self._compute_k9_cpl_bonus(it, reasons, p90_weight)
                 row_reasons = list(reasons)
@@ -13278,7 +14128,12 @@ class MultimodalTranslator:
                 it["f2_batch_cap"] = int(eff_batch_cap)
                 it["f2_selected"] = True
                 it["f2_not_selected_reason"] = None
-                chosen.append((0, pos, is_crit, it, is_spk_ch))
+                entry_small = (0, pos, is_crit, it, is_spk_ch)
+                chosen.append(entry_small)
+                chosen_map[pos] = entry_small
+            for dp in drift_linked_pairs:
+                if dp not in linked_pairs:
+                    linked_pairs.append(dp)
         else:
             per_batch_global_cap = max(8, episode_line_cap // max(1, int(total_batches or 1)))
             batch_cap = max(8, min(int(len(pass1_items) * 0.50), per_batch_global_cap))
@@ -13290,6 +14145,8 @@ class MultimodalTranslator:
             for pos, it in enumerate(pass1_items):
                 prev_it = pass1_items[pos - 1] if pos > 0 else prev_batch_tail
                 sc, is_crit, reasons = detailed_scores[pos]
+                if pos in intra_turn_drift_map:
+                    is_crit = True
                 row_reasons = list(reasons)
                 sc = _apply_l1_p90_topup(sc, row_reasons, pos)
                 is_spk_ch = self._is_speaker_change_lowercase(prev_it, it)
@@ -13419,6 +14276,12 @@ class MultimodalTranslator:
                         obs40_evicted_positions.add(evict_pos)
                         chosen_map[h_pos] = h_entry
 
+            for dp in drift_linked_pairs:
+                if dp not in linked_pairs:
+                    linked_pairs.append(dp)
+                paired_positions.add(dp[0])
+                paired_positions.add(dp[1])
+
             chosen = [chosen_map[k] for k in sorted(chosen_map.keys())]
             selected_positions = set(chosen_map.keys())
             for pos, orig_it in enumerate(pass1_items):
@@ -13443,12 +14306,20 @@ class MultimodalTranslator:
                     orig_it["f2_not_selected_reason"] = "below_batch_cap"
 
         pair_notes_by_pos: Dict[int, List[str]] = {}
-        if len(pass1_items) > 10:
-            for a_p, b_p in linked_pairs:
-                if a_p in chosen_map and b_p in chosen_map:
-                    id_a = pass1_items[a_p].get("id")
-                    id_b = pass1_items[b_p].get("id")
-                    if id_a is not None and id_b is not None:
+        drift_pair_set = set(drift_linked_pairs)
+        for a_p, b_p in linked_pairs:
+            if a_p in chosen_map and b_p in chosen_map:
+                id_a = pass1_items[a_p].get("id")
+                id_b = pass1_items[b_p].get("id")
+                if id_a is not None and id_b is not None:
+                    if (a_p, b_p) in drift_pair_set:
+                        pair_notes_by_pos.setdefault(a_p, []).append(
+                            f"[Para spójności z #{id_b}: ujednolić liczbę 2P (l. poj. vs l. mn.) w obrębie jednej tury mówcy]"
+                        )
+                        pair_notes_by_pos.setdefault(b_p, []).append(
+                            f"[Para spójności z #{id_a}: ujednolić liczbę 2P (l. poj. vs l. mn.) w obrębie jednej tury mówcy]"
+                        )
+                    elif len(pass1_items) > 10:
                         pair_notes_by_pos.setdefault(a_p, []).append(
                             f"[Para spójności z #{id_b}: zachowaj ciągłość składni, braku kropki i przypadka]"
                         )
@@ -13459,6 +14330,38 @@ class MultimodalTranslator:
         selected_copies: List[Dict[str, Any]] = []
         for _, pos_sel, is_crit, orig_it, is_spk_ch in chosen:
             it_copy = dict(orig_it)
+            row_reasons_sel = [str(r) for r in (orig_it.get("f2_score_reasons") or [])]
+            if any(r.startswith("verified_2p_gender_mismatch:") for r in row_reasons_sel):
+                tgt_bin_sel = _extract_verified_addressee_gender_f2(orig_it)
+                off_tok_2p = _detect_verified_2p_gender_mismatch_f2(str(orig_it.get("pl") or ""), tgt_bin_sel)
+                if tgt_bin_sel:
+                    it_copy["verified_gender_conflict_flag"] = {
+                        "person": "2P",
+                        "expected_gender": tgt_bin_sel,
+                        "offending_token": off_tok_2p or "",
+                    }
+            elif any(r.startswith("verified_1p_gender_mismatch:") for r in row_reasons_sel):
+                spk_bin_sel = _extract_verified_speaker_gender_f2(orig_it)
+                off_tok_1p = _detect_verified_1p_gender_mismatch_f2(str(orig_it.get("pl") or ""), spk_bin_sel)
+                if spk_bin_sel:
+                    it_copy["verified_gender_conflict_flag"] = {
+                        "person": "1P",
+                        "expected_gender": spk_bin_sel,
+                        "offending_token": off_tok_1p or "",
+                    }
+            if any(r.startswith("en_1p_pl_3p_person_mismatch:") for r in row_reasons_sel):
+                it_copy["has_en_1p_pl_3p_person_mismatch"] = True
+            if any(r.startswith("tv_register_drift:") for r in row_reasons_sel):
+                it_copy["has_tv_register_drift"] = True
+            if pos_sel in intra_turn_drift_map or any(r.startswith("intra_turn_2p_number_drift:") for r in row_reasons_sel):
+                it_copy["has_intra_turn_2p_number_drift"] = True
+                hint_drift = (
+                    "[Korekta spójności liczby 2P w turze: wykryto mieszanie l. poj. i l. mn. w tej samej turze mówcy "
+                    "— ujednolić liczbę 2P (l. poj. albo l. mn.) zgodnie z liczbą odbiorców w scenie]"
+                )
+                existing_notes = str(it_copy.get("notes") or "").strip()
+                if "[Korekta spójności liczby 2P w turze:" not in existing_notes:
+                    it_copy["notes"] = f"{existing_notes} {hint_drift}".strip()
             if is_spk_ch:
                 hint_spk = "[Korekta wielkiej litery na wejściu nowego mówcy]"
                 existing_notes = str(it_copy.get("notes") or "").strip()
@@ -15134,6 +16037,12 @@ class MultimodalTranslator:
             raw_all_entries,
             style_report=getattr(self, "style_report", None),
         )
+        # Standard 15.5a (Domena 2): Preserve timestamps of deduplicated locational SIGN walls before topology build
+        self._dedup_sign_wall_ms = _collect_deduplicated_locational_sign_walls(
+            raw_all_entries,
+            kept_orig_indices={item[0] for item in raw_entries},
+            style_report=getattr(self, "style_report", None),
+        )
         # 1c. Deictic Discourse & Dual-Voice Turn-Taking Resolution (0.00 PLN)
         for re_idx, (orig_idx, ev, clean, ts_prefix) in enumerate(raw_entries):
             if _is_verified_dual_voice_event(ev):
@@ -15795,7 +16704,9 @@ class MultimodalTranslator:
         # Detect FFmpeg scene cuts and black frames once per episode (0.00 PLN)
         self.scene_cuts_ms = []
         self.black_intervals_ms = []
+        self._scene_cuts_attempted = False
         if video_path and os.path.exists(video_path):
+            self._scene_cuts_attempted = True
             try:
                 from scene_snapper import SceneShotSnapper
                 self.scene_cuts_ms = SceneShotSnapper.detect_scene_cuts_ffmpeg(video_path, threshold=0.38)
@@ -15806,6 +16717,12 @@ class MultimodalTranslator:
                     print(f"  [FFmpeg Black Fades]: Wykryto {len(self.black_intervals_ms)} przejść przez czerń (Fade to Black).")
             except Exception as e:
                 logger.warning(f"Nie udało się wykryć cięć montażowych lub czerni: {e}")
+
+        self.effective_scene_boundaries, self.hard_scene_boundaries = _build_effective_scene_boundaries(
+            scene_cuts_ms=self.scene_cuts_ms,
+            black_intervals_ms=self.black_intervals_ms,
+            dedup_sign_wall_ms=getattr(self, "_dedup_sign_wall_ms", None),
+        )
 
         from model_resolver import is_gemini_4_or_hydrogen_model
         if is_gemini_4_or_hydrogen_model(self.model_phase1) and self.batch_size >= 24:
@@ -15859,11 +16776,12 @@ class MultimodalTranslator:
             f0_by_line=getattr(self, "f0_by_line", None),
             series_bible=self.series_bible
         )
-        # Hotfix 11.2.23a (DEF-02): Przekazanie granic scen FFmpeg z poziomu głównego punktu wejścia
+        # Hotfix 11.2.23a (DEF-02) & Standard 15.5a: Unified effective scene boundaries (cuts + black fades + dedup SIGN walls)
         discourse_turns = SceneDiscourseGraph.build_discourse_topology(
             all_events,
             series_bible=self.series_bible,
-            scene_boundaries=getattr(self, "scene_cuts_ms", None)
+            scene_boundaries=getattr(self, "effective_scene_boundaries", None) or getattr(self, "scene_cuts_ms", None),
+            hard_scene_boundaries=getattr(self, "hard_scene_boundaries", None),
         )
         _b5_whisper_by_idx = {
             ev_i: episode_whisper_transcriptions.get(raw_entries[ev_i][0], "")
@@ -15875,7 +16793,7 @@ class MultimodalTranslator:
             discourse_turns=discourse_turns,
             series_bible=self.series_bible,
             whisper_by_idx=_b5_whisper_by_idx,
-            scene_boundaries=getattr(self, "scene_cuts_ms", None),
+            scene_boundaries=getattr(self, "effective_scene_boundaries", None) or getattr(self, "scene_cuts_ms", None),
         )
         if self.flight_recorder:
             try:
@@ -16627,7 +17545,11 @@ class MultimodalTranslator:
         if video_path and os.path.exists(video_path):
             try:
                 from scene_snapper import SceneShotSnapper
-                cuts = getattr(self, "scene_cuts_ms", None) or SceneShotSnapper.detect_scene_cuts_ffmpeg(video_path)
+                cuts = getattr(self, "scene_cuts_ms", None)
+                if not cuts and not getattr(self, "_scene_cuts_attempted", False):
+                    self._scene_cuts_attempted = True
+                    cuts = SceneShotSnapper.detect_scene_cuts_ffmpeg(video_path)
+                    self.scene_cuts_ms = cuts
                 if cuts:
                     kfs = getattr(self, "keyframes_ms", None)
                     final_subs.events, snapped_cnt = SceneShotSnapper.snap_subtitles_to_cuts_and_keyframes(final_subs.events, cuts, keyframes_ms=kfs)

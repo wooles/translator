@@ -8,11 +8,13 @@ translation directly from the original voice track without reliance on flawed En
 
 import os
 import sys
+import wave
 import warnings
 import logging
 import threading
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any
+import numpy as np
 
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -58,6 +60,31 @@ MODEL_ALIASES = {
 }
 
 
+def _load_pcm16_wav_as_float32(wav_path: str) -> Optional[np.ndarray]:
+    """
+    Loads a standard 16 kHz, mono, 16-bit PCM WAV directly via stdlib wave + numpy,
+    returning float32 normalized by / 32768.0 (bypassing PyAV / av.open).
+    Returns None for non-matching formats or read errors so callers can safely fall back.
+    """
+    if not wav_path or not os.path.exists(wav_path):
+        return None
+    try:
+        with wave.open(wav_path, "rb") as wf:
+            if (
+                wf.getframerate() != 16000
+                or wf.getnchannels() != 1
+                or wf.getsampwidth() != 2
+                or wf.getcomptype() != "NONE"
+            ):
+                return None
+            raw_bytes = wf.readframes(wf.getnframes())
+        if not raw_bytes:
+            return np.zeros(0, dtype=np.float32)
+        return np.frombuffer(raw_bytes, dtype="<i2").astype(np.float32) / 32768.0
+    except Exception:
+        return None
+
+
 class JapaneseWhisperEngine:
     def __init__(
         self,
@@ -81,6 +108,9 @@ class JapaneseWhisperEngine:
         self._is_initialized = False
         self._init_lock = threading.Lock()
         self._infer_lock = threading.Lock()
+        self.last_error: Optional[str] = None
+        self.failed_batches_count: int = 0
+        self._error_warning_emitted: bool = False
 
     @staticmethod
     def is_available() -> bool:
@@ -192,9 +222,12 @@ class JapaneseWhisperEngine:
 
         try:
             self._initialize_model()
+            audio_input: Any = _load_pcm16_wav_as_float32(wav_path)
+            if audio_input is None:
+                audio_input = wav_path
             with self._infer_lock:
                 segments, info = self.model.transcribe(
-                    wav_path,
+                    audio_input,
                     language="ja",
                     beam_size=1,
                     vad_filter=True,
@@ -203,7 +236,15 @@ class JapaneseWhisperEngine:
                 transcribed_parts = [segment.text.strip() for segment in segments if segment.text.strip()]
             return "".join(transcribed_parts).strip()
         except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
+            self.failed_batches_count = int(getattr(self, "failed_batches_count", 0)) + 1
             logger.warning(f"Whisper transcription error for {wav_path}: {e}")
+            if not getattr(self, "_error_warning_emitted", False):
+                self._error_warning_emitted = True
+                print(
+                    f"  [Ostrzeżenie Kotoba-Whisper]: Błąd transkrypcji audio "
+                    f"({type(e).__name__}: {e}) — fallback bez transkrypcji."
+                )
             return ""
 
     def transcribe_batch_scene(
@@ -239,9 +280,13 @@ class JapaneseWhisperEngine:
             if initial_prompt:
                 transcribe_kwargs["initial_prompt"] = initial_prompt
 
+            audio_input: Any = _load_pcm16_wav_as_float32(scene_wav_path)
+            if audio_input is None:
+                audio_input = scene_wav_path
+
             with self._infer_lock:
                 segments, info = self.model.transcribe(
-                    scene_wav_path,
+                    audio_input,
                     **transcribe_kwargs
                 )
                 segments_list = list(segments)
@@ -307,5 +352,13 @@ class JapaneseWhisperEngine:
                     final_res[b_id] = "".join(result_segs[b_id]).strip()
             return final_res
         except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
+            self.failed_batches_count = int(getattr(self, "failed_batches_count", 0)) + 1
             logger.warning(f"Batch Whisper transcription error: {e}")
+            if not getattr(self, "_error_warning_emitted", False):
+                self._error_warning_emitted = True
+                print(
+                    f"  [Ostrzeżenie Kotoba-Whisper]: Błąd transkrypcji paczki audio "
+                    f"({type(e).__name__}: {e}) — fallback bez transkrypcji dla paczki."
+                )
             return {}

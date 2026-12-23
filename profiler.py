@@ -1338,7 +1338,7 @@ Twoim zadaniem jest dogłębna, wszechstronna analiza całego skryptu odcinka, a
       * Stabilność formy podmiotu przy tytulaturze: rzeczownik tytularny w pozycji podmiotu zachowuje mianownikową formę imienia. # Standard 9.0 Invariant
    - Rekcja w konstrukcjach matrymonialnych i wymiany: związki frazeologiczne z przyimkiem za rządzą biernikiem.
    - Dostosowanie rejestru stylistycznego: gatunki historyczne i wysokie fantasy wymagają literackiej polszczyzny dialogowej wolnej od kolokwializmów.
-11. SŁOWNIK POJĘĆ BRANŻOWYCH ORAZ FRAZEOLOGIZMÓW: Podawaj czyste, docelowe ekwiwalenty polskie bez technicznych dopisków nawiasowych.
+11. SŁOWNIK POJĘĆ BRANŻOWYCH ORAZ FRAZEOLOGIZMÓW: Podawaj czyste, docelowe ekwiwalenty polskie bez technicznych dopisków nawiasowych. Dla pojęć kultury materialnej (kulinaria, ubiór, przedmioty codziennego użytku) rozpoznawalnych w polskiej popkulturze i obecnych w japońskiej ścieżce językowej preferuj zwięzłą, utrwaloną nazwę oryginalną zamiast dosłownego przekładu angielskiej opisowej kalki, o ile pasuje to do epoki utworu i nie kłóci się z oficjalnym kanonem.
 12. EPOKA, REALIA ŚWIATA I SPECYFIKA TEMATYCZNA.
 13. POPRAWNOŚĆ ORTOGRAFICZNA I FONETYCZNA:
    - Eliminacja literówek i deformacji morfonologicznych w dialogach i glosariuszu.

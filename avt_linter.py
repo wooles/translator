@@ -4057,10 +4057,18 @@ PREDICATE_NOUNS_INSTRUMENTAL_PAIRS: List[Tuple[str, str]] = [
     ("szczęściarzem", "szczęściarą"),
     ("pechowcem", "pechową"),
     ("potworem", "potworem"),  # epicene protected
-    # 6. Cechy ekspresywne i emocjonalne (18 par)
+    # 6. Cechy ekspresywne i emocjonalne (25 par)
     ("kłamcą", "kłamczynią"),
     ("tchórzem", "tchórzawką"),
     ("głupcem", "głupią"),
+    ("idiotą", "idiotką"),
+    ("kretynem", "kretynką"),
+    ("głupkiem", "głuptaską"),
+    ("debilem", "debilką"),
+    ("wariatem", "wariatką"),
+    ("dziwakiem", "dziwaczką"),
+    ("biedakiem", "biedaczką"),
+    ("nieudacznikiem", "nieudacznicą"),
     ("szaleńcem", "szaloną"),
     ("wsiarzem", "dziewką"),
     ("naiwniakiem", "naiwniaczką"),

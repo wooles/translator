@@ -15,6 +15,10 @@ logger = logging.getLogger("speaker_diarizer")
 
 
 class SpeakerVoiceClassifier:
+    last_error: Optional[str] = None
+    error_count: int = 0
+    _warning_emitted: bool = False
+
     def __init__(self):
         pass
 
@@ -42,7 +46,12 @@ class SpeakerVoiceClassifier:
             import librosa  # noqa: F401
             from profiler import EpistemicAudioTriangulator
         except ImportError as exc:
+            SpeakerVoiceClassifier.last_error = f"{type(exc).__name__}: {exc}"
+            SpeakerVoiceClassifier.error_count += 1
             logger.warning("Brak librosa lub EpistemicAudioTriangulator (%s); zwracam None.", exc)
+            if not SpeakerVoiceClassifier._warning_emitted:
+                SpeakerVoiceClassifier._warning_emitted = True
+                print(f"  [Ostrzeżenie SpeakerVoiceClassifier]: Brak zależności audio ({exc}).")
             return None
 
         return EpistemicAudioTriangulator.estimate_f0_pyin(
@@ -192,7 +201,12 @@ class SpeakerVoiceClassifier:
                 if f0 is not None:
                     results[b_id] = cls.classify_pitch_register(f0)
 
-        except Exception:
-            pass
+        except Exception as exc:
+            cls.last_error = f"{type(exc).__name__}: {exc}"
+            cls.error_count += 1
+            logger.warning("Błąd klasyfikacji głosu mówców (%s): %s", type(exc).__name__, exc)
+            if not cls._warning_emitted:
+                cls._warning_emitted = True
+                print(f"  [Ostrzeżenie SpeakerVoiceClassifier]: Błąd analizy F0 sceny ({type(exc).__name__}: {exc}).")
 
         return results

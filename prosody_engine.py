@@ -5,6 +5,7 @@ Local Audio Prosody & Emotion Analysis Module (Prosody & Tone Engine).
 allowing the model to distinguish whisper, shout, trembling voice, and rapid monologue.
 """
 
+import logging
 import os
 import re
 import wave
@@ -12,7 +13,13 @@ import math
 from typing import Dict, List, Tuple, Any, Optional
 import numpy as np
 
+logger = logging.getLogger("prosody_engine")
+
 class AudioProsodyEngine:
+    last_error: Optional[str] = None
+    error_count: int = 0
+    _warning_emitted: bool = False
+
     def __init__(self):
         pass
 
@@ -63,7 +70,13 @@ class AudioProsodyEngine:
                     audio_data = audio_data.reshape(-1, nchannels).mean(axis=1)
 
                 return audio_data
-        except Exception:
+        except Exception as exc:
+            AudioProsodyEngine.last_error = f"{type(exc).__name__}: {exc}"
+            AudioProsodyEngine.error_count += 1
+            logger.warning("Błąd odczytu segmentu WAV dla analizy prozodii (%s): %s", type(exc).__name__, exc)
+            if not AudioProsodyEngine._warning_emitted:
+                AudioProsodyEngine._warning_emitted = True
+                print(f"  [Ostrzeżenie AudioProsodyEngine]: Błąd odczytu WAV ({type(exc).__name__}: {exc}).")
             return None
 
     @classmethod

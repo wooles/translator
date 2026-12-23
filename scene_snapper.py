@@ -9,7 +9,8 @@ visual subtitle shot-bleed flicker across scene transitions.
 import os
 import re
 import subprocess
-from typing import List, Tuple, Optional, Any
+import time
+from typing import Dict, List, Tuple, Optional, Any
 import logging
 
 from avt_formatter import is_ass_vector_drawing
@@ -18,6 +19,17 @@ logger = logging.getLogger("scene_snapper")
 
 
 class SceneShotSnapper:
+    last_run_meta: Dict[str, Any] = {}
+
+    @staticmethod
+    def _record_run_meta(method: str, status: str, elapsed_sec: float, error: Optional[str] = None) -> None:
+        SceneShotSnapper.last_run_meta = {
+            "method": method,
+            "status": status,
+            "elapsed_sec": round(max(0.0, float(elapsed_sec)), 3),
+            "error": error,
+        }
+
     @staticmethod
     def detect_scene_cuts_ffmpeg(
         video_path: str,
@@ -26,26 +38,31 @@ class SceneShotSnapper:
     ) -> List[int]:
         """
         Detects timestamps of shot transitions in video (in milliseconds)
-        using native FFmpeg filter 'select=gt(scene,0.38)'.
+        using native FFmpeg filter 'scale=320:-2,select=gt(scene,0.38)'.
         Executes at several hundred fps without full video rendering.
         """
         if not video_path or not os.path.exists(video_path):
+            SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", 0.0, "video_path_not_found")
             return []
 
         cuts_ms: List[int] = []
-        
+        t0 = time.perf_counter()
+
         cmd = [
             "ffmpeg",
             "-hide_banner",
             "-nostats",
             "-i", video_path,
-            "-filter:v", f"select='gt(scene,{threshold})',showinfo",
+            "-an",
+            "-sn",
+            "-dn",
+            "-filter:v", f"scale=320:-2,select='gt(scene,{threshold})',showinfo",
             "-f", "null",
             "-"
         ]
         if max_duration_sec:
-            cmd.insert(4, "-t")
-            cmd.insert(5, str(max_duration_sec))
+            cmd.insert(5, "-t")
+            cmd.insert(6, str(max_duration_sec))
 
         try:
             # Execute process and capture stderr containing showinfo timestamps
@@ -59,14 +76,24 @@ class SceneShotSnapper:
             )
             
             # FFmpeg showinfo pattern: pts_time:12.345
-            for line in result.stderr.splitlines():
+            for line in (result.stderr or "").splitlines():
                 if "pts_time:" in line:
                     match = re.search(r"pts_time:([0-9\.]+)", line)
                     if match:
                         sec = float(match.group(1))
                         cuts_ms.append(int(sec * 1000))
 
+            rc = getattr(result, "returncode", 0)
+            if isinstance(rc, int) and rc != 0:
+                SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", time.perf_counter() - t0, f"returncode={rc}")
+            else:
+                SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "ok", time.perf_counter() - t0, None)
+
+        except subprocess.TimeoutExpired as e:
+            SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "timeout", time.perf_counter() - t0, str(e))
+            logger.warning(f"Could not extract scene cuts via FFmpeg (timeout): {e}")
         except Exception as e:
+            SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", time.perf_counter() - t0, str(e))
             logger.warning(f"Could not extract scene cuts via FFmpeg: {e}")
 
         return sorted(list(set(cuts_ms)))
@@ -210,21 +237,26 @@ class SceneShotSnapper:
         Returns: List of (start_ms, end_ms).
         """
         if not video_path or not os.path.exists(video_path):
+            SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", 0.0, "video_path_not_found")
             return []
 
         intervals: List[Tuple[int, int]] = []
+        t0 = time.perf_counter()
         cmd = [
             "ffmpeg",
             "-hide_banner",
             "-nostats",
             "-i", video_path,
-            "-filter:v", f"blackdetect=d={min_duration_sec}:pix_th={pix_th}",
+            "-an",
+            "-sn",
+            "-dn",
+            "-filter:v", f"scale=320:-2,blackdetect=d={min_duration_sec}:pix_th={pix_th}",
             "-f", "null",
             "-"
         ]
         if max_duration_sec:
-            cmd.insert(4, "-t")
-            cmd.insert(5, str(max_duration_sec))
+            cmd.insert(5, "-t")
+            cmd.insert(6, str(max_duration_sec))
 
         try:
             result = subprocess.run(
@@ -236,11 +268,20 @@ class SceneShotSnapper:
                 timeout=120
             )
             pattern = re.compile(r"black_start:([0-9\.]+)\s+black_end:([0-9\.]+)")
-            for match in pattern.finditer(result.stderr):
+            for match in pattern.finditer(result.stderr or ""):
                 b_start = int(float(match.group(1)) * 1000)
                 b_end = int(float(match.group(2)) * 1000)
                 intervals.append((b_start, b_end))
+            rc = getattr(result, "returncode", 0)
+            if isinstance(rc, int) and rc != 0:
+                SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", time.perf_counter() - t0, f"returncode={rc}")
+            else:
+                SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "ok", time.perf_counter() - t0, None)
+        except subprocess.TimeoutExpired as e:
+            SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "timeout", time.perf_counter() - t0, str(e))
+            logger.warning(f"Could not extract black frames via FFmpeg (timeout): {e}")
         except Exception as e:
+            SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", time.perf_counter() - t0, str(e))
             logger.warning(f"Could not extract black frames via FFmpeg: {e}")
 
         return sorted(intervals, key=lambda x: x[0])
@@ -334,21 +375,26 @@ class SceneShotSnapper:
         Detects keyframe (I-frame) timestamps in milliseconds using native FFmpeg filter (0.00 PLN).
         """
         if not video_path or not os.path.exists(video_path):
+            SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "error", 0.0, "video_path_not_found")
             return []
 
         keyframes_ms: List[int] = []
+        t0 = time.perf_counter()
         cmd = [
             "ffmpeg",
             "-hide_banner",
             "-nostats",
             "-i", video_path,
+            "-an",
+            "-sn",
+            "-dn",
             "-filter:v", "select='eq(pict_type\\,I)',showinfo",
             "-f", "null",
             "-"
         ]
         if max_duration_sec:
-            cmd.insert(4, "-t")
-            cmd.insert(5, str(max_duration_sec))
+            cmd.insert(5, "-t")
+            cmd.insert(6, str(max_duration_sec))
 
         try:
             result = subprocess.run(
@@ -359,13 +405,22 @@ class SceneShotSnapper:
                 errors="ignore",
                 timeout=120
             )
-            for line in result.stderr.splitlines():
+            for line in (result.stderr or "").splitlines():
                 if "pts_time:" in line:
                     match = re.search(r"pts_time:([0-9\.]+)", line)
                     if match:
                         sec = float(match.group(1))
                         keyframes_ms.append(int(sec * 1000))
+            rc = getattr(result, "returncode", 0)
+            if isinstance(rc, int) and rc != 0:
+                SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "error", time.perf_counter() - t0, f"returncode={rc}")
+            else:
+                SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "ok", time.perf_counter() - t0, None)
+        except subprocess.TimeoutExpired as e:
+            SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "timeout", time.perf_counter() - t0, str(e))
+            logger.warning(f"Could not extract keyframes via FFmpeg (timeout): {e}")
         except Exception as e:
+            SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "error", time.perf_counter() - t0, str(e))
             logger.warning(f"Could not extract keyframes via FFmpeg: {e}")
 
         return sorted(list(set(keyframes_ms)))

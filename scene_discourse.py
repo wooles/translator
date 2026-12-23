@@ -856,6 +856,7 @@ class SpeakerTurn:
         plural_group_gender: str = "AMBIGUOUS",
         you_group_gender: str = "AMBIGUOUS",
         scene_boundaries: Optional[List[int]] = None,
+        hard_scene_boundaries: Optional[List[int]] = None,
     ):
         clean_spk, tag_g = _normalize_event_actor(speaker)
         self.speaker: str = (clean_spk or speaker or "").strip()
@@ -873,6 +874,8 @@ class SpeakerTurn:
         self.plural_group_gender: str = plural_group_gender
         self.you_group_gender: str = you_group_gender
         self.scene_boundaries: Optional[List[int]] = list(scene_boundaries or []) if scene_boundaries else None
+        self.hard_scene_boundaries: Optional[List[int]] = list(hard_scene_boundaries or []) if hard_scene_boundaries else None
+        self.plural_group_lookahead_hint: bool = False
         self.sub_turns: List["SpeakerTurn"] = [self]
 
         for ev in self.events:
@@ -2864,7 +2867,9 @@ def classify_you_group_gender(
 def resolve_scene_participants(
     items: List[Any],
     series_bible: Optional[Any] = None,
-    window_ms: int = 15000
+    window_ms: int = 15000,
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> List[Any]:
     """
     Twarda Ściana Cięcia Sceny (SceneBoundaryWall), Fizyczna Współobecność i Symetryczny Rachunek Zbiorów:
@@ -2929,6 +2934,15 @@ def resolve_scene_participants(
             if is_sign_or_title_item(p_item):
                 break
 
+            # Standard 15.5a: Ściana twardej granicy (przejście przez czerń / zdeduplikowana plansza lokacyjna SIGN)
+            if hard_scene_boundaries and _is_scene_cut_or_long_gap(
+                p_end,
+                getattr(next_adjacent, "start", 0),
+                scene_boundaries=scene_boundaries,
+                hard_scene_boundaries=hard_scene_boundaries,
+            ):
+                break
+
             scene_items.append(p_item)
 
         # 2. Rozszerzanie w przód (Forward Expansion)
@@ -2962,6 +2976,15 @@ def resolve_scene_participants(
 
             # Ściana szyldów
             if is_sign_or_title_item(n_item):
+                break
+
+            # Standard 15.5a: Ściana twardej granicy (przejście przez czerń / zdeduplikowana plansza lokacyjna SIGN)
+            if hard_scene_boundaries and _is_scene_cut_or_long_gap(
+                getattr(prev_adjacent, "end", 0),
+                n_start,
+                scene_boundaries=scene_boundaries,
+                hard_scene_boundaries=hard_scene_boundaries,
+            ):
                 break
 
             scene_items.append(n_item)
@@ -3135,15 +3158,24 @@ def _is_offscreen_speaker_excluded(
 def _is_scene_cut_or_long_gap(
     prev_end: int,
     curr_start: int,
-    scene_boundaries: Optional[List[int]] = None
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> bool:
     """
-    Standard 11.2.23 (DEF-02): Wykrywa przerwę międzyscenową (>= 3500 ms)
-    lub obecność granicy sceny FFmpeg w przedziale (prev_end, curr_start) przy pauzie >= 2500 ms.
+    Standard 11.2.23 (DEF-02) & Standard 15.5a:
+    - Pauza >= 3500 ms zawsze oznacza granicę sceny.
+    - Twarda granica (przejście przez czerń black_intervals_ms lub usunięta/zdeduplikowana plansza
+      lokacyjna SIGN) w przedziale [prev_end, curr_start] przy pauzie >= 1200 ms oznacza granicę sceny.
+    - Zwykłe cięcie montażowe FFmpeg (scene_boundaries) w przedziale (prev_end, curr_start)
+      oznacza granicę sceny przy pauzie >= 2500 ms (chroniąc krótkie cięcia ujęć wewnątrz dialogu).
     """
     gap_ms = max(0, curr_start - prev_end)
     if gap_ms >= 3500:
         return True
+    if gap_ms >= 1200 and hard_scene_boundaries:
+        for hb in hard_scene_boundaries:
+            if prev_end <= hb <= curr_start:
+                return True
     if gap_ms >= 2500 and scene_boundaries:
         for b in scene_boundaries:
             if prev_end < b < curr_start:
@@ -3158,7 +3190,8 @@ def resolve_turn_addressee(
     max_exchange_gap_ms: int = 5000,
     next_turn: Optional[SpeakerTurn] = None,
     prior_turns: Optional[List[SpeakerTurn]] = None,
-    scene_boundaries: Optional[List[int]] = None
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> SpeakerTurn:
     """
     Dyadic Turn-Taking (Rozwiązywanie adresata 2. osoby) i Trójstopniowy Automat Rozdzielczości:
@@ -3170,7 +3203,8 @@ def resolve_turn_addressee(
     - Krok 3 (Forward Lookahead < 2.0 s przy pytaniu 2. os. ?): wyznaczaj target_actor z postaci odpowiadającej w kolejnej linii
       gdy Delta_t < 2.0 s, mowa głośna, brak zwrotu do osoby trzeciej (pewność 0.95).
     - Vocative-Predicate Lock: Obecność męskiego wołacza jednoznacznie wyznacza target_gender = 'MALE' i vocative_lock = True.
-    - Standard 11.2.23 (DEF-02): Reset propagacji adresata na cięciu sceny (granica FFmpeg przy gap >= 2500 ms) lub pauzie >= 3500 ms.
+    - Standard 11.2.23 (DEF-02) & 15.5a: Reset propagacji adresata na cięciu sceny (granica FFmpeg przy gap >= 2500 ms,
+      twarda granica czerni/planszy lokacyjnej SIGN przy gap >= 1200 ms) lub pauzie >= 3500 ms.
     """
     if turn is None:
         return turn
@@ -3181,6 +3215,13 @@ def resolve_turn_addressee(
             or (getattr(previous_turn, "scene_boundaries", None) if previous_turn else None)
             or getattr(series_bible, "scene_boundaries", None)
             or getattr(series_bible, "scene_cuts_ms", None)
+            or []
+        )
+    if hard_scene_boundaries is None:
+        hard_scene_boundaries = (
+            getattr(turn, "hard_scene_boundaries", None)
+            or (getattr(previous_turn, "hard_scene_boundaries", None) if previous_turn else None)
+            or getattr(series_bible, "hard_scene_boundaries", None)
             or []
         )
 
@@ -3198,7 +3239,8 @@ def resolve_turn_addressee(
                 max_exchange_gap_ms=max_exchange_gap_ms,
                 next_turn=next_turn,
                 prior_turns=prior_turns,
-                scene_boundaries=scene_boundaries
+                scene_boundaries=scene_boundaries,
+                hard_scene_boundaries=hard_scene_boundaries,
             )
         sub_genders = {st.target_gender for st in turn.sub_turns if st.target_gender and st.target_gender not in ("AMBIGUOUS", "UNKNOWN")}
         if len(sub_genders) > 1:
@@ -3321,7 +3363,7 @@ def resolve_turn_addressee(
                         continue
 
                     gap_ms = max(0, turn.start - prev.end)
-                    if gap_ms > max_exchange_gap_ms or _is_scene_cut_or_long_gap(prev.end, turn.start, scene_boundaries):
+                    if gap_ms > max_exchange_gap_ms or _is_scene_cut_or_long_gap(prev.end, turn.start, scene_boundaries, hard_scene_boundaries):
                         break
                     if _is_same_character(prev.speaker, turn.speaker, series_bible=series_bible):
                         prev_text = prev.text
@@ -3356,7 +3398,7 @@ def resolve_turn_addressee(
                         continue
 
                     gap_ms = max(0, turn.start - prev.end)
-                    if gap_ms > max_exchange_gap_ms or _is_scene_cut_or_long_gap(prev.end, turn.start, scene_boundaries):
+                    if gap_ms > max_exchange_gap_ms or _is_scene_cut_or_long_gap(prev.end, turn.start, scene_boundaries, hard_scene_boundaries):
                         break
 
                     if not _is_same_character(prev.speaker, turn.speaker, series_bible=series_bible):
@@ -3387,7 +3429,7 @@ def resolve_turn_addressee(
                                         continue
                                     if is_narrative_style(getattr(_pt, "style", "")) != is_narrative_style(getattr(turn, "style", "")):
                                         break
-                                    if turn.start - _pt.end > 15000 or _is_scene_cut_or_long_gap(_pt.end, turn.start, scene_boundaries):
+                                    if turn.start - _pt.end > 15000 or _is_scene_cut_or_long_gap(_pt.end, turn.start, scene_boundaries, hard_scene_boundaries):
                                         break
                                     _ps = getattr(_pt, "speaker", "") or ""
                                     if _ps and not is_discourse_ignorable(_ps) and not any(_is_same_character(_ps, x, series_bible=series_bible) for x in _seen_spks):
@@ -3399,7 +3441,7 @@ def resolve_turn_addressee(
                                     and not is_sign_or_title_item(next_turn)
                                     and is_narrative_style(getattr(next_turn, "style", "")) == is_narrative_style(getattr(turn, "style", ""))
                                     and (next_turn.start - turn.end) <= 15000
-                                    and not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries)
+                                    and not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries, hard_scene_boundaries)
                                 ):
                                     _ns = getattr(next_turn, "speaker", "") or ""
                                     if _ns and not is_discourse_ignorable(_ns) and not any(_is_same_character(_ns, x, series_bible=series_bible) for x in _seen_spks):
@@ -3477,13 +3519,14 @@ def resolve_turn_addressee(
                     and 0 <= forward_gap_ms <= 1800
                     and (
                         forward_gap_ms <= 1000
-                        or not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries)
+                        or not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries, hard_scene_boundaries)
                     )
                     and not next_voc
                 )
                 is_open_lookahead = (
                     no_prior_speaker
                     and 0 <= forward_gap_ms <= 3500
+                    and not _is_scene_cut_or_long_gap(turn.end, next_turn.start, scene_boundaries, hard_scene_boundaries)
                     and not next_voc
                 )
                 if is_direct_qa_link or is_open_lookahead:
@@ -3524,7 +3567,7 @@ def resolve_turn_addressee(
                 and is_narrative_style(getattr(previous_turn, "style", "")) == is_narrative_style(getattr(turn, "style", ""))
             ):
                 gap_ms = max(0, turn.start - previous_turn.end)
-                if _is_scene_cut_or_long_gap(previous_turn.end, turn.start, scene_boundaries):
+                if _is_scene_cut_or_long_gap(previous_turn.end, turn.start, scene_boundaries, hard_scene_boundaries):
                     if not getattr(turn, "vocative_lock", False):
                         turn.target_speaker = "UNSPECIFIED"
                         turn.target_gender = "UNSPECIFIED"
@@ -3537,9 +3580,9 @@ def resolve_turn_addressee(
                     )
                     turn.target_gender = prev_g or getattr(previous_turn, "speaker_gender", None)
 
-        # Standard 11.2.23 (DEF-02): Reset propagacji adresata na cięciu sceny lub długiej pauzie (>= 3500 ms)
+        # Standard 11.2.23 (DEF-02) & 15.5a: Reset propagacji adresata na cięciu sceny, twardej granicy lub długiej pauzie
         if previous_turn is not None and not getattr(turn, "vocative_lock", False) and not lookahead_resolved:
-            if _is_scene_cut_or_long_gap(previous_turn.end, turn.start, scene_boundaries):
+            if _is_scene_cut_or_long_gap(previous_turn.end, turn.start, scene_boundaries, hard_scene_boundaries):
                 turn.target_speaker = "UNSPECIFIED"
                 turn.target_gender = "UNSPECIFIED"
                 turn.target_confidence = 0.0
@@ -3786,6 +3829,7 @@ def _apply_qa_backward_binding(
     turns: List[SpeakerTurn],
     series_bible: Optional[Any] = None,
     scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> None:
     """
     Standard 15.1 (DOM-7a): Q&A backward-binding across pause (<= 2500 ms).
@@ -3811,7 +3855,7 @@ def _apply_qa_backward_binding(
         gap_ms = int(t_next.start) - int(t_curr.end)
         if gap_ms < 0 or gap_ms > 2500:
             continue
-        if _is_scene_cut_or_long_gap(t_curr.end, t_next.start, scene_boundaries):
+        if _is_scene_cut_or_long_gap(t_curr.end, t_next.start, scene_boundaries, hard_scene_boundaries):
             continue
         curr_txt = _turn_plain_text(t_curr)
         if not curr_txt or not _QA_2P_MARKER_RE.search(curr_txt):
@@ -3838,17 +3882,126 @@ def _apply_qa_backward_binding(
                 and _is_unset_qa_target(getattr(t_prev, "target_speaker", ""))
             ):
                 prev_gap = int(t_curr.start) - int(t_prev.end)
-                if 0 <= prev_gap <= 1000 and not _is_scene_cut_or_long_gap(t_prev.end, t_curr.start, scene_boundaries):
+                if 0 <= prev_gap <= 1000 and not _is_scene_cut_or_long_gap(t_prev.end, t_curr.start, scene_boundaries, hard_scene_boundaries):
                     prev_txt = _turn_plain_text(t_prev)
                     if prev_txt and _QA_2P_MARKER_RE.search(prev_txt):
                         _assign_qa_target_to_turn(t_prev, t_next.speaker, b_gender, conf=0.90)
+
+
+_JP_HARD_SINGULAR_2P_HINT_RE = re.compile(
+    r"(?:\b(?:anata|kimi|omae|kisama|temee|anta)\b(?![-\s]?(?:tachi|ra|gata)\b)|"
+    r"(?:あなた|君|きみ|お前|おまえ|貴様|てめえ|てめぇ|あんた)(?![たち達ら方]))",
+    re.IGNORECASE,
+)
+_EN_COLLECTIVE_1P_REPLY_RE = re.compile(
+    r"\b(?:we|us|our|ours|we['’](?:re|ve|ll|d))\b",
+    re.IGNORECASE,
+)
+_EN_IMPERATIVE_LOOKAHEAD_2P_RE = re.compile(
+    r"^(?:(?:hey|oi|yo|well|now|please|listen|look|wait|come\s+on)\s*,\s*)*"
+    r"(?:please\s+)?(?:don['’]t|do\s+not|stop|wait|listen|look|come|go|get|back|stay|step|drop|put|give|hand|take|leave|run|shut|move|stand|sit|tell|show|watch|hold|keep|speak|pull|push|clear)\b",
+    re.IGNORECASE,
+)
+
+
+def _apply_plural_group_lookahead_hints(
+    turns: List[SpeakerTurn],
+    series_bible: Optional[Any] = None,
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
+    lookahead_window_ms: int = 15000,
+) -> None:
+    """
+    Standard 15.5a (Domena 3): Sets soft attribute `plural_group_lookahead_hint = True`
+    on a 2P turn of speaker X (without hard singular vocative_lock and without hard JP singular 2P pronoun)
+    when within <= 15 000 ms either >= 2 distinct opposite-side speakers respond
+    or the immediate opposite-side response uses collective 1P plural ('we/us/our').
+    """
+    if not turns:
+        return
+    for t in turns:
+        setattr(t, "plural_group_lookahead_hint", False)
+        for ev in (getattr(t, "events", None) or []):
+            setattr(ev, "plural_group_lookahead_hint", False)
+
+    for i, t_curr in enumerate(turns):
+        if (
+            is_sign_or_title_item(t_curr)
+            or is_internal_monologue(t_curr)
+            or is_discourse_ignorable(t_curr)
+            or getattr(t_curr, "vocative_lock", False)
+        ):
+            continue
+        curr_txt = _turn_plain_text(t_curr)
+        is_2p_turn = has_second_person_markers(t_curr) or (
+            bool(curr_txt) and not curr_txt.rstrip().endswith("?") and bool(_EN_IMPERATIVE_LOOKAHEAD_2P_RE.search(curr_txt))
+        )
+        if not is_2p_turn:
+            continue
+
+        jp_blobs = [curr_txt]
+        for ev in (getattr(t_curr, "events", None) or []):
+            for attr in ("jp_text", "whisper_text", "audio_jp"):
+                v = getattr(ev, attr, None)
+                if v:
+                    jp_blobs.append(str(v))
+        if _JP_HARD_SINGULAR_2P_HINT_RE.search(" ".join(jp_blobs)):
+            continue
+
+        opposite_responders: List[str] = []
+        hint_active = False
+        prev_scan_end = int(t_curr.end)
+        first_opposite_checked = False
+
+        for j in range(i + 1, len(turns)):
+            t_next = turns[j]
+            if int(t_next.start) - int(t_curr.end) > lookahead_window_ms:
+                break
+            if is_sign_or_title_item(t_next):
+                break
+            if is_narrative_style(getattr(t_next, "style", "")) != is_narrative_style(getattr(t_curr, "style", "")):
+                break
+            if _is_scene_cut_or_long_gap(prev_scan_end, int(t_next.start), scene_boundaries, hard_scene_boundaries):
+                break
+            prev_scan_end = max(prev_scan_end, int(t_next.end))
+
+            if is_internal_monologue(t_next) or is_discourse_ignorable(t_next):
+                continue
+            next_spk = str(getattr(t_next, "speaker", "") or "").strip()
+            if not next_spk:
+                continue
+            if _is_same_character(next_spk, t_curr.speaker, series_bible=series_bible):
+                continue
+
+            if not any(_is_same_character(next_spk, seen_s, series_bible=series_bible) for seen_s in opposite_responders):
+                opposite_responders.append(next_spk)
+
+            if not first_opposite_checked:
+                first_opposite_checked = True
+                next_txt = _turn_plain_text(t_next)
+                if next_txt and _EN_COLLECTIVE_1P_REPLY_RE.search(next_txt):
+                    hint_active = True
+                    break
+
+            if len(opposite_responders) >= 2:
+                hint_active = True
+                break
+
+        if hint_active:
+            setattr(t_curr, "plural_group_lookahead_hint", True)
+            for ev in (getattr(t_curr, "events", None) or []):
+                setattr(ev, "plural_group_lookahead_hint", True)
+            for sub in (getattr(t_curr, "sub_turns", None) or []):
+                if sub is not t_curr and not getattr(sub, "vocative_lock", False):
+                    setattr(sub, "plural_group_lookahead_hint", True)
 
 
 def resolve_all_speaker_turns(
     turns: List[SpeakerTurn],
     series_bible: Optional[Any] = None,
     max_exchange_gap_ms: int = 5000,
-    scene_boundaries: Optional[List[int]] = None
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> List[SpeakerTurn]:
     """Przetwarza sekwencję tur mówców stosując dyadic turn-taking, blokadę wołacza i inwariant grupy mieszanej."""
     if scene_boundaries is None and turns:
@@ -3856,6 +4009,12 @@ def resolve_all_speaker_turns(
             getattr(turns[0], "scene_boundaries", None)
             or getattr(series_bible, "scene_boundaries", None)
             or getattr(series_bible, "scene_cuts_ms", None)
+            or []
+        )
+    if hard_scene_boundaries is None and turns:
+        hard_scene_boundaries = (
+            getattr(turns[0], "hard_scene_boundaries", None)
+            or getattr(series_bible, "hard_scene_boundaries", None)
             or []
         )
     for i, turn in enumerate(turns):
@@ -3869,14 +4028,34 @@ def resolve_all_speaker_turns(
             prior_turns=turns[:i],
             series_bible=series_bible,
             max_exchange_gap_ms=max_exchange_gap_ms,
-            scene_boundaries=scene_boundaries
+            scene_boundaries=scene_boundaries,
+            hard_scene_boundaries=hard_scene_boundaries,
         )
 
     # Standard 15.1 (DOM-7a): Q&A backward-binding across pauses <= 2500 ms
-    _apply_qa_backward_binding(turns, series_bible=series_bible, scene_boundaries=scene_boundaries)
+    _apply_qa_backward_binding(
+        turns,
+        series_bible=series_bible,
+        scene_boundaries=scene_boundaries,
+        hard_scene_boundaries=hard_scene_boundaries,
+    )
+
+    # Standard 15.5a (Domena 3): Soft lookahead hint for possible plural group addressees
+    _apply_plural_group_lookahead_hints(
+        turns,
+        series_bible=series_bible,
+        scene_boundaries=scene_boundaries,
+        hard_scene_boundaries=hard_scene_boundaries,
+    )
 
     # Inwariant Grupy Mieszanej: wyliczenie aktywnych uczestników w oknie ±15.0 s ze ścianami cięcia sceny
-    resolve_scene_participants(turns, series_bible=series_bible, window_ms=15000)
+    resolve_scene_participants(
+        turns,
+        series_bible=series_bible,
+        window_ms=15000,
+        scene_boundaries=scene_boundaries,
+        hard_scene_boundaries=hard_scene_boundaries,
+    )
     return turns
 
 
@@ -3885,7 +4064,8 @@ def process_scene_discourse(
     series_bible: Optional[Any] = None,
     max_turn_gap_ms: int = 2500,
     max_exchange_gap_ms: int = 5000,
-    scene_boundaries: Optional[List[int]] = None
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> List[SpeakerTurn]:
     """Główny punkt wejścia Filaru 2 & 3: grupowanie w tury i rozwiązanie topologii dyskursu."""
     turns = group_speaker_turns(events, max_gap_ms=max_turn_gap_ms, series_bible=series_bible)
@@ -3893,9 +4073,16 @@ def process_scene_discourse(
         turns,
         series_bible=series_bible,
         max_exchange_gap_ms=max_exchange_gap_ms,
-        scene_boundaries=scene_boundaries
+        scene_boundaries=scene_boundaries,
+        hard_scene_boundaries=hard_scene_boundaries,
     )
-    resolve_scene_participants(events, series_bible=series_bible, window_ms=15000)
+    resolve_scene_participants(
+        events,
+        series_bible=series_bible,
+        window_ms=15000,
+        scene_boundaries=scene_boundaries,
+        hard_scene_boundaries=hard_scene_boundaries,
+    )
     return turns
 
 
@@ -3904,21 +4091,24 @@ def build_discourse_topology(
     series_bible: Optional[Any] = None,
     max_turn_gap_ms: int = 2500,
     max_exchange_gap_ms: int = 5000,
-    scene_boundaries: Optional[List[int]] = None
+    scene_boundaries: Optional[List[int]] = None,
+    hard_scene_boundaries: Optional[List[int]] = None,
 ) -> List[SpeakerTurn]:
     """
-    Buduje pełną topologię dyskursu scenicznego (Standard 9.0/9.1 + Hotfix 11.2.23a):
+    Buduje pełną topologię dyskursu scenicznego (Standard 9.0/9.1 + Hotfix 11.2.23a + Standard 15.5a):
     - Przypisuje adresatów dialogu z izolacją kwestii wewnętrznych, narracji i napisów ekranowych (is_sign: true),
     - Zapewnia absolutny priorytet rekordów P0 ze zweryfikowaną płcią (has_verified_gender: true),
     - Izoluje zdarzenia typu is_sign: true od algebry We_Group i You_Group,
-    - Przekazuje granice cięć montażowych FFmpeg (scene_boundaries) do resetu adresata między scenami.
+    - Przekazuje granice cięć montażowych FFmpeg (scene_boundaries) oraz twarde granice czerni/plansz SIGN
+      (hard_scene_boundaries) do resetu adresata między scenami.
     """
     return process_scene_discourse(
         events=events,
         series_bible=series_bible,
         max_turn_gap_ms=max_turn_gap_ms,
         max_exchange_gap_ms=max_exchange_gap_ms,
-        scene_boundaries=scene_boundaries
+        scene_boundaries=scene_boundaries,
+        hard_scene_boundaries=hard_scene_boundaries,
     )
 
 
@@ -3935,7 +4125,8 @@ class SceneDiscourseGraph:
         max_turn_gap_ms: int = 2500,
         max_exchange_gap_ms: int = 5000,
         f0_by_line: Optional[Dict[int, float]] = None,
-        scene_boundaries: Optional[List[int]] = None
+        scene_boundaries: Optional[List[int]] = None,
+        hard_scene_boundaries: Optional[List[int]] = None,
     ) -> List[SpeakerTurn]:
         actor_consensus = cls.compute_actor_gender_consensus(events, f0_by_line=f0_by_line, series_bible=series_bible)
         return build_discourse_topology(
@@ -3943,7 +4134,8 @@ class SceneDiscourseGraph:
             series_bible=series_bible,
             max_turn_gap_ms=max_turn_gap_ms,
             max_exchange_gap_ms=max_exchange_gap_ms,
-            scene_boundaries=scene_boundaries
+            scene_boundaries=scene_boundaries,
+            hard_scene_boundaries=hard_scene_boundaries,
         )
 
     @classmethod
