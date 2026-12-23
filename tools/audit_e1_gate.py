@@ -17,6 +17,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 from avt_formatter import is_ass_vector_drawing
+from avt_linter import has_2nd_person_plural_verb
 from series_memory import (
     _AGE_VARIANT_PREFIXES,
     _KINSHIP_RELATION_HEADS,
@@ -25,6 +26,37 @@ from series_memory import (
     is_prepositional_non_verb_cie,
     is_prepositional_non_verb_lem,
 )
+from translator import (
+    _COPULA_1P_PRED_F2_RE,
+    _COPULA_2P_PRED_F2_RE,
+    _FEM_2P_VOCATIVE_EPITHETS_F2,
+    _FEM_PRED_INST_F2,
+    _MASC_2P_VOCATIVE_EPITHETS_F2,
+    _MASC_PRED_INST_F2,
+    _PL_2P_PLURAL_CIE_NOUN_EXCLUSIONS,
+    _PL_2P_PLURAL_IMP_CIE_DRIFT_RE,
+    _PL_2P_PLURAL_PAST_DRIFT_RE,
+    _PL_2P_PLURAL_PRON_DRIFT_RE,
+    _PL_2P_SG_GEN_IMP_NOUN_EXCLUSIONS,
+    _PL_2P_SG_GEN_IMP_RE,
+    _PL_2P_SG_IMP_DRIFT_RE,
+    _PL_2P_SG_PRES_SZ_EXCLUSIONS,
+    _PL_2P_SG_PRES_SZ_RE,
+    _PL_2P_SG_PRON_DRIFT_RE,
+    _PL_2P_SG_VERB_DRIFT_RE,
+    _PL_IMPERSONAL_ONLY_RE,
+    _SCENE_DIAG_GROUP_CUE_RE,
+    _detect_intra_turn_2p_number_drift,
+    _detect_verified_1p_gender_mismatch_f2,
+    _detect_verified_2p_gender_mismatch_f2,
+    _has_en_2p_or_imperative,
+    _has_singular_name_vocative,
+    _match_2p_vocative_epithet_f2,
+    _match_copula_predicate_noun_f2,
+    is_generic_actor_or_category,
+    is_generic_impersonal_you,
+)
+from verifier import _is_whole_line_italic
 from whisper_disambiguator import WhisperDisambiguator
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -213,6 +245,47 @@ _INFORMAL_TY_REL_RE = re.compile(
     r"\bty\s*(?:\(|/)|/\s*ty\b|\((?:\s*na\s+)?ty\s*\)|['\"]ty\s*/|\bty\s*\(bezpośrednio\))",
     re.IGNORECASE,
 )
+_IRONY_JOKE_REL_RE = re.compile(
+    r"\b(?:ironiczni\w*|sarkastyczni\w*|żartobliwi\w*|kpiąc\w*|przekorni\w*)\b",
+    re.IGNORECASE,
+)
+_FORMAL_TITLE_SOLO_TOKENS = frozenset(
+    {
+        "pan", "pani", "panie", "panno", "państwo", "panu", "pana", "panią",
+        "lord", "lordzie", "lady", "sir", "mistrz", "mistrzu", "doktor", "doktorze",
+        "profesor", "profesorze", "kapitan", "kapitanie", "generał", "generale",
+        "dyrektor", "dyrektorze", "prezes", "prezesie", "szef", "szefie",
+        "senpai", "sensei", "sama", "król", "królu", "królowo", "książę", "księżniczko",
+        "wasza", "wasz", "ekscelencjo", "wysokości", "mój", "moja", "proszę",
+        "kierowniku", "komisarzu", "inspektorze", "komendancie", "dowódco",
+        "pułkowniku", "majorze", "poruczniku", "sierżancie", "nauczycielu",
+        "trenerze", "mecenasie", "ministrze", "prezydencie", "ojcze", "matko",
+        "bracie", "siostro", "wujku", "ciociu", "dziadku", "babciu",
+    }
+)
+
+
+def _is_informal_bare_name_before_slash(rel_quote: str) -> bool:
+    """
+    Standard 15.5b: Returns True when `rel_quote` contains `/` and the variant before `/`
+    is an informal bare personal name (no formal title / honorific).
+    """
+    if not rel_quote or "/" not in rel_quote:
+        return False
+    first_alt = rel_quote.split("/", 1)[0]
+    first_alt = re.sub(r"\([^)]*\)", "", first_alt).strip(" '\"„”«»()[]{}-–—")
+    if not first_alt:
+        return False
+    if _FORMAL_PAN_PANI_REL_RE.search(first_alt):
+        return False
+    toks = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+", first_alt)
+    if not toks or len(toks) > 2:
+        return False
+    if any(t.lower() in _FORMAL_TITLE_SOLO_TOKENS for t in toks):
+        return False
+    return all(t[0].isupper() and len(t) >= 2 for t in toks)
+
+
 _COURTLY_A3_HINT_RE = re.compile(
     r"^(?:dworski\b|pan/pani\s*\(\s*(?:(?:panie|mój\s+panie|panie\s+mój|wasz[aąe]\s+[^)/]*)"
     r"(?:\s*/\s*(?:panie|mój\s+panie|panie\s+mój|wasz[aąe]\s+[^)/]*))*)\s*\))$",
@@ -463,7 +536,10 @@ _PL_1P_GENDERED_VERB_RE = re.compile(
 
 
 def _detect_2p_sg_gendered_form(pl_clean_no_quotes: str) -> Optional[Tuple[str, str]]:
-    """Detects a 2nd-person singular gendered Polish verb form (past/conditional or subjunctive)."""
+    """
+    Detects a 2nd-person singular gendered Polish form: past/conditional verb, subjunctive,
+    copula predicate noun in instrumental, or unambiguous gendered personal 2P vocative/epithet.
+    """
     if not pl_clean_no_quotes:
         return None
     m_m = _MASC_2P_VERB_RE.search(pl_clean_no_quotes)
@@ -478,6 +554,18 @@ def _detect_2p_sg_gendered_form(pl_clean_no_quotes: str) -> Optional[Tuple[str, 
     m_sf = _SUBJUNCTIVE_2P_FEM_RE.search(pl_clean_no_quotes)
     if m_sf:
         return m_sf.group(0), "FEMININE"
+    m_pm = _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2)
+    if m_pm:
+        return m_pm, "MASCULINE"
+    m_pf = _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2)
+    if m_pf:
+        return m_pf, "FEMININE"
+    m_vm = _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _MASC_2P_VOCATIVE_EPITHETS_F2)
+    if m_vm:
+        return m_vm, "MASCULINE"
+    m_vf = _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _FEM_2P_VOCATIVE_EPITHETS_F2)
+    if m_vf:
+        return m_vf, "FEMININE"
     return None
 
 
@@ -1220,6 +1308,558 @@ def _has_matching_bible_name_vocative_2p(
         or (sole_g == "FEMALE" and verb_gender_2p == "FEMININE")
     )
 
+
+def _extract_explicit_pl_vocative_owners(
+    pl_clean_no_quotes: str,
+    spk_names_u: Sequence[str],
+    bible_records: Dict[str, Any],
+    bible_genders: Dict[str, Tuple[Any, str]],
+    bible_alias_p0_gender: Dict[str, str],
+    profiler_genders: Dict[str, Tuple[Any, str]],
+    declensions_map: Optional[Dict[str, Any]] = None,
+) -> Set[str]:
+    """
+    Standard 15.5b: Extracts normalized owner names of explicit punctuation-delimited
+    character vocatives present in `pl_clean_no_quotes` (excluding current speaker and
+    prepositional objects).
+    """
+    if not pl_clean_no_quotes:
+        return set()
+    decl_by_low: Dict[str, Dict[str, Any]] = {}
+    if isinstance(declensions_map, dict):
+        for dk, dv in declensions_map.items():
+            if dk and isinstance(dv, dict):
+                decl_by_low[str(dk).strip().lower()] = dv
+
+    variant_owners: Dict[str, Set[str]] = defaultdict(set)
+
+    def _add_entity(raw_name: str, gen_hint: str, aliases: Sequence[str] = ()) -> None:
+        owner_norm = _normalize_participant_name(raw_name)
+        if not owner_norm or "->" in raw_name or any(sep in raw_name for sep in (";", "&", "+")):
+            return
+        surfaces = [raw_name] + [str(a or "").strip() for a in (aliases or ()) if str(a or "").strip()]
+        for surf in surfaces:
+            for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", surf):
+                wl = w.lower()
+                if wl in _PARTICIPANT_POISON_ALIASES:
+                    continue
+                gens_to_gen = (gen_hint,) if gen_hint in ("MALE", "FEMALE") else ("MALE", "FEMALE")
+                for g_cand in gens_to_gen:
+                    for vf in _vocative_variants_for_token(wl, g_cand):
+                        variant_owners[vf].add(owner_norm)
+            d_ent = decl_by_low.get(surf.lower())
+            if isinstance(d_ent, dict):
+                for case_k in ("M", "W"):
+                    c_val = str(d_ent.get(case_k) or "").strip()
+                    for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{3,}", c_val):
+                        wl = w.lower()
+                        if wl not in _PARTICIPANT_POISON_ALIASES:
+                            variant_owners[wl].add(owner_norm)
+
+    seen_keys: Set[str] = set()
+    for raw_k, rec in (bible_records or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        k_str = str(raw_k or "").strip()
+        seen_keys.add(k_str.lower())
+        ent_cat = str(rec.get("entity_category") or "").strip().upper()
+        if ent_cat and ent_cat != "ANTHROPONYM":
+            continue
+        gen = str(rec.get("gender") or "").strip().upper()
+        _add_entity(str(rec.get("name") or k_str), gen, rec.get("aliases") or ())
+
+    for k_low, (orig_k, bg_gen) in (bible_genders or {}).items():
+        if k_low not in seen_keys:
+            _add_entity(str(orig_k or k_low), bg_gen)
+    for al_low, p0_gen in (bible_alias_p0_gender or {}).items():
+        if al_low not in seen_keys:
+            _add_entity(str(al_low), p0_gen)
+    for p_low, (p_orig, p_gen) in (profiler_genders or {}).items():
+        if p_low not in seen_keys:
+            _add_entity(str(p_orig or p_low), p_gen)
+
+    if not variant_owners:
+        return set()
+
+    found_owners: Set[str] = set()
+    for pat in (_VOCATIVE_START_RE, _VOCATIVE_MID_RE, _VOCATIVE_END_RE):
+        for m in pat.finditer(pl_clean_no_quotes):
+            tok1 = m.group(1)
+            tok2 = m.group(2)
+            pre_ctx = pl_clean_no_quotes[: m.start(1)]
+            if _VOCATIVE_PREP_PREFIX_RE.search(pre_ctx) or _VOCATIVE_LIST_AFTER_PREP_RE.search(pre_ctx):
+                continue
+            cand_keys: List[str] = []
+            t1_low = tok1.lower()
+            if tok2 is None:
+                if t1_low in variant_owners and len(variant_owners[t1_low]) == 1:
+                    cand_keys.append(t1_low)
+            else:
+                t2_low = tok2.lower()
+                if t1_low in _VOCATIVE_HONORIFIC_LEAD_TOKENS and t2_low in variant_owners and len(variant_owners[t2_low]) == 1:
+                    cand_keys.append(t2_low)
+                elif t1_low in variant_owners and len(variant_owners[t1_low]) == 1:
+                    cand_keys.append(t1_low)
+                elif t2_low in variant_owners and len(variant_owners[t2_low]) == 1:
+                    cand_keys.append(t2_low)
+            for ck in cand_keys:
+                for ow in variant_owners[ck]:
+                    if spk_names_u and any(_is_same_participant(sn, ow, bible_records) for sn in spk_names_u):
+                        continue
+                    found_owners.add(ow)
+    return found_owners
+
+
+_GENERIC_ORDINAL_SPEAKER_RE = re.compile(
+    r"^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\s\-]{1,24}\s+(?:[A-F]|[1-9]\d?)$"
+)
+_SELF_CONFLICT_STOPWORDS = frozenset(
+    {
+        "to", "jest", "nie", "tak", "dla", "lub", "albo", "oraz", "czy", "czyli", "jako",
+        "zamiast", "użyj", "użyć", "używaj", "forma", "formę", "nazwa", "nazwy", "nazwę",
+        "słowo", "słowa", "termin", "terminu", "pojęcie", "pojęcia", "kalka", "kalki",
+        "kalkę", "wyraz", "fraza", "zwrot", "odpowiednik", "przekład", "tłumaczenie",
+        "polski", "polska", "polskie", "angielski", "angielska", "japoński", "japońska",
+        "np", "tzw", "itd", "itp", "linia", "line", "scena", "scene", "tutaj", "tutaj",
+        "zawsze", "nigdy", "tylko", "wtedy", "gdzie", "kiedy", "bardzo", "bardziej",
+        "można", "trzeba", "należy", "warto", "powinien", "powinna", "powinno",
+    }
+)
+_PL_INFLECTION_ENDINGS = frozenset(
+    {
+        "", "a", "e", "i", "o", "u", "y", "ą", "ę", "ie", "iu", "em", "om", "ów",
+        "ch", "mi", "ej", "ym", "im", "sz", "my", "ci", "ce", "ki", "ka", "ku",
+        "ką", "kę", "ze", "zy", "ry", "ra", "ru", "ny", "na", "ne", "ni", "ną",
+        "ty", "ta", "te", "ti", "wy", "wa", "we", "ść", "ąc", "ły", "ła", "ło",
+        "li", "ach", "ami", "ego", "emu", "ych", "ich", "owi", "dzie", "cie",
+        "rze", "le", "że", "szy", "sza", "sze", "cy", "ca", "cu", "cą", "cę",
+    }
+)
+
+
+def _has_pl_2p_plural_e1(clean_pl: str) -> bool:
+    """SSOT check for unambiguous Polish 2P plural forms (excluding prepositional -cie nouns)."""
+    if not clean_pl:
+        return False
+    if _PL_2P_PLURAL_PRON_DRIFT_RE.search(clean_pl) or _PL_2P_PLURAL_PAST_DRIFT_RE.search(clean_pl):
+        return True
+    if has_2nd_person_plural_verb(clean_pl):
+        return True
+    for m in _PL_2P_PLURAL_IMP_CIE_DRIFT_RE.finditer(clean_pl):
+        tok_l = m.group(1).lower()
+        if tok_l in _PL_2P_PLURAL_CIE_NOUN_EXCLUSIONS:
+            continue
+        if is_prepositional_non_verb_cie(clean_pl, m.start(1)):
+            continue
+        return True
+    return False
+
+
+def _has_pl_2p_singular_e1(clean_pl: str, clean_en: str = "") -> bool:
+    """SSOT check for unambiguous Polish 2P singular forms (excluding impersonal/generic you)."""
+    if not clean_pl:
+        return False
+    if clean_en and is_generic_impersonal_you(clean_en):
+        return False
+    for m_pr in _PL_2P_SG_PRON_DRIFT_RE.finditer(clean_pl):
+        if m_pr.group(0).lower() == "ci" and m_pr.start() == 0 and m_pr.group(0)[0].isupper():
+            continue
+        return True
+    if _PL_2P_SG_VERB_DRIFT_RE.search(clean_pl):
+        return True
+    for m_sz in _PL_2P_SG_PRES_SZ_RE.finditer(clean_pl):
+        if m_sz.group(1).lower() not in _PL_2P_SG_PRES_SZ_EXCLUSIONS:
+            return True
+    if _PL_2P_SG_IMP_DRIFT_RE.search(clean_pl):
+        if _PL_IMPERSONAL_ONLY_RE.search(clean_pl):
+            return False
+        if not clean_en or _has_en_2p_or_imperative(clean_en):
+            return True
+    if not _PL_IMPERSONAL_ONLY_RE.search(clean_pl) and (not clean_en or _has_en_2p_or_imperative(clean_en)):
+        for m_gi in _PL_2P_SG_GEN_IMP_RE.finditer(clean_pl):
+            if m_gi.group(1).lower() not in _PL_2P_SG_GEN_IMP_NOUN_EXCLUSIONS:
+                return True
+    return False
+
+
+def _levenshtein_distance(a: str, b: str) -> int:
+    """Computes standard Levenshtein edit distance between two strings."""
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def _is_likely_polish_inflection_pair(w1: str, w2: str) -> bool:
+    """Returns True when two lowercased words (len >= 5) differ only by regular Polish inflection."""
+    if not w1 or not w2 or w1 == w2:
+        return True
+    min_len = min(len(w1), len(w2))
+    lcp = 0
+    while lcp < min_len and w1[lcp] == w2[lcp]:
+        lcp += 1
+    if lcp >= 4 and lcp >= min_len - 2:
+        suf1 = w1[lcp:]
+        suf2 = w2[lcp:]
+        if suf1 in _PL_INFLECTION_ENDINGS and suf2 in _PL_INFLECTION_ENDINGS:
+            return True
+    # Stem vowel alternations (ó:o, ą:ę) + valid ending in tail
+    w1_alt = w1.replace("ó", "o").replace("ą", "ę")
+    w2_alt = w2.replace("ó", "o").replace("ą", "ę")
+    if w1_alt != w1 or w2_alt != w2:
+        lcp_a = 0
+        while lcp_a < min_len and w1_alt[lcp_a] == w2_alt[lcp_a]:
+            lcp_a += 1
+        if lcp_a >= 4 and lcp_a >= min_len - 2:
+            if w1_alt[lcp_a:] in _PL_INFLECTION_ENDINGS and w2_alt[lcp_a:] in _PL_INFLECTION_ENDINGS:
+                return True
+    return False
+
+
+def _detect_profiler_glossary_self_conflict(
+    profiler_glossary_entries: List[Tuple[str, str]],
+    domain_expertise: str,
+    danger_lines: List[str],
+    glossary_provenance: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """
+    Standard 15.5b: Detects internal Profiler self-conflict when a new multi-word PL glossary
+    translation contradicts a concise 1-word alternative used by Profiler itself in
+    `domain_expertise` or `danger_lines_prescan` for the same concept.
+    """
+    flags: List[Dict[str, Any]] = []
+    corpus_items = [s for s in ([domain_expertise] + list(danger_lines or [])) if s and str(s).strip()]
+    if not profiler_glossary_entries or not corpus_items:
+        return flags
+
+    prov_low = {str(k).strip().lower(): str(v).strip().lower() for k, v in (glossary_provenance or {}).items()}
+    seen_terms: Set[str] = set()
+
+    def _is_valid_1word_alt(cand: str, term_en: str, pl_words_low: Set[str], pl_full_low: str) -> bool:
+        c = str(cand or "").strip(" '\"„”«»()[]{.,;:!?-–—}")
+        if not c or " " in c or len(c) < 3:
+            return False
+        if not re.match(r"^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]{3,}$", c):
+            return False
+        cl = c.lower()
+        if cl in _SELF_CONFLICT_STOPWORDS:
+            return False
+        if cl == term_en.strip().lower() or cl == pl_full_low:
+            return False
+        if cl in pl_words_low:
+            return False
+        return True
+
+    for term_en, pl_val in profiler_glossary_entries:
+        t_en = str(term_en or "").strip()
+        p_pl = str(pl_val or "").strip()
+        if not t_en or not p_pl:
+            continue
+        t_low = t_en.lower()
+        if t_low in seen_terms:
+            continue
+        if t_low in prov_low and prov_low[t_low] in ("manga_canon", "series_bible"):
+            continue
+        pl_words = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", p_pl) if len(w) >= 2]
+        if len(pl_words) < 2:
+            continue
+        pl_words_set = set(pl_words)
+        p_low = p_pl.lower()
+
+        found_alt: Optional[str] = None
+        for anchor in (t_en, p_pl):
+            if found_alt:
+                break
+            anc_esc = re.escape(anchor)
+            # Pattern 1: anchor -> / = / : / ( [czyli] <single_word> )
+            p_after_sep = re.compile(
+                rf"(?:['\"„«]?\b{anc_esc}\b['\"”»]?)\s*(?:->|→|=|:|\s+jako\s+)\s*"
+                r"(?:['\"„«]([^'\"”»\n]+)['\"”»]|([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]{3,})(?=\s*(?:$|[,.;:!?\n()])))",
+                re.IGNORECASE,
+            )
+            p_after_paren = re.compile(
+                rf"(?:['\"„«]?\b{anc_esc}\b['\"”»]?)\s*\(\s*(?:(?:czyli|np\.?|tzw\.?|ang\.?|jap\.?)\s+)?([^)\n]+)\)",
+                re.IGNORECASE,
+            )
+            # Pattern 2: <single_word> ( anchor ) or <single_word> zamiast/dla anchor
+            p_before_paren = re.compile(
+                r"(?:['\"„«]([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]{3,})['\"”»]|\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]{3,})\b)"
+                rf"\s*\(\s*(?:(?:ang\.?|en\.?|jap\.?|czyli|dosł\.?)\s+)?['\"„«]?{anc_esc}['\"”»]?\s*\)",
+                re.IGNORECASE,
+            )
+            p_zamiast = re.compile(
+                r"(?:['\"„«]([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]{3,})['\"”»]|\b([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]{3,})\b)"
+                rf"\s+(?:zamiast|dla)\s+(?:kalki\s+|frazy\s+|terminu\s+)?['\"„«]?{anc_esc}['\"”»]?",
+                re.IGNORECASE,
+            )
+            for txt in corpus_items:
+                if anchor.lower() not in txt.lower():
+                    continue
+                for pat in (p_after_sep, p_after_paren, p_before_paren, p_zamiast):
+                    for m in pat.finditer(txt):
+                        raw_c = next((g for g in m.groups() if g is not None), "")
+                        if _is_valid_1word_alt(raw_c, t_en, pl_words_set, p_low):
+                            found_alt = raw_c.strip(" '\"„”«»()[]{.,;:!?-–—}")
+                            break
+                    if found_alt:
+                        break
+                if found_alt:
+                    break
+
+        if found_alt:
+            seen_terms.add(t_low)
+            flags.append(
+                {
+                    "code": "PROFILER_GLOSSARY_SELF_CONFLICT",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"glossary {t_en!r}->{p_pl!r} vs profiler 1-word {found_alt!r}",
+                    "detail": (
+                        f"Profiler locked multi-word glossary term '{t_en}' -> '{p_pl}' while "
+                        f"using concise 1-word alternative '{found_alt}' in domain_expertise/danger_lines_prescan."
+                    ),
+                }
+            )
+    return flags
+
+
+def _detect_mirror_sign_typo_drift(
+    pl_dialogues: List[pysubs2.SSAEvent],
+    en_resolver: Any,
+    le_lookup: Any,
+) -> List[Dict[str, Any]]:
+    """
+    Standard 15.5b: Detects typos (Levenshtein 1-2, non-inflectional) on mirror SIGN events
+    overlapping (<= 2500 ms) a spoken dialogue line with identical or contained normalized EN.
+    """
+    flags: List[Dict[str, Any]] = []
+
+    def _norm_en_mirror(s: str) -> str:
+        clean = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", s or ""))
+        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", clean.lower())).strip()
+
+    signs: List[Tuple[int, pysubs2.SSAEvent, str, str]] = []
+    dlgs: List[Tuple[int, pysubs2.SSAEvent, str, str]] = []
+    for idx_m, ev_m in enumerate(pl_dialogues):
+        if _is_vector_drawing_event(ev_m):
+            continue
+        le_m = le_lookup(idx_m, ev_m)
+        if _is_credits_or_staff_event(ev_m, le_m):
+            continue
+        en_ev_m = en_resolver(ev_m, idx_m)
+        en_raw_m = (en_ev_m.text or "") if en_ev_m is not None else str((le_m or {}).get("en_text") or "")
+        en_norm_m = _norm_en_mirror(en_raw_m)
+        pl_clean_m = _pure_onscreen_text(_strip_ass_blocks(ev_m.text or ""))
+        if not en_norm_m or not pl_clean_m:
+            continue
+        is_song_m = bool((le_m or {}).get("is_song")) or any(
+            k in (getattr(ev_m, "style", "") or "").lower() for k in ("song", "karaoke", "op", "ed", "lyrics")
+        )
+        if is_song_m:
+            continue
+        if _is_sign_or_song_event(ev_m, le_m):
+            if len(en_norm_m) >= 4:
+                signs.append((idx_m, ev_m, en_norm_m, pl_clean_m))
+        else:
+            dlgs.append((idx_m, ev_m, en_norm_m, pl_clean_m))
+
+    for s_idx, s_ev, s_en, s_pl in signs:
+        s_words = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{5,}", s_pl)]
+        if not s_words:
+            continue
+        s_words_set = set(s_words)
+        hit_pair: Optional[Tuple[int, str, str, int]] = None
+        for d_idx, d_ev, d_en, d_pl in dlgs:
+            gap_m = max(0, max(int(s_ev.start), int(d_ev.start)) - min(int(s_ev.end), int(d_ev.end)))
+            if gap_m > 2500:
+                continue
+            en_match = (s_en == d_en) or (
+                min(len(s_en), len(d_en)) >= 5 and (s_en in d_en or d_en in s_en)
+            )
+            if not en_match:
+                continue
+            d_words = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{5,}", d_pl)]
+            d_words_set = set(d_words)
+            for sw in s_words:
+                if sw in d_words_set:
+                    continue
+                for dw in d_words:
+                    if dw in s_words_set:
+                        continue
+                    if abs(len(sw) - len(dw)) > 2:
+                        continue
+                    dist = _levenshtein_distance(sw, dw)
+                    if not (1 <= dist <= 2):
+                        continue
+                    if dist == 2 and min(len(sw), len(dw)) < 6 and sorted(sw) != sorted(dw):
+                        continue
+                    if _is_likely_polish_inflection_pair(sw, dw):
+                        continue
+                    hit_pair = (d_idx, sw, dw, dist)
+                    break
+                if hit_pair:
+                    break
+            if hit_pair:
+                break
+        if hit_pair:
+            d_idx_h, sw_h, dw_h, dist_h = hit_pair
+            flags.append(
+                {
+                    "code": "MIRROR_SIGN_TYPO_DRIFT",
+                    "line_id": s_idx,
+                    "ass_idx": s_idx + 1,
+                    "snippet": f"SIGN ASS#{s_idx + 1} {sw_h!r} vs DLG ASS#{d_idx_h + 1} {dw_h!r} (lev={dist_h})",
+                    "detail": (
+                        f"Mirror SIGN ASS#{s_idx + 1} differs from overlapping dialogue ASS#{d_idx_h + 1} "
+                        f"by non-inflectional edit distance {dist_h}: {sw_h!r} vs {dw_h!r}."
+                    ),
+                }
+            )
+    return flags
+
+
+def _extract_recap_grammar_profile(pl_clean_no_quotes: str, en_clean: str) -> Dict[str, Optional[str]]:
+    """Extracts 2P number and 1P/2P gender profile for cross-episode cold-open recap comparison."""
+    num_2p: Optional[str] = None
+    if _has_pl_2p_plural_e1(pl_clean_no_quotes):
+        num_2p = "PLURAL"
+    elif _has_pl_2p_singular_e1(pl_clean_no_quotes, en_clean):
+        num_2p = "SINGULAR"
+
+    gen_1p: Optional[str] = None
+    for m_f1 in _FEM_1P_RE.finditer(pl_clean_no_quotes):
+        if not _is_non_past_or_noun_lam(m_f1.group(1).lower(), pl_clean_no_quotes, m_f1.start()):
+            gen_1p = "FEMININE"
+            break
+    if gen_1p is None:
+        for m_m1 in _MASC_1P_RE.finditer(pl_clean_no_quotes):
+            w_m1 = m_m1.group(1).lower()
+            if w_m1 not in POLISH_NON_VERB_LEM_SSOT and not is_prepositional_non_verb_lem(pl_clean_no_quotes, m_m1.start()):
+                gen_1p = "MASCULINE"
+                break
+    if gen_1p is None:
+        if _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2):
+            gen_1p = "FEMININE"
+        elif _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2):
+            gen_1p = "MASCULINE"
+
+    hit_2p = _detect_2p_sg_gendered_form(pl_clean_no_quotes)
+    gen_2p = hit_2p[1] if hit_2p else None
+    return {"num_2p": num_2p, "gen_1p": gen_1p, "gen_2p": gen_2p}
+
+
+def _detect_cross_episode_recap_drift(
+    prev_en_path: Union[str, Path],
+    prev_pl_path: Union[str, Path],
+    curr_pl_dialogues: List[pysubs2.SSAEvent],
+    curr_en_resolver: Any,
+    curr_le_lookup: Any,
+) -> List[Dict[str, Any]]:
+    """
+    Standard 15.5b: Compares last 120s of previous episode with first 120s of current episode
+    (cold-open recap) for identical normalized EN lines (>= 4 words) drifting in 2P number or 1P/2P gender.
+    """
+    flags: List[Dict[str, Any]] = []
+    prev_en_subs = pysubs2.load(str(prev_en_path), encoding="utf-8")
+    prev_pl_subs = pysubs2.load(str(prev_pl_path), encoding="utf-8")
+    prev_en_dlgs = [ev for ev in prev_en_subs if not ev.is_comment and not _is_vector_drawing_event(ev)]
+    prev_pl_dlgs = [ev for ev in prev_pl_subs if not ev.is_comment and not _is_vector_drawing_event(ev)]
+    if not prev_en_dlgs or not prev_pl_dlgs or not curr_pl_dialogues:
+        return flags
+
+    def _norm_en_recap(raw: str) -> str:
+        clean = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", raw or ""))
+        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\s]+", " ", clean.lower())).strip()
+
+    prev_max_end = max(int(ev.end) for ev in prev_pl_dlgs)
+    prev_tail_start = max(0, prev_max_end - 120000)
+
+    def _resolve_prev_en(p_ev: pysubs2.SSAEvent, p_idx: int) -> Optional[pysubs2.SSAEvent]:
+        if len(prev_pl_dlgs) == len(prev_en_dlgs) and 0 <= p_idx < len(prev_en_dlgs):
+            return prev_en_dlgs[p_idx]
+        best_ev = None
+        best_gap = 1500
+        for e_ev in prev_en_dlgs:
+            gap = abs(int(e_ev.start) - int(p_ev.start))
+            if gap < best_gap:
+                best_gap = gap
+                best_ev = e_ev
+        return best_ev
+
+    prev_tail_map: Dict[str, List[Tuple[str, Dict[str, Optional[str]]]]] = defaultdict(list)
+    for p_idx, p_ev in enumerate(prev_pl_dlgs):
+        if int(p_ev.start) < prev_tail_start:
+            continue
+        if _is_sign_or_song_event(p_ev, None):
+            continue
+        p_en_ev = _resolve_prev_en(p_ev, p_idx)
+        if p_en_ev is None:
+            continue
+        en_norm = _norm_en_recap(p_en_ev.text or "")
+        if len(en_norm.split()) < 4:
+            continue
+        pl_clean_nq = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(p_ev.text or "")))
+        if not pl_clean_nq:
+            continue
+        prof = _extract_recap_grammar_profile(pl_clean_nq, _pure_onscreen_text(p_en_ev.text or ""))
+        prev_tail_map[en_norm].append((pl_clean_nq, prof))
+
+    if not prev_tail_map:
+        return flags
+
+    for c_idx, c_ev in enumerate(curr_pl_dialogues):
+        if int(c_ev.start) > 120000:
+            continue
+        if _is_vector_drawing_event(c_ev):
+            continue
+        c_le = curr_le_lookup(c_idx, c_ev)
+        if _is_sign_or_song_event(c_ev, c_le) or _is_credits_or_staff_event(c_ev, c_le):
+            continue
+        c_en_ev = curr_en_resolver(c_ev, c_idx)
+        c_en_raw = (c_en_ev.text or "") if c_en_ev is not None else str((c_le or {}).get("en_text") or "")
+        c_en_norm = _norm_en_recap(c_en_raw)
+        if len(c_en_norm.split()) < 4 or c_en_norm not in prev_tail_map:
+            continue
+        c_pl_nq = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(c_ev.text or "")))
+        if not c_pl_nq:
+            continue
+        c_prof = _extract_recap_grammar_profile(c_pl_nq, _pure_onscreen_text(c_en_raw))
+        for p_pl_nq, p_prof in prev_tail_map[c_en_norm]:
+            drift_reasons: List[str] = []
+            if p_prof["num_2p"] and c_prof["num_2p"] and p_prof["num_2p"] != c_prof["num_2p"]:
+                drift_reasons.append(f"2P number {p_prof['num_2p']}->{c_prof['num_2p']}")
+            if p_prof["gen_1p"] and c_prof["gen_1p"] and p_prof["gen_1p"] != c_prof["gen_1p"]:
+                drift_reasons.append(f"1P gender {p_prof['gen_1p']}->{c_prof['gen_1p']}")
+            if p_prof["gen_2p"] and c_prof["gen_2p"] and p_prof["gen_2p"] != c_prof["gen_2p"]:
+                drift_reasons.append(f"2P gender {p_prof['gen_2p']}->{c_prof['gen_2p']}")
+            if drift_reasons:
+                flags.append(
+                    {
+                        "code": "CROSS_EPISODE_RECAP_DRIFT",
+                        "line_id": c_idx,
+                        "ass_idx": c_idx + 1,
+                        "snippet": f"ASS#{c_idx + 1} ({', '.join(drift_reasons)}): prev={_snippet(p_pl_nq, 40)!r} vs curr={_snippet(c_pl_nq, 40)!r}",
+                        "detail": (
+                            f"Cold-open recap ASS#{c_idx + 1} drifts from previous episode ending "
+                            f"for identical EN ({', '.join(drift_reasons)})."
+                        ),
+                    }
+                )
+                break
+    return flags
+
 _HONORIFIC_LEAK_RE = re.compile(
     r"(?:^|[\s„\"'(])([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]{2,}-(?:kun|chan|san|sama))\b",
     re.IGNORECASE,
@@ -1633,6 +2273,8 @@ def evaluate_episode_e1(
     pl_path: Union[str, Path],
     en_path: Union[str, Path],
     overrides_dir: Optional[Union[str, Path]] = None,
+    prev_en_path: Optional[Union[str, Path]] = None,
+    prev_pl_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """
     Runs deterministic 5-layer E1 verification over episode logs and subtitle tracks.
@@ -1669,6 +2311,8 @@ def evaluate_episode_e1(
     anonymous_ratio: Optional[float] = None
     cli_init_subs_file: str = ""
     cli_keep_honorifics: Optional[bool] = None
+    cli_use_whisper: Optional[bool] = None
+    cli_video_path: str = ""
     bible_summary_slug: str = ""
     meta_clean_slug: str = ""
     g2_srt_dups_merged: int = 0
@@ -1683,6 +2327,16 @@ def evaluate_episode_e1(
     pricing_savings_ratio: Optional[float] = None
     scene_discourse_turns_raw: List[Any] = []
     scene_boundaries_ms: List[int] = []
+    subsystem_health_payload: Optional[Dict[str, Any]] = None
+    degradation_warnings: List[Dict[str, Any]] = []
+    acoustics_whisper_non_empty_count: int = 0
+    batch_scene_diag: Dict[Any, str] = {}
+    profiler_glossary_entries: List[Tuple[str, str]] = []
+    profiler_domain_expertise: str = ""
+    profiler_danger_lines: List[str] = []
+    profiler_glossary_provenance: Dict[str, str] = {}
+    series_bible_locked_glossary: Dict[str, str] = {}
+    series_bible_glossary_provenance: Dict[str, str] = {}
 
     for rec in events:
         stage = rec.get("stage", "")
@@ -1691,12 +2345,21 @@ def evaluate_episode_e1(
             paths_p = payload.get("paths") or {}
             cli_args_p = payload.get("cli_args") or {}
             cli_init_subs_file = str(paths_p.get("subs_file") or cli_args_p.get("subs_path") or "")
+            cli_video_path = str(paths_p.get("video_path") or cli_args_p.get("video_path") or "").strip()
+            if "use_whisper" in cli_args_p and isinstance(cli_args_p.get("use_whisper"), bool):
+                cli_use_whisper = bool(cli_args_p.get("use_whisper"))
             if "keep_honorifics" in cli_args_p and isinstance(cli_args_p.get("keep_honorifics"), bool):
                 cli_keep_honorifics = bool(cli_args_p.get("keep_honorifics"))
             models_dict = payload.get("models") or {}
             model_vals = " ".join(str(v).lower() for v in models_dict.values()) if isinstance(models_dict, dict) else str(models_dict).lower()
             if any(tok in model_vals for tok in ("hydrogen", "gemini-4-hydrogen", "helium", "gemini-4-helium")):
                 initialized_hydrogen = True
+        elif stage == "subsystem_health":
+            if isinstance(payload, dict):
+                subsystem_health_payload = dict(payload)
+        elif stage == "degradation_warning":
+            if isinstance(payload, dict):
+                degradation_warnings.append(dict(payload))
         elif stage in ("ingestion", "g2_srt"):
             if payload.get("srt_dups_merged"):
                 try:
@@ -1710,6 +2373,18 @@ def evaluate_episode_e1(
                 f1_total_batches += 1
                 if tier_val == "flex":
                     f1_flex_batches += 1
+                raw_resp_p1 = payload.get("raw_response")
+                if isinstance(raw_resp_p1, dict):
+                    sd_p1 = raw_resp_p1.get("scene_diagnosis")
+                    if isinstance(sd_p1, dict):
+                        sd_txt = " ".join(str(v).strip() for v in sd_p1.values() if v and str(v).strip())
+                    elif isinstance(sd_p1, str):
+                        sd_txt = sd_p1.strip()
+                    else:
+                        sd_txt = ""
+                    if sd_txt:
+                        bid_p1 = payload.get("batch_id", rec.get("batch_id"))
+                        batch_scene_diag[bid_p1] = sd_txt
             else:
                 f2_total_batches += 1
                 if tier_val == "flex":
@@ -1736,7 +2411,11 @@ def evaluate_episode_e1(
                     except (TypeError, ValueError):
                         pass
         elif stage == "profile_prepass":
-            prof_p = payload.get("profile") or {}
+            prof_p = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
+            if isinstance(payload.get("glossary_provenance"), dict):
+                profiler_glossary_provenance.update(
+                    {str(k): str(v) for k, v in payload["glossary_provenance"].items() if k and v}
+                )
             dossiers = prof_p.get("character_dossiers") or []
             for item in dossiers:
                 if not isinstance(item, dict):
@@ -1745,6 +2424,30 @@ def evaluate_episode_e1(
                 gen = str(item.get("gender") or "").strip().upper()
                 if name and gen in ("MALE", "FEMALE"):
                     profiler_genders[name.lower()] = (name, gen)
+            raw_p_gloss = prof_p.get("glossary") or []
+            if isinstance(raw_p_gloss, list):
+                for g_it in raw_p_gloss:
+                    if isinstance(g_it, dict):
+                        te = str(g_it.get("term_en") or "").strip()
+                        tp = str(g_it.get("translation_pl") or "").strip()
+                        if te and tp:
+                            profiler_glossary_entries.append((te, tp))
+            elif isinstance(raw_p_gloss, dict):
+                for te, tp in raw_p_gloss.items():
+                    if str(te).strip() and str(tp).strip():
+                        profiler_glossary_entries.append((str(te).strip(), str(tp).strip()))
+            dom_exp = prof_p.get("domain_expertise")
+            if isinstance(dom_exp, str) and dom_exp.strip():
+                profiler_domain_expertise = dom_exp.strip()
+            elif isinstance(dom_exp, list):
+                profiler_domain_expertise = " ".join(str(x).strip() for x in dom_exp if x)
+            for dl_item in prof_p.get("danger_lines_prescan") or []:
+                if isinstance(dl_item, str) and dl_item.strip():
+                    profiler_danger_lines.append(dl_item.strip())
+                elif isinstance(dl_item, dict):
+                    flat_dl = " ".join(str(v).strip() for v in dl_item.values() if v and str(v).strip())
+                    if flat_dl:
+                        profiler_danger_lines.append(flat_dl)
             for seq in prof_p.get("dramatic_sequences") or []:
                 if not isinstance(seq, dict):
                     continue
@@ -1766,22 +2469,19 @@ def evaluate_episode_e1(
                     protected_honorific_phrases.add(orig_raw.lower())
                 if len(canon_raw) >= 3:
                     protected_honorific_phrases.add(canon_raw.lower())
-        elif stage == "profile_prepass":
-            pp_prof = payload.get("profile") if isinstance(payload.get("profile"), dict) else payload
-            for cp_item in (pp_prof.get("character_catchphrases") or []) if isinstance(pp_prof, dict) else []:
-                if not isinstance(cp_item, dict):
-                    continue
-                orig_raw = str(cp_item.get("original_phrase") or "").strip()
-                canon_raw = str(cp_item.get("canonical_pl") or "").strip()
-                if len(orig_raw) >= 3:
-                    protected_honorific_phrases.add(orig_raw.lower())
-                if len(canon_raw) >= 3:
-                    protected_honorific_phrases.add(canon_raw.lower())
         elif stage == "metadata":
             _cs = str(payload.get("clean_slug") or payload.get("slug") or "").strip()
             if _cs and not meta_clean_slug:
                 meta_clean_slug = _cs
         elif stage == "series_bible":
+            if isinstance(payload.get("locked_glossary"), dict):
+                series_bible_locked_glossary.update(
+                    {str(k): str(v) for k, v in payload["locked_glossary"].items() if k and v}
+                )
+            if isinstance(payload.get("glossary_provenance"), dict):
+                series_bible_glossary_provenance.update(
+                    {str(k): str(v) for k, v in payload["glossary_provenance"].items() if k and v}
+                )
             _bsum = payload.get("bible_summary") or {}
             if isinstance(_bsum, dict):
                 _bslug = str(_bsum.get("slug") or "").strip()
@@ -1852,6 +2552,12 @@ def evaluate_episode_e1(
                     hz = _extract_f0_hz(str(tag_val))
                     if hz is not None:
                         f0_by_batch_local[(bid, str(loc_id))] = hz
+            w_res_raw = payload.get("whisper_results") or {}
+            if isinstance(w_res_raw, dict):
+                for _wk, _wv in w_res_raw.items():
+                    _ws = _wv.get("text", "") if isinstance(_wv, dict) else str(_wv or "")
+                    if _ws.strip():
+                        acoustics_whisper_non_empty_count += 1
         elif stage == "line_evolution":
             lid = payload.get("line_id", rec.get("line_id"))
             if lid is not None:
@@ -2266,36 +2972,50 @@ def evaluate_episode_e1(
         elif verified_gen == "MALE" and _EXPLICIT_FEMALE_ACTOR_TITLE_RE.match(actor):
             verified_gen = None
         if verified_gen == "MALE":
+            matched_1p_fem = None
             for m in _FEM_1P_RE.finditer(pl_clean):
                 word = m.group(1).lower()
                 if not _is_non_past_or_noun_lam(word, pl_clean, m.start()):
-                    red_flags.append(
-                        {
-                            "code": "GENDER_1P_MISMATCH",
-                            "line_id": lid,
-                            "ass_idx": ass_idx,
-                            "snippet": f"actor={actor}(MALE) word={m.group(1)!r} in {_snippet(pl_clean, 70)}",
-                            "detail": f"Verified P0 MALE speaker '{actor}' used feminine 1P form '{m.group(1)}'.",
-                        }
-                    )
+                    matched_1p_fem = m.group(1)
                     break
+            if matched_1p_fem is None:
+                matched_1p_fem = _match_copula_predicate_noun_f2(
+                    pl_clean, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2
+                )
+            if matched_1p_fem is not None:
+                red_flags.append(
+                    {
+                        "code": "GENDER_1P_MISMATCH",
+                        "line_id": lid,
+                        "ass_idx": ass_idx,
+                        "snippet": f"actor={actor}(MALE) word={matched_1p_fem!r} in {_snippet(pl_clean, 70)}",
+                        "detail": f"Verified P0 MALE speaker '{actor}' used feminine 1P form '{matched_1p_fem}'.",
+                    }
+                )
         elif verified_gen == "FEMALE":
+            matched_1p_masc = None
             for m in _MASC_1P_RE.finditer(pl_clean):
                 word = m.group(1).lower()
                 if word in POLISH_NON_VERB_LEM_SSOT:
                     continue
                 if is_prepositional_non_verb_lem(pl_clean, m.start()):
                     continue
+                matched_1p_masc = m.group(1)
+                break
+            if matched_1p_masc is None:
+                matched_1p_masc = _match_copula_predicate_noun_f2(
+                    pl_clean, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2
+                )
+            if matched_1p_masc is not None:
                 red_flags.append(
                     {
                         "code": "GENDER_1P_MISMATCH",
                         "line_id": lid,
                         "ass_idx": ass_idx,
-                        "snippet": f"actor={actor}(FEMALE) word={m.group(1)!r} in {_snippet(pl_clean, 70)}",
-                        "detail": f"Verified P0 FEMALE speaker '{actor}' used masculine 1P form '{m.group(1)}'.",
+                        "snippet": f"actor={actor}(FEMALE) word={matched_1p_masc!r} in {_snippet(pl_clean, 70)}",
+                        "detail": f"Verified P0 FEMALE speaker '{actor}' used masculine 1P form '{matched_1p_masc}'.",
                     }
                 )
-                break
 
     max_cps = 0.0
     max_cpl = 0
@@ -2353,8 +3073,12 @@ def evaluate_episode_e1(
             if m_q_rel
             else re.sub(r"\[[^\]]*\]", " ", rel_txt).strip()
         )
-        is_inf_rel = bool(_INFORMAL_TY_REL_RE.search(rel_quote)) or (
-            m_q_rel is None and bool(_INFORMAL_TY_REL_RE.search(rel_txt))
+        is_inf_rel = (
+            bool(_INFORMAL_TY_REL_RE.search(rel_quote))
+            or (m_q_rel is None and bool(_INFORMAL_TY_REL_RE.search(rel_txt)))
+            or _is_informal_bare_name_before_slash(rel_quote)
+            or bool(_IRONY_JOKE_REL_RE.search(rel_quote))
+            or bool(_IRONY_JOKE_REL_RE.search(rel_txt))
         )
         is_form_rel = bool(_FORMAL_PAN_PANI_REL_RE.search(rel_quote)) and not is_inf_rel
         if is_form_rel:
@@ -2911,25 +3635,41 @@ def evaluate_episode_e1(
                         adr_name_verified = adr_name
                         m_masc_2p = _MASC_2P_VERB_RE.search(pl_clean_no_quotes) or _SUBJUNCTIVE_2P_MASC_RE.search(pl_clean_no_quotes)
                         m_fem_2p = _FEM_2P_VERB_RE.search(pl_clean_no_quotes) or _SUBJUNCTIVE_2P_FEM_RE.search(pl_clean_no_quotes)
-                        if adr_gen == "FEMININE" and m_masc_2p:
+                        masc_2p_tok = (
+                            m_masc_2p.group(0)
+                            if m_masc_2p
+                            else (
+                                _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2)
+                                or _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _MASC_2P_VOCATIVE_EPITHETS_F2)
+                            )
+                        )
+                        fem_2p_tok = (
+                            m_fem_2p.group(0)
+                            if m_fem_2p
+                            else (
+                                _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2)
+                                or _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _FEM_2P_VOCATIVE_EPITHETS_F2)
+                            )
+                        )
+                        if adr_gen == "FEMININE" and masc_2p_tok:
                             amber_flags.append(
                                 {
                                     "code": "GENDER_2P_MISMATCH",
                                     "line_id": lid,
                                     "ass_idx": ass_idx,
-                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:FEMININE): {m_masc_2p.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
-                                    "detail": f"Feminine addressee '{adr_name}' addressed with masculine 2P form '{m_masc_2p.group(0)}' in ASS#{ass_idx}.",
+                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:FEMININE): {masc_2p_tok!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": f"Feminine addressee '{adr_name}' addressed with masculine 2P form '{masc_2p_tok}' in ASS#{ass_idx}.",
                                 }
                             )
                             flagged_gender_2p = True
-                        elif adr_gen == "MASCULINE" and m_fem_2p:
+                        elif adr_gen == "MASCULINE" and fem_2p_tok:
                             amber_flags.append(
                                 {
                                     "code": "GENDER_2P_MISMATCH",
                                     "line_id": lid,
                                     "ass_idx": ass_idx,
-                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:MASCULINE): {m_fem_2p.group(0)!r} in {_snippet(pl_clean_no_quotes, 70)}",
-                                    "detail": f"Masculine addressee '{adr_name}' addressed with feminine 2P form '{m_fem_2p.group(0)}' in ASS#{ass_idx}.",
+                                    "snippet": f"ASS#{ass_idx} (Adresat={adr_name}:MASCULINE): {fem_2p_tok!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": f"Masculine addressee '{adr_name}' addressed with feminine 2P form '{fem_2p_tok}' in ASS#{ass_idx}.",
                                 }
                             )
                             flagged_gender_2p = True
@@ -3295,7 +4035,33 @@ def evaluate_episode_e1(
                                         and _is_same_participant(adr_name_verified, ft, bible_records)
                                         for (fs, ft) in formal_tv_pairs
                                     ):
-                                        tv_drift_reason = "formal_pair"
+                                        voc_owners_tv = _extract_explicit_pl_vocative_owners(
+                                            pl_clean_no_quotes=pl_clean_no_quotes,
+                                            spk_names_u=[actor] if actor else [],
+                                            bible_records=bible_records,
+                                            bible_genders=bible_genders,
+                                            bible_alias_p0_gender=bible_alias_p0_gender,
+                                            profiler_genders=profiler_genders,
+                                            declensions_map=bible_declensions,
+                                        )
+                                        switched_to_informal_voc = False
+                                        if voc_owners_tv and not any(
+                                            _is_same_participant(ow, adr_name_verified, bible_records)
+                                            for ow in voc_owners_tv
+                                        ):
+                                            voc_is_formal_pair = any(
+                                                (act_n_tv, _normalize_participant_name(ow)) in formal_tv_pairs
+                                                or any(
+                                                    _is_same_participant(actor, fs, bible_records)
+                                                    and _is_same_participant(ow, ft, bible_records)
+                                                    for (fs, ft) in formal_tv_pairs
+                                                )
+                                                for ow in voc_owners_tv
+                                            )
+                                            if not voc_is_formal_pair:
+                                                switched_to_informal_voc = True
+                                        if not switched_to_informal_voc:
+                                            tv_drift_reason = "formal_pair"
                                 elif not has_any_adresat_tag and actor:
                                     act_n_tv = _normalize_participant_name(actor)
                                     is_sole_formal = (act_n_tv in formal_only_speakers) or any(
@@ -3588,6 +4354,466 @@ def evaluate_episode_e1(
                         else:
                             amber_flags.append(flag_payload)
 
+            # Standard 15.5b #2: F2_IGNORED_P0_CONFLICT (RED)
+            if le_entry is not None and bool(le_entry.get("f2_selected")) and pl_clean_no_quotes:
+                f2_reasons_c = [str(r) for r in (le_entry.get("f2_score_reasons") or [])]
+                has_ver_2p_r = any(r.startswith("verified_2p_gender_mismatch:") for r in f2_reasons_c)
+                has_ver_1p_r = any(r.startswith("verified_1p_gender_mismatch:") for r in f2_reasons_c)
+                if has_ver_2p_r or has_ver_1p_r:
+                    vgcf = le_entry.get("verified_gender_conflict_flag")
+                    vgcf = vgcf if isinstance(vgcf, dict) else {}
+                    has_f1_ambig = bool(str(le_entry.get("f1_ambiguity_note") or "").strip())
+                    phase1_raw_c = str(le_entry.get("phase1_pl") or "")
+                    nm_c = le_entry.get("notes_meta") or {}
+                    checks_f2_p0: List[Tuple[str, Optional[str], Optional[str], bool]] = []
+                    if has_ver_2p_r:
+                        t_conf_raw = nm_c.get("obs13c_target_conf")
+                        if t_conf_raw is None and sd_curr_cov is not None:
+                            t_conf_raw = sd_curr_cov.get("conf")
+                        t_conf_val = float(t_conf_raw or 0.0)
+                        exp_2p_g: Optional[str] = None
+                        if vgcf.get("person") == "2P" and vgcf.get("expected_gender"):
+                            exp_2p_g = str(vgcf["expected_gender"]).upper()
+                        elif m_adr:
+                            ag_u = m_adr.group(2).strip().upper()
+                            exp_2p_g = "FEMALE" if ag_u in ("FEMININE", "FEMALE") else ("MALE" if ag_u in ("MASCULINE", "MALE") else None)
+                        off_2p = str(vgcf.get("offending_token") or "").strip() if vgcf.get("person") == "2P" else ""
+                        if not off_2p and exp_2p_g and phase1_raw_c:
+                            off_2p = _detect_verified_2p_gender_mismatch_f2(phase1_raw_c, exp_2p_g) or ""
+                        checks_f2_p0.append(("2P", exp_2p_g, off_2p, (t_conf_val >= 0.95) or has_f1_ambig))
+                    if has_ver_1p_r:
+                        exp_1p_g: Optional[str] = None
+                        is_p0_1p_spk = False
+                        if vgcf.get("person") == "1P" and vgcf.get("expected_gender"):
+                            exp_1p_g = str(vgcf["expected_gender"]).upper()
+                            is_p0_1p_spk = True
+                        if actor_low in bible_genders:
+                            b_r1 = bible_records.get(actor_low, {})
+                            if b_r1.get("priority") == "P0" or b_r1.get("has_verified_gender") is True or not b_r1:
+                                is_p0_1p_spk = True
+                                if not exp_1p_g:
+                                    exp_1p_g = bible_genders[actor_low][1]
+                        if not exp_1p_g:
+                            m_spk_t = re.search(r"M[ÓO]WCA\s*:[^|\]]*\((MALE|FEMALE|MASCULINE|FEMININE)\)", tel_curr, re.IGNORECASE)
+                            if m_spk_t:
+                                sg_u = m_spk_t.group(1).upper()
+                                exp_1p_g = "FEMALE" if sg_u in ("FEMALE", "FEMININE") else "MALE"
+                                is_p0_1p_spk = True
+                        off_1p = str(vgcf.get("offending_token") or "").strip() if vgcf.get("person") == "1P" else ""
+                        if not off_1p and exp_1p_g and phase1_raw_c:
+                            off_1p = _detect_verified_1p_gender_mismatch_f2(phase1_raw_c, exp_1p_g) or ""
+                        checks_f2_p0.append(("1P", exp_1p_g, off_1p, is_p0_1p_spk or has_f1_ambig))
+
+                    for p_kind, exp_g_k, off_tok_k, cond_ok in checks_f2_p0:
+                        if not cond_ok or not exp_g_k or not off_tok_k:
+                            continue
+                        final_off_k = (
+                            _detect_verified_2p_gender_mismatch_f2(pl_clean_no_quotes, exp_g_k)
+                            if p_kind == "2P"
+                            else _detect_verified_1p_gender_mismatch_f2(pl_clean_no_quotes, exp_g_k)
+                        )
+                        still_has_same = bool(
+                            final_off_k
+                            and (
+                                final_off_k.lower() == off_tok_k.lower()
+                                or re.search(rf"(?<!\w){re.escape(off_tok_k)}(?!\w)", pl_clean_no_quotes, re.IGNORECASE)
+                            )
+                        )
+                        if still_has_same:
+                            red_flags.append(
+                                {
+                                    "code": "F2_IGNORED_P0_CONFLICT",
+                                    "line_id": lid,
+                                    "ass_idx": ass_idx,
+                                    "snippet": f"ASS#{ass_idx} ({p_kind} expected={exp_g_k}, token={off_tok_k!r}): {_snippet(pl_clean_no_quotes, 70)}",
+                                    "detail": (
+                                        f"F2 received verified {p_kind} gender conflict ({off_tok_k!r} vs {exp_g_k}) "
+                                        f"in ASS#{ass_idx} but left the conflicting token unchanged in final PL."
+                                    ),
+                                }
+                            )
+                            break
+
+            # Standard 15.5b #5: SCENE_DIAGNOSIS_GROUP_SINGULAR_CONFLICT (AMBER-SPOT)
+            if not is_curr_mono and pl_clean_no_quotes and not has_verified_addressee_2p:
+                _nm_sg = (le_entry.get("notes_meta") or {}) if le_entry else {}
+                _obs_conf_sg = _nm_sg.get("obs13c_target_conf")
+                _is_conf0_sg = (
+                    (_obs_conf_sg is not None and float(_obs_conf_sg or 0.0) == 0.0)
+                    or (_obs_conf_sg is None and not has_any_adresat_tag)
+                )
+                if _is_conf0_sg and not bool(_nm_sg.get("vocative_lock")):
+                    _en_sg_clean = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", en_raw_curr))
+                    _has_pl_2p_sg_line = (
+                        not _has_pl_2p_plural_e1(pl_clean_no_quotes)
+                        and _has_pl_2p_singular_e1(pl_clean_no_quotes, _en_sg_clean)
+                    )
+                    if _has_pl_2p_sg_line and (not _en_sg_clean or _has_en_2p_or_imperative(_en_sg_clean)):
+                        _has_sg_voc_here = (
+                            _has_singular_name_vocative(_en_sg_clean)
+                            or _has_singular_name_vocative(pl_clean_no_quotes)
+                            or bool(
+                                _extract_explicit_pl_vocative_owners(
+                                    pl_clean_no_quotes=pl_clean_no_quotes,
+                                    spk_names_u=[actor] if actor else [],
+                                    bible_records=bible_records,
+                                    bible_genders=bible_genders,
+                                    bible_alias_p0_gender=bible_alias_p0_gender,
+                                    profiler_genders=profiler_genders,
+                                    declensions_map=bible_declensions,
+                                )
+                            )
+                        )
+                        if not _has_sg_voc_here:
+                            # Check boundary trigger: gap >= 4000ms OR previous dialogue speaker is generic ordinal
+                            _prev_dlg_ev = None
+                            _prev_dlg_actor = ""
+                            for _p_i in range(lid - 1, -1, -1):
+                                _p_ev = pl_dialogues[_p_i]
+                                _p_le = _lookup_le_for_event(_p_i, _p_ev)
+                                if _is_vector_drawing_event(_p_ev) or _is_sign_or_song_event(_p_ev, _p_le) or _is_credits_or_staff_event(_p_ev, _p_le):
+                                    continue
+                                _p_st = (getattr(_p_ev, "style", "") or "").lower()
+                                if bool((_p_le or {}).get("is_internal_monologue")) or any(k in _p_st for k in ("italic", "thought", "internal")):
+                                    continue
+                                _prev_dlg_ev = _p_ev
+                                _prev_dlg_actor = str((_p_le.get("actor") if _p_le else None) or getattr(_p_ev, "name", "") or "").strip()
+                                break
+                            _gap_prev_sg = (int(ev.start) - int(_prev_dlg_ev.end)) if _prev_dlg_ev is not None else int(ev.start)
+                            _prev_is_ordinal = bool(
+                                _prev_dlg_actor
+                                and (
+                                    _GENERIC_ORDINAL_SPEAKER_RE.match(_prev_dlg_actor)
+                                    or is_generic_actor_or_category(_prev_dlg_actor)
+                                )
+                            )
+                            if _gap_prev_sg >= 4000 or _prev_is_ordinal:
+                                _bid_sg = (le_entry.get("batch_id") if le_entry else None)
+                                _diag_txt_sg = batch_scene_diag.get(_bid_sg, "") if _bid_sg is not None else ""
+                                if not _diag_txt_sg and len(batch_scene_diag) == 1:
+                                    _diag_txt_sg = next(iter(batch_scene_diag.values()))
+                                _group_signal_src = ""
+                                if _diag_txt_sg and _SCENE_DIAG_GROUP_CUE_RE.search(_diag_txt_sg):
+                                    _group_signal_src = "scene_diagnosis"
+                                else:
+                                    _opp_spks: Set[str] = set()
+                                    _opp_has_we = False
+                                    _fwd_checked = 0
+                                    for _n_i in range(lid + 1, len(pl_dialogues)):
+                                        _n_ev = pl_dialogues[_n_i]
+                                        _n_le = _lookup_le_for_event(_n_i, _n_ev)
+                                        if _is_vector_drawing_event(_n_ev) or _is_sign_or_song_event(_n_ev, _n_le) or _is_credits_or_staff_event(_n_ev, _n_le):
+                                            continue
+                                        if int(_n_ev.start) - int(ev.end) > 15000:
+                                            break
+                                        _fwd_checked += 1
+                                        if _fwd_checked > 4:
+                                            break
+                                        _n_act = str((_n_le.get("actor") if _n_le else None) or getattr(_n_ev, "name", "") or "").strip()
+                                        if _n_act and (not actor or not _is_same_participant(actor, _n_act, bible_records)):
+                                            _opp_spks.add(_n_act.lower())
+                                            _n_en_ev = _resolve_en_event_for_pl(_n_ev, _n_i)
+                                            _n_en_txt = (_n_en_ev.text or "") if _n_en_ev is not None else str((_n_le or {}).get("en_text") or "")
+                                            if _EN_WE_PRON_RE.search(_pure_onscreen_text(_n_en_txt)):
+                                                _opp_has_we = True
+                                    if _gap_prev_sg < 4000:
+                                        _bwd_checked = 0
+                                        for _n_i in range(lid - 1, -1, -1):
+                                            _n_ev = pl_dialogues[_n_i]
+                                            _n_le = _lookup_le_for_event(_n_i, _n_ev)
+                                            if _is_vector_drawing_event(_n_ev) or _is_sign_or_song_event(_n_ev, _n_le) or _is_credits_or_staff_event(_n_ev, _n_le):
+                                                continue
+                                            if int(ev.start) - int(_n_ev.end) > 15000:
+                                                break
+                                            _bwd_checked += 1
+                                            if _bwd_checked > 4:
+                                                break
+                                            _n_act = str((_n_le.get("actor") if _n_le else None) or getattr(_n_ev, "name", "") or "").strip()
+                                            if _n_act and (not actor or not _is_same_participant(actor, _n_act, bible_records)):
+                                                _opp_spks.add(_n_act.lower())
+                                                _n_en_ev = _resolve_en_event_for_pl(_n_ev, _n_i)
+                                                _n_en_txt = (_n_en_ev.text or "") if _n_en_ev is not None else str((_n_le or {}).get("en_text") or "")
+                                                if _EN_WE_PRON_RE.search(_pure_onscreen_text(_n_en_txt)):
+                                                    _opp_has_we = True
+                                    if _opp_has_we:
+                                        _group_signal_src = "local_we_reply"
+                                    elif len(_opp_spks) >= 2:
+                                        _group_signal_src = f"local_multi_speakers({len(_opp_spks)})"
+                                if _group_signal_src:
+                                    amber_flags.append(
+                                        {
+                                            "code": "SCENE_DIAGNOSIS_GROUP_SINGULAR_CONFLICT",
+                                            "line_id": lid,
+                                            "ass_idx": ass_idx,
+                                            "snippet": f"ASS#{ass_idx} ({actor or 'unknown'}, {_group_signal_src}): {_snippet(pl_clean_no_quotes, 70)}",
+                                            "detail": (
+                                                f"2P singular used at scene boundary/after generic speaker with conf=0.0 "
+                                                f"despite group cue ({_group_signal_src}) in ASS#{ass_idx}."
+                                            ),
+                                        }
+                                    )
+
+    # Standard 15.5b #1: Input subsystem health checks (WHISPER_DEAD_CHANNEL, F0_DIARIZER_DEAD_CHANNEL, SCENE_SNAPPER_DEGRADED)
+    ep_dialogue_non_sign_song_cnt = sum(
+        1
+        for i_h, ev_h in enumerate(pl_dialogues)
+        if not _is_vector_drawing_event(ev_h) and not _is_sign_or_song_event(ev_h, _lookup_le_for_event(i_h, ev_h))
+    )
+    _sh_whisper = (subsystem_health_payload or {}).get("whisper") if isinstance(subsystem_health_payload, dict) else None
+    _sh_f0 = (subsystem_health_payload or {}).get("f0_diarizer") if isinstance(subsystem_health_payload, dict) else None
+    _sh_snap = (subsystem_health_payload or {}).get("scene_snapper") if isinstance(subsystem_health_payload, dict) else None
+
+    _eff_use_whisper = (
+        cli_use_whisper
+        if cli_use_whisper is not None
+        else (bool(_sh_whisper.get("enabled")) if isinstance(_sh_whisper, dict) and "enabled" in _sh_whisper else False)
+    )
+    if _eff_use_whisper and bool(cli_video_path):
+        _w_dlg_total = ep_dialogue_non_sign_song_cnt
+        if isinstance(_sh_whisper, dict) and _sh_whisper.get("dialogue_lines_total") is not None:
+            _w_dlg_total = max(_w_dlg_total, int(_sh_whisper.get("dialogue_lines_total") or 0))
+        if _w_dlg_total >= 10:
+            if isinstance(_sh_whisper, dict) and "non_empty_jp_lines" in _sh_whisper:
+                _w_non_empty_total = int(_sh_whisper.get("non_empty_jp_lines") or 0)
+            else:
+                _le_jp_cnt = sum(
+                    1
+                    for _le_v in line_evolutions.values()
+                    if str(_le_v.get("jp_audio") or _le_v.get("whisper_text") or "").strip()
+                )
+                _w_non_empty_total = acoustics_whisper_non_empty_count + _le_jp_cnt
+            if _w_non_empty_total == 0:
+                red_flags.append(
+                    {
+                        "code": "WHISPER_DEAD_CHANNEL",
+                        "line_id": None,
+                        "ass_idx": None,
+                        "snippet": f"use_whisper=True, video={Path(cli_video_path).name}, dialogue_lines={_w_dlg_total}, non_empty_jp=0",
+                        "detail": (
+                            f"Whisper was enabled with video '{Path(cli_video_path).name}' but returned 0 non-empty "
+                            f"JP transcripts across {_w_dlg_total} dialogue lines."
+                        ),
+                    }
+                )
+
+    _f0_dead_reason: Optional[str] = None
+    if isinstance(_sh_f0, dict):
+        _f0_lib = _sh_f0.get("librosa_available")
+        _f0_bt = int(_sh_f0.get("batches_total") or 0)
+        _f0_bf = int(_sh_f0.get("batches_failed") or 0)
+        _f0_tags = int(_sh_f0.get("speaker_tags_count") or 0)
+        if _f0_lib is False and (bool(cli_video_path) or _f0_bt > 0):
+            _f0_dead_reason = "librosa_unavailable"
+        elif _f0_bf > 0 and _f0_tags == 0:
+            _f0_dead_reason = f"batches_failed={_f0_bf}/{_f0_bt}, speaker_tags=0"
+    if _f0_dead_reason is None:
+        _f0_degs = [d for d in degradation_warnings if str(d.get("subsystem") or "") == "speaker_diarizer"]
+        if _f0_degs:
+            _f0_dead_reason = f"degradation:{_f0_degs[0].get('error_type', 'error')}"
+    if _f0_dead_reason is not None:
+        amber_flags.append(
+            {
+                "code": "F0_DIARIZER_DEAD_CHANNEL",
+                "line_id": None,
+                "ass_idx": None,
+                "snippet": f"F0 diarizer degraded ({_f0_dead_reason})",
+                "detail": f"Speaker F0 diarizer reported unavailable or failed channel ({_f0_dead_reason}).",
+            }
+        )
+
+    _snap_deg_reason: Optional[str] = None
+    if isinstance(_sh_snap, dict):
+        _cs_st = str(_sh_snap.get("cuts_status") or "").lower()
+        _bs_st = str(_sh_snap.get("black_status") or "").lower()
+        if _cs_st in ("timeout", "error") or _bs_st in ("timeout", "error") or _sh_snap.get("error"):
+            _snap_deg_reason = f"cuts={_cs_st or 'n/a'}, black={_bs_st or 'n/a'}, err={_sh_snap.get('error') or '-'}"
+    if _snap_deg_reason is None:
+        _sn_degs = [d for d in degradation_warnings if str(d.get("subsystem") or "") == "scene_snapper"]
+        if _sn_degs:
+            _snap_deg_reason = f"degradation:{_sn_degs[0].get('error_type', 'error')}"
+    if _snap_deg_reason is not None:
+        info_flags.append(
+            {
+                "code": "SCENE_SNAPPER_DEGRADED",
+                "line_id": None,
+                "ass_idx": None,
+                "snippet": f"scene_snapper degraded ({_snap_deg_reason})",
+                "detail": f"FFmpeg scene_snapper degraded during episode processing ({_snap_deg_reason}).",
+            }
+        )
+
+    # Standard 15.5b #4: INTRA_TURN_2P_NUMBER_DRIFT (AMBER-SPOT)
+    _drift_items_e1: List[Dict[str, Any]] = []
+    for _d_idx, _d_ev in enumerate(pl_dialogues):
+        _d_le = _lookup_le_for_event(_d_idx, _d_ev)
+        _d_en_ev = _resolve_en_event_for_pl(_d_ev, _d_idx)
+        _d_en_raw = (_d_en_ev.text or "") if _d_en_ev is not None else str((_d_le or {}).get("en_text") or "")
+        _d_en_clean = _pure_onscreen_text(re.sub(r"</?[^>]+>", "", _d_en_raw))
+        _d_pl_raw = _d_ev.text or ""
+        _d_pl_nq = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(_d_pl_raw)))
+        _d_actor = str((_d_le.get("actor") if _d_le else None) or getattr(_d_ev, "name", "") or "").strip()
+        _d_st = (getattr(_d_ev, "style", "") or "").lower()
+        _d_is_sign = _is_sign_or_song_event(_d_ev, _d_le) or _is_vector_drawing_event(_d_ev) or _is_credits_or_staff_event(_d_ev, _d_le)
+        _d_is_mono = bool(
+            (_d_le.get("is_internal_monologue") if _d_le else False)
+            or any(k in _d_st for k in ("italic", "thought", "internal"))
+            or getattr(_d_ev, "italic", 0) in (1, -1)
+            or _is_whole_line_italic(_d_pl_raw)
+        )
+        _d_voc_lock = bool(
+            ((_d_le.get("notes_meta") or {}).get("vocative_lock") if _d_le else False)
+            or _has_singular_name_vocative(_d_pl_nq)
+            or bool(
+                _extract_explicit_pl_vocative_owners(
+                    pl_clean_no_quotes=_d_pl_nq,
+                    spk_names_u=[_d_actor] if _d_actor else [],
+                    bible_records=bible_records,
+                    bible_genders=bible_genders,
+                    bible_alias_p0_gender=bible_alias_p0_gender,
+                    profiler_genders=profiler_genders,
+                    declensions_map=bible_declensions,
+                )
+            )
+        )
+        _drift_items_e1.append(
+            {
+                "id": _d_idx,
+                "speaker": _d_actor,
+                "start_ms": int(_d_ev.start),
+                "end_ms": int(_d_ev.end),
+                "en": _d_en_clean,
+                "pl": _d_pl_raw,
+                "is_sign": _d_is_sign,
+                "is_song": bool((_d_le or {}).get("is_song")),
+                "is_internal_monologue": _d_is_mono,
+                "vocative_lock": _d_voc_lock,
+            }
+        )
+    _intra_drift_map = _detect_intra_turn_2p_number_drift(_drift_items_e1)
+    if _intra_drift_map:
+        _visited_drift_pos: Set[int] = set()
+        for _dp in sorted(_intra_drift_map.keys()):
+            if _dp in _visited_drift_pos:
+                continue
+            _comp: Set[int] = {_dp}
+            _stack = [_dp]
+            while _stack:
+                _cur_d = _stack.pop()
+                for _nb_d in _intra_drift_map.get(_cur_d, []):
+                    if _nb_d not in _comp:
+                        _comp.add(_nb_d)
+                        _stack.append(_nb_d)
+            _visited_drift_pos.update(_comp)
+            _comp_sorted = sorted(_comp)
+            _rep_pos = _comp_sorted[-1]
+            _rep_item = _drift_items_e1[_rep_pos]
+            _pair_lbl = ", ".join(f"ASS#{p + 1}" for p in _comp_sorted)
+            amber_flags.append(
+                {
+                    "code": "INTRA_TURN_2P_NUMBER_DRIFT",
+                    "line_id": _rep_pos,
+                    "ass_idx": _rep_pos + 1,
+                    "snippet": f"{_pair_lbl} ({_rep_item['speaker']}): {_snippet(_pure_onscreen_text(_rep_item['pl']), 70)}",
+                    "detail": (
+                        f"Same speaker '{_rep_item['speaker']}' mixed 2P plural and 2P singular forms "
+                        f"within a single continuous turn ({_pair_lbl})."
+                    ),
+                }
+            )
+
+    # Standard 15.5b #6: PROFILER_GLOSSARY_SELF_CONFLICT (AMBER-SPOT) & GLOSSARY_TRUNCATION_PRESSURE (INFO)
+    _effective_gloss_prov = {**profiler_glossary_provenance, **series_bible_glossary_provenance}
+    amber_flags.extend(
+        _detect_profiler_glossary_self_conflict(
+            profiler_glossary_entries=profiler_glossary_entries,
+            domain_expertise=profiler_domain_expertise,
+            danger_lines=profiler_danger_lines,
+            glossary_provenance=_effective_gloss_prov,
+        )
+    )
+
+    _trunc_candidates: List[Tuple[str, str]] = []
+    if _effective_gloss_prov:
+        _combined_g_ref = {**dict(profiler_glossary_entries), **series_bible_locked_glossary}
+        for _gk, _gprov in _effective_gloss_prov.items():
+            if str(_gprov).strip().lower() == "profiler_new":
+                _gv = _combined_g_ref.get(_gk)
+                if _gv:
+                    _trunc_candidates.append((_gk, _gv))
+    else:
+        _trunc_candidates = list(profiler_glossary_entries)
+
+    _ep_en_pl_pairs_trunc: List[Tuple[str, str]] = []
+    for _ti, _tev in enumerate(pl_dialogues):
+        if _is_vector_drawing_event(_tev):
+            continue
+        _tle = _lookup_le_for_event(_ti, _tev)
+        if _is_credits_or_staff_event(_tev, _tle):
+            continue
+        _ten_ev = _resolve_en_event_for_pl(_tev, _ti)
+        _ten_txt = _pure_onscreen_text((_ten_ev.text or "") if _ten_ev is not None else str((_tle or {}).get("en_text") or ""))
+        _tpl_txt = _pure_onscreen_text(_strip_ass_blocks(_tev.text or ""))
+        if _ten_txt and _tpl_txt:
+            _ep_en_pl_pairs_trunc.append((_ten_txt, _tpl_txt))
+
+    _seen_trunc_keys: Set[str] = set()
+    for _t_en_g, _t_pl_g in _trunc_candidates:
+        _tk_low = str(_t_en_g or "").strip().lower()
+        if not _tk_low or _tk_low in _seen_trunc_keys:
+            continue
+        _seen_trunc_keys.add(_tk_low)
+        _pl_toks_g = [w.lower() for w in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", str(_t_pl_g or "")) if len(w) >= 2]
+        if len(_pl_toks_g) < 2:
+            continue
+        _en_pat_g = re.compile(rf"\b{re.escape(str(_t_en_g).strip())}(?:s|es)?\b", re.IGNORECASE)
+        _stems_g = [
+            (w[: max(3, len(w) - 2)] if len(w) >= 5 else (w[: max(2, len(w) - 1)] if len(w) >= 3 else w))
+            for w in _pl_toks_g
+        ]
+        _en_hits_g = 0
+        _pl_full_hits_g = 0
+        for _ep_en_s, _ep_pl_s in _ep_en_pl_pairs_trunc:
+            if _en_pat_g.search(_ep_en_s):
+                _en_hits_g += 1
+                _pl_low_s = _ep_pl_s.lower()
+                if all(re.search(rf"\b{re.escape(st)}", _pl_low_s) for st in _stems_g):
+                    _pl_full_hits_g += 1
+        if _en_hits_g >= 1 and (_pl_full_hits_g / float(_en_hits_g)) < 0.75:
+            _ratio_g = _pl_full_hits_g / float(_en_hits_g)
+            info_flags.append(
+                {
+                    "code": "GLOSSARY_TRUNCATION_PRESSURE",
+                    "line_id": None,
+                    "ass_idx": None,
+                    "snippet": f"{_t_en_g!r} -> {_t_pl_g!r}: full={_pl_full_hits_g}/{_en_hits_g} ({_ratio_g * 100:.0f}% < 75%)",
+                    "detail": (
+                        f"New multi-word profiler glossary term '{_t_en_g}' -> '{_t_pl_g}' appeared in full "
+                        f"in only {_pl_full_hits_g}/{_en_hits_g} ({_ratio_g * 100:.0f}%) EN occurrences."
+                    ),
+                }
+            )
+
+    # Standard 15.5b #7: MIRROR_SIGN_TYPO_DRIFT (AMBER-SPOT)
+    amber_flags.extend(
+        _detect_mirror_sign_typo_drift(
+            pl_dialogues=pl_dialogues,
+            en_resolver=_resolve_en_event_for_pl,
+            le_lookup=_lookup_le_for_event,
+        )
+    )
+
+    # Standard 15.5b #8: CROSS_EPISODE_RECAP_DRIFT (AMBER-SPOT, optional --prev-en / --prev-pl)
+    if prev_en_path and prev_pl_path:
+        amber_flags.extend(
+            _detect_cross_episode_recap_drift(
+                prev_en_path=prev_en_path,
+                prev_pl_path=prev_pl_path,
+                curr_pl_dialogues=pl_dialogues,
+                curr_en_resolver=_resolve_en_event_for_pl,
+                curr_le_lookup=_lookup_le_for_event,
+            )
+        )
+
     # Standard 15.0b-4 (RC-OFF-9): Deduplicate GENDER_2P_MISMATCH / PLURAL_VIRILITY_CONFLICT family per ass_idx
     _GENDER_VIRILITY_FAMILY = frozenset({"GENDER_2P_MISMATCH", "PLURAL_VIRILITY_CONFLICT"})
     _deduped_amber: List[Dict[str, Any]] = []
@@ -3714,10 +4940,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--events", required=True, help="Path to episode *_events.jsonl")
     parser.add_argument("--pl", required=True, help="Path to final Polish *.ass / *.srt subtitles")
     parser.add_argument("--en", required=True, help="Path to source English *.en.ass / *.srt subtitles")
+    parser.add_argument("--prev-en", default=None, help="Optional previous episode English subtitles for cold-open recap check")
+    parser.add_argument("--prev-pl", default=None, help="Optional previous episode Polish subtitles for cold-open recap check")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON report to stdout")
     args = parser.parse_args(argv)
 
-    result = evaluate_episode_e1(args.events, args.pl, args.en)
+    result = evaluate_episode_e1(
+        args.events,
+        args.pl,
+        args.en,
+        prev_en_path=args.prev_en,
+        prev_pl_path=args.prev_pl,
+    )
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

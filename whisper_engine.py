@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any
 import numpy as np
+from pipeline_logger import report_degradation
 
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -238,6 +239,7 @@ class JapaneseWhisperEngine:
         except Exception as e:
             self.last_error = f"{type(e).__name__}: {e}"
             self.failed_batches_count = int(getattr(self, "failed_batches_count", 0)) + 1
+            report_degradation("whisper_engine", type(e).__name__, str(e))
             logger.warning(f"Whisper transcription error for {wav_path}: {e}")
             if not getattr(self, "_error_warning_emitted", False):
                 self._error_warning_emitted = True
@@ -354,6 +356,7 @@ class JapaneseWhisperEngine:
         except Exception as e:
             self.last_error = f"{type(e).__name__}: {e}"
             self.failed_batches_count = int(getattr(self, "failed_batches_count", 0)) + 1
+            report_degradation("whisper_engine", type(e).__name__, str(e))
             logger.warning(f"Batch Whisper transcription error: {e}")
             if not getattr(self, "_error_warning_emitted", False):
                 self._error_warning_emitted = True

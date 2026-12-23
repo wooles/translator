@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
+from pipeline_logger import report_degradation
 
 logger = logging.getLogger("contact_sheet_builder")
 
@@ -209,7 +210,12 @@ def build_2x2_contact_sheets(
                     with Image.open(extracted_path) as raw_im:
                         tile_im = raw_im.convert("RGB")
                     loaded_tiles.append((t, tile_im))
-            except Exception:
+            except Exception as exc:
+                report_degradation(
+                    "contact_sheet_builder",
+                    type(exc).__name__,
+                    f"tile L#{t.local_id} ts={t.timestamp_ms}ms: {exc}",
+                )
                 logger.debug(
                     "Pominięto klatkę kontaktówki 2x2 dla L#%s (ts=%sms)",
                     t.local_id,
@@ -283,11 +289,12 @@ def build_2x2_contact_sheets(
         tmp_sheet.close()
         try:
             canvas.save(out_path, format="JPEG", quality=int(jpeg_quality), optimize=True, progressive=True)
-        except Exception:
+        except Exception as exc:
             try:
                 os.remove(out_path)
             except OSError:
                 pass
+            report_degradation("contact_sheet_builder", type(exc).__name__, f"save sheet: {exc}")
             logger.debug("Zapis arkusza kontaktowego 2x2 nie powiódł się", exc_info=True)
             continue
 

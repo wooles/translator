@@ -14,21 +14,25 @@ from typing import Dict, List, Tuple, Optional, Any
 import logging
 
 from avt_formatter import is_ass_vector_drawing
+from pipeline_logger import report_degradation
 
 logger = logging.getLogger("scene_snapper")
 
 
 class SceneShotSnapper:
     last_run_meta: Dict[str, Any] = {}
+    last_run_meta_by_method: Dict[str, Dict[str, Any]] = {}
 
     @staticmethod
     def _record_run_meta(method: str, status: str, elapsed_sec: float, error: Optional[str] = None) -> None:
-        SceneShotSnapper.last_run_meta = {
+        meta = {
             "method": method,
             "status": status,
             "elapsed_sec": round(max(0.0, float(elapsed_sec)), 3),
             "error": error,
         }
+        SceneShotSnapper.last_run_meta = meta
+        SceneShotSnapper.last_run_meta_by_method[method] = dict(meta)
 
     @staticmethod
     def detect_scene_cuts_ffmpeg(
@@ -91,9 +95,11 @@ class SceneShotSnapper:
 
         except subprocess.TimeoutExpired as e:
             SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "timeout", time.perf_counter() - t0, str(e))
+            report_degradation("scene_snapper", "TimeoutExpired", f"detect_scene_cuts_ffmpeg: {e}")
             logger.warning(f"Could not extract scene cuts via FFmpeg (timeout): {e}")
         except Exception as e:
             SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", time.perf_counter() - t0, str(e))
+            report_degradation("scene_snapper", type(e).__name__, f"detect_scene_cuts_ffmpeg: {e}")
             logger.warning(f"Could not extract scene cuts via FFmpeg: {e}")
 
         return sorted(list(set(cuts_ms)))
@@ -279,9 +285,11 @@ class SceneShotSnapper:
                 SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "ok", time.perf_counter() - t0, None)
         except subprocess.TimeoutExpired as e:
             SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "timeout", time.perf_counter() - t0, str(e))
+            report_degradation("scene_snapper", "TimeoutExpired", f"detect_black_frames_ffmpeg: {e}")
             logger.warning(f"Could not extract black frames via FFmpeg (timeout): {e}")
         except Exception as e:
             SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", time.perf_counter() - t0, str(e))
+            report_degradation("scene_snapper", type(e).__name__, f"detect_black_frames_ffmpeg: {e}")
             logger.warning(f"Could not extract black frames via FFmpeg: {e}")
 
         return sorted(intervals, key=lambda x: x[0])
@@ -418,9 +426,11 @@ class SceneShotSnapper:
                 SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "ok", time.perf_counter() - t0, None)
         except subprocess.TimeoutExpired as e:
             SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "timeout", time.perf_counter() - t0, str(e))
+            report_degradation("scene_snapper", "TimeoutExpired", f"detect_keyframes_ffmpeg: {e}")
             logger.warning(f"Could not extract keyframes via FFmpeg (timeout): {e}")
         except Exception as e:
             SceneShotSnapper._record_run_meta("detect_keyframes_ffmpeg", "error", time.perf_counter() - t0, str(e))
+            report_degradation("scene_snapper", type(e).__name__, f"detect_keyframes_ffmpeg: {e}")
             logger.warning(f"Could not extract keyframes via FFmpeg: {e}")
 
         return sorted(list(set(keyframes_ms)))

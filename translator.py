@@ -136,7 +136,7 @@ from scene_discourse import (
     build_discourse_topology, SceneDiscourseGraph, _is_mob_or_crowd_speaker,
 )
 from client_factory import format_friendly_api_error, patch_google_genai_schema_sanitizer
-from pipeline_logger import EpisodeFlightRecorder
+from pipeline_logger import EpisodeFlightRecorder, set_active_flight_recorder, report_degradation
 
 patch_google_genai_schema_sanitizer()
 
@@ -4153,9 +4153,42 @@ def _build_effective_scene_boundaries(
     return sorted(effective), sorted(hard_walls)
 
 
+def _compute_glossary_provenance(
+    combined_glossary: Optional[Dict[str, str]],
+    *,
+    manga_canon_glossary: Optional[Dict[str, str]] = None,
+    pre_existing_bible_glossary: Optional[Dict[str, str]] = None,
+    profiler_glossary: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """
+    Standard 15.5b: Maps each key of `combined_glossary` to its origin authority tier:
+    'manga_canon' | 'series_bible' | 'profiler_new' | 'global'.
+    """
+    if not combined_glossary:
+        return {}
+    mc_keys = {str(k).strip().lower() for k in (manga_canon_glossary or {}).keys() if str(k).strip()}
+    sb_keys = {str(k).strip().lower() for k in (pre_existing_bible_glossary or {}).keys() if str(k).strip()}
+    pr_keys = {str(k).strip().lower() for k in (profiler_glossary or {}).keys() if str(k).strip()}
+    provenance: Dict[str, str] = {}
+    for k in combined_glossary.keys():
+        nk = str(k).strip().lower()
+        if not nk:
+            continue
+        if nk in mc_keys:
+            provenance[k] = "manga_canon"
+        elif nk in sb_keys:
+            provenance[k] = "series_bible"
+        elif nk in pr_keys:
+            provenance[k] = "profiler_new"
+        else:
+            provenance[k] = "global"
+    return provenance
+
+
 def _select_batch_reference_frame_timestamps(
     untranslated_in_batch: List[Tuple[int, Any, str, str]],
     style_report: Optional[Any] = None,
+    summary_out: Optional[Dict[str, int]] = None,
 ) -> List[int]:
     """
     Standard 15.5a (Domena 2): Selects batch reference frame timestamps while preventing
@@ -4167,6 +4200,9 @@ def _select_batch_reference_frame_timestamps(
     """
     n_items = len(untranslated_in_batch or [])
     if n_items == 0:
+        if summary_out is not None:
+            summary_out.clear()
+            summary_out.update({"total": 0, "sign_slots": 0, "scene_slots": 0})
         return []
 
     max_frames_for_batch = min(8, max(4, n_items // 10))
@@ -4237,7 +4273,17 @@ def _select_batch_reference_frame_timestamps(
     if end_ts is not None and len(selected_ts) < max_frames_for_batch and _is_far(end_ts, selected_ts):
         selected_ts.append(end_ts)
 
-    return sorted(selected_ts)[:max_frames_for_batch]
+    final_ts = sorted(selected_ts)[:max_frames_for_batch]
+    if summary_out is not None:
+        eff_total = len(final_ts)
+        eff_sign = min(sign_added, eff_total)
+        summary_out.clear()
+        summary_out.update({
+            "total": eff_total,
+            "sign_slots": eff_sign,
+            "scene_slots": max(0, eff_total - eff_sign),
+        })
+    return final_ts
 
 
 def _build_clean_f2_character_registry(
@@ -11922,11 +11968,15 @@ class MultimodalTranslator:
         temp_frames: List[str] = []
         image_contents = []
         temp_audio_file = None
+        ref_frames_summary: Dict[str, int] = {"total": 0, "sign_slots": 0, "scene_slots": 0}
+        contact_sheet_manifest_flat: List[Dict[str, Any]] = []
+        dropped_uncertain_2p_count: int = 0
         try:
             if video_path and os.path.exists(video_path):
                 deduped_ts = _select_batch_reference_frame_timestamps(
                     untranslated_in_batch,
                     style_report=getattr(self, "style_report", None),
+                    summary_out=ref_frames_summary,
                 )
 
                 for ts in deduped_ts:
@@ -11956,6 +12006,20 @@ class MultimodalTranslator:
                         episode_profile=episode_profile,
                         lookback_history=lookback_history,
                     )
+                    uncertain_cand_cnt = sum(
+                        1
+                        for _m in (cs_line_meta or [])
+                        if isinstance(_m, dict)
+                        and not _m.get("is_sign")
+                        and not _m.get("is_song")
+                        and not _m.get("is_internal_monologue")
+                        and _m.get("is_2p_line")
+                        and not _m.get("is_generic_2p")
+                        and (
+                            (bool(_m.get("is_mixed_scene")) and bool(_m.get("is_uncertain_2p")))
+                            or bool(_m.get("is_uncertain_2p_number"))
+                        )
+                    )
                     cs_targets = select_2p_contact_sheet_targets(
                         untranslated_in_batch,
                         line_metadata=cs_line_meta,
@@ -11966,6 +12030,14 @@ class MultimodalTranslator:
                             video_path=video_path,
                             targets=cs_targets,
                         )
+                        for _sh in contact_sheet_manifests:
+                            for _tl in (_sh.get("tiles") or []):
+                                contact_sheet_manifest_flat.append({
+                                    "local_id": _tl.get("local_id"),
+                                    "orig_idx": _tl.get("orig_idx"),
+                                    "speaker": _tl.get("speaker", ""),
+                                    "reason": _tl.get("reason", ""),
+                                })
                         if sheet_paths:
                             temp_frames.extend(sheet_paths)
                             for spath in sheet_paths:
@@ -11979,7 +12051,21 @@ class MultimodalTranslator:
                                 len(contact_sheet_manifests),
                                 len(cs_targets),
                             )
-                except Exception:
+                    uncertain_cov_cnt = sum(
+                        1
+                        for _tl in contact_sheet_manifest_flat
+                        if _tl.get("reason") in ("uncertain_2p_mixed", "uncertain_2p_number")
+                    )
+                    dropped_uncertain_2p_count = max(0, uncertain_cand_cnt - uncertain_cov_cnt)
+                    _hs = getattr(self, "_ep_health_stats", None)
+                    if isinstance(_hs, dict):
+                        with self.lock:
+                            _hs["cs_sheets_total"] += len(contact_sheet_manifests)
+                            _hs["cs_tiles_total"] += len(contact_sheet_manifest_flat)
+                            _hs["cs_uncertain_2p_candidates"] += uncertain_cand_cnt
+                            _hs["cs_uncertain_2p_covered"] += uncertain_cov_cnt
+                except Exception as exc_cs:
+                    report_degradation("contact_sheet_builder", type(exc_cs).__name__, str(exc_cs), batch_id=b_idx)
                     logger.debug("Budowa kontaktówek 2x2 B6/G3 zakończona wyjątkiem", exc_info=True)
                     contact_sheet_manifests = []
 
@@ -11989,6 +12075,11 @@ class MultimodalTranslator:
             prosody_tags: Dict[int, str] = {}
             speaker_tags: Dict[int, str] = {}
             if video_path and os.path.exists(video_path):
+                _events_tuples_pre = [(idx + 1, item[1]) for idx, item in enumerate(untranslated_in_batch)]
+                _dialogue_audio_pre = _filter_dialogue_audio_events(
+                    _events_tuples_pre,
+                    style_report=getattr(self, "style_report", None),
+                )
                 try:
                     batch_start = untranslated_in_batch[0][1].start
                     batch_end = untranslated_in_batch[-1][1].end
@@ -11998,7 +12089,7 @@ class MultimodalTranslator:
                             start_ms=batch_start,
                             end_ms=batch_end
                         )
-                        events_tuples = [(idx + 1, item[1]) for idx, item in enumerate(untranslated_in_batch)]
+                        events_tuples = _events_tuples_pre
                     
                         # 1. Local Whisper transcription with character and terminology context
                         if self.whisper:
@@ -12038,12 +12129,14 @@ class MultimodalTranslator:
 
                             initial_prompt_str = "、".join(sanitized_kw[:8]) if sanitized_kw else None
 
+                            _prev_w_fail = int(getattr(self.whisper, "failed_batches_count", 0) or 0)
                             whisper_transcriptions = self.whisper.transcribe_batch_scene(
                                 scene_wav_path=temp_audio_file,
                                 batch_start_ms=batch_start,
                                 events=events_tuples,
                                 initial_prompt=initial_prompt_str
                             )
+                            _cur_w_fail = int(getattr(self.whisper, "failed_batches_count", 0) or 0)
                             # Standard 9.5 (Operacja 2C.3, R3.5): Pętla sanityzacji i deduplikacji czasowej ASR w Kroku 4
                             # Standard 11.1 (LUKA-E3-01): Lokalny stan deduplikacji ASR w obrębie paczki (brak wyścigu wątków)
                             local_asr_last_seen_end_sec: Dict[str, float] = {}
@@ -12112,10 +12205,26 @@ class MultimodalTranslator:
                             whisper_transcriptions
                         )
 
-                        dialogue_audio_tuples = _filter_dialogue_audio_events(
-                            events_tuples,
-                            style_report=getattr(self, "style_report", None),
-                        )
+                        dialogue_audio_tuples = _dialogue_audio_pre
+
+                        if self.whisper:
+                            _w_non_empty = 0
+                            for _b_id_d, _ in dialogue_audio_tuples:
+                                _wv = whisper_transcriptions.get(_b_id_d, "")
+                                _ws = _wv.get("text", "") if isinstance(_wv, dict) else str(_wv or "")
+                                if _ws.strip():
+                                    _w_non_empty += 1
+                            _hs = getattr(self, "_ep_health_stats", None)
+                            if isinstance(_hs, dict):
+                                with self.lock:
+                                    _hs["whisper_batches_total"] += 1
+                                    _hs["whisper_dialogue_lines_total"] += len(dialogue_audio_tuples)
+                                    _hs["whisper_non_empty_jp_lines"] += _w_non_empty
+                                    if _cur_w_fail > _prev_w_fail:
+                                        _hs["whisper_batches_failed"] += 1
+                                        _we = str(getattr(self.whisper, "last_error", "") or "").strip()
+                                        if _we and _we not in _hs["whisper_errors_sample"] and len(_hs["whisper_errors_sample"]) < 5:
+                                            _hs["whisper_errors_sample"].append(_we)
 
                         if dialogue_audio_tuples:
                             # 2. Local prosody analysis (RMS dBFS / whisper / shout)
@@ -12126,17 +12235,39 @@ class MultimodalTranslator:
                             )
 
                             # 3. Local diarization and F0 pitch estimation
+                            _prev_f0_err = int(getattr(SpeakerVoiceClassifier, "error_count", 0) or 0)
                             speaker_tags = SpeakerVoiceClassifier.classify_scene_speakers(
                                 wav_path=temp_audio_file,
                                 batch_start_ms=batch_start,
                                 events=dialogue_audio_tuples,
                             )
+                            _cur_f0_err = int(getattr(SpeakerVoiceClassifier, "error_count", 0) or 0)
+                            _hs = getattr(self, "_ep_health_stats", None)
+                            if isinstance(_hs, dict):
+                                with self.lock:
+                                    _hs["f0_batches_total"] += 1
+                                    _hs["f0_speaker_tags_count"] += len(speaker_tags)
+                                    if _cur_f0_err > _prev_f0_err:
+                                        _hs["f0_batches_failed"] += 1
+                                        _fe = str(getattr(SpeakerVoiceClassifier, "last_error", "") or "").strip()
+                                        if _fe and _fe not in _hs["f0_errors_sample"] and len(_hs["f0_errors_sample"]) < 5:
+                                            _hs["f0_errors_sample"].append(_fe)
                         else:
                             prosody_tags = {}
                             speaker_tags = {}
                 except Exception as e:
+                    report_degradation("whisper_engine", type(e).__name__, str(e), batch_id=b_idx)
+                    _hs = getattr(self, "_ep_health_stats", None)
+                    if isinstance(_hs, dict):
+                        with self.lock:
+                            if self.whisper:
+                                _hs["whisper_batches_total"] += 1
+                                _hs["whisper_batches_failed"] += 1
+                                _hs["whisper_dialogue_lines_total"] += len(_dialogue_audio_pre)
+                                _err_s = f"{type(e).__name__}: {e}"
+                                if _err_s not in _hs["whisper_errors_sample"] and len(_hs["whisper_errors_sample"]) < 5:
+                                    _hs["whisper_errors_sample"].append(_err_s)
                     pbar.write(f" ├─ [Ostrzeżenie Audio/Whisper]: {e}")
-                    pass
 
             if self.flight_recorder:
                 try:
@@ -12307,6 +12438,9 @@ class MultimodalTranslator:
                         locked_glossary_count=locked_g_cnt,
                         rendered_characters=rendered_chars_f1,
                         line_ids=p1_line_ids,
+                        contact_sheet_manifest=contact_sheet_manifest_flat,
+                        dropped_uncertain_2p_count=dropped_uncertain_2p_count,
+                        ref_frames_summary=ref_frames_summary,
                     )
                 except Exception:
                     logger.debug("Rejestracja odpowiedzi modelu zakończona wyjątkiem", exc_info=True)
@@ -14410,6 +14544,8 @@ class MultimodalTranslator:
             sel_id = sel_copy.get("id")
             if sel_id in orig_by_id:
                 orig_by_id[sel_id]["f2_effective_notes"] = str(sel_copy.get("notes") or "")
+                if sel_copy.get("verified_gender_conflict_flag"):
+                    orig_by_id[sel_id]["verified_gender_conflict_flag"] = dict(sel_copy["verified_gender_conflict_flag"])
         return selected_copies
 
     def _enter_f2_retry_observer(self, b_idx: int) -> Tuple[Any, Any]:
@@ -15418,6 +15554,9 @@ class MultimodalTranslator:
                         ),
                         raw_actor=item.get("raw_actor", ""),
                         speaker_gender_source=item.get("speaker_gender_source", "none"),
+                        f1_ambiguity_note=(str(item.get("ambiguity_note") or "").strip() or None),
+                        f2_effective_notes=item.get("f2_effective_notes"),
+                        verified_gender_conflict_flag=item.get("verified_gender_conflict_flag"),
                     )
                 except Exception:
                     logger.debug("Rejestracja wyników lintera zakończona wyjątkiem", exc_info=True)
@@ -15792,6 +15931,26 @@ class MultimodalTranslator:
             self._checkpoint_baseline_f2 = {"prompt": 0, "cached": 0, "output": 0, "model": self.model_phase2}
 
         init_slug = self._reset_episode_state_for_file(subs_file)
+        self._ep_health_stats: Dict[str, Any] = {
+            "whisper_batches_total": 0,
+            "whisper_batches_failed": 0,
+            "whisper_errors_sample": [],
+            "whisper_dialogue_lines_total": 0,
+            "whisper_non_empty_jp_lines": 0,
+            "f0_batches_total": 0,
+            "f0_batches_failed": 0,
+            "f0_errors_sample": [],
+            "f0_speaker_tags_count": 0,
+            "cuts_meta": {},
+            "black_meta": {},
+            "cs_sheets_total": 0,
+            "cs_tiles_total": 0,
+            "cs_uncertain_2p_candidates": 0,
+            "cs_uncertain_2p_covered": 0,
+            "rs_cache_hits": 0,
+            "rs_dedup_hits": 0,
+            "rs_staff_skipped": 0,
+        }
         if getattr(self, "trace_log", True):
             try:
                 self.flight_recorder = EpisodeFlightRecorder(
@@ -15804,6 +15963,7 @@ class MultimodalTranslator:
                 self.flight_recorder = None
         else:
             self.flight_recorder = None
+        set_active_flight_recorder(self.flight_recorder)
 
         if self.flight_recorder:
             try:
@@ -16220,35 +16380,42 @@ class MultimodalTranslator:
 
         # Standard 15.4 (DOM-B): Odczyt powtarzalnych napisów ekranowych z pamięci serii przed F1 (0 PLN)
         pre_translated_sign_ids: set = set()
-        if self.series_bible and hasattr(self.series_bible, "get_recurring_sign"):
-            for orig_idx, ev, clean, ts_prefix in raw_entries:
-                if orig_idx in translated_results:
-                    continue
-                if is_song_line(ev, clean) or is_ass_vector_drawing(getattr(ev, "text", "")):
-                    continue
-                _is_staff_pre = False
-                if getattr(self, "style_report", None) is not None and hasattr(self.style_report, "classify_single_event"):
-                    try:
-                        from style_matrix import EventRole
-                        _st_pre, _ = self.style_report.classify_single_event(ev)
-                        _is_staff_pre = (_st_pre == EventRole.STAFF_METADATA)
-                    except Exception:
-                        _is_staff_pre = False
-                if _is_staff_pre:
-                    continue
-                _is_sign_evt = bool(
-                    detect_event_visual_type(ev, "", style_report=getattr(self, "style_report", None)).get("is_sign", False)
-                )
-                if not _is_sign_evt:
-                    continue
-                _is_caps_pre = (orig_idx in all_caps_sign_masters)
-                _cached_sign_pl = self.series_bible.get_recurring_sign(clean, is_all_caps=_is_caps_pre)
-                if _cached_sign_pl:
-                    if _is_caps_pre:
-                        _cached_sign_pl = _uppercase_preserving_ass_tags(_cached_sign_pl)
-                    translated_results[orig_idx] = _cached_sign_pl
-                    pre_translated_sign_ids.add(orig_idx)
+        _staff_skipped_count = 0
+        for orig_idx, ev, clean, ts_prefix in raw_entries:
+            _is_staff_pre = False
+            if getattr(self, "style_report", None) is not None and hasattr(self.style_report, "classify_single_event"):
+                try:
+                    from style_matrix import EventRole
+                    _st_pre, _ = self.style_report.classify_single_event(ev)
+                    _is_staff_pre = (_st_pre == EventRole.STAFF_METADATA)
+                except Exception:
+                    _is_staff_pre = False
+            if _is_staff_pre:
+                _staff_skipped_count += 1
+                continue
+            if orig_idx in translated_results:
+                continue
+            if is_song_line(ev, clean) or is_ass_vector_drawing(getattr(ev, "text", "")):
+                continue
+            if not (self.series_bible and hasattr(self.series_bible, "get_recurring_sign")):
+                continue
+            _is_sign_evt = bool(
+                detect_event_visual_type(ev, "", style_report=getattr(self, "style_report", None)).get("is_sign", False)
+            )
+            if not _is_sign_evt:
+                continue
+            _is_caps_pre = (orig_idx in all_caps_sign_masters)
+            _cached_sign_pl = self.series_bible.get_recurring_sign(clean, is_all_caps=_is_caps_pre)
+            if _cached_sign_pl:
+                if _is_caps_pre:
+                    _cached_sign_pl = _uppercase_preserving_ass_tags(_cached_sign_pl)
+                translated_results[orig_idx] = _cached_sign_pl
+                pre_translated_sign_ids.add(orig_idx)
         self._pre_translated_sign_ids = pre_translated_sign_ids
+        if isinstance(getattr(self, "_ep_health_stats", None), dict):
+            self._ep_health_stats["rs_cache_hits"] = len(pre_translated_sign_ids)
+            self._ep_health_stats["rs_dedup_hits"] = len(sub_to_master)
+            self._ep_health_stats["rs_staff_skipped"] = _staff_skipped_count
         if pre_translated_sign_ids:
             print(
                 f"  [Pamięć Napisów Serii]: Dopasowano {len(pre_translated_sign_ids)} powtarzalnych plansz "
@@ -16264,7 +16431,7 @@ class MultimodalTranslator:
 
         all_dialogue_sample = "\n".join([f"{e.name or 'Postać'}: {sanitize_sub_text(e.text)}" for _, e, _, _ in raw_entries])
         existing_bible_glossary = (
-            self.series_bible.data.get("glossary", {})
+            dict(self.series_bible.data.get("glossary", {}))
             if getattr(self, "series_bible", None) and hasattr(self.series_bible, "data")
             else None
         )
@@ -16292,10 +16459,21 @@ class MultimodalTranslator:
         if self.flight_recorder:
             try:
                 cache_st = "hit" if (profile_cache_path and os.path.exists(profile_cache_path)) else "computed"
+                _prof_gl_map = (
+                    {g.term_en: g.translation_pl for g in episode_profile.glossary if getattr(g, "term_en", None)}
+                    if (episode_profile and getattr(episode_profile, "glossary", None))
+                    else {}
+                )
+                _prof_gl_prov = _compute_glossary_provenance(
+                    _prof_gl_map,
+                    pre_existing_bible_glossary=existing_bible_glossary,
+                    profiler_glossary=_prof_gl_map,
+                )
                 self.flight_recorder.log_profile_prepass(
                     cache_status=cache_st,
                     episode_profile=episode_profile,
-                    profile_brief=episode_profile_str
+                    profile_brief=episode_profile_str,
+                    glossary_provenance=_prof_gl_prov if _prof_gl_prov else None,
                 )
             except Exception:
                 logger.debug("Rejestracja profilu odcinka zakończona wyjątkiem", exc_info=True)
@@ -16509,13 +16687,20 @@ class MultimodalTranslator:
                     )
                 if ep_title_locks:
                     ram_notes.append(f"episode_title_locks:{len(ep_title_locks)}")
+                _sb_gloss_prov = _compute_glossary_provenance(
+                    combined_glossary,
+                    manga_canon_glossary=manga_canon_dict,
+                    pre_existing_bible_glossary=existing_bible_glossary,
+                    profiler_glossary=profiler_gloss_dict,
+                )
                 self.flight_recorder.log_series_bible(
                     bible_summary=bible_sum,
                     character_registry=char_reg,
                     relations=rel_dict,
                     declensions=decl_dict,
                     locked_glossary=dict(combined_glossary) if combined_glossary else None,
-                    ram_sanitization_notes=ram_notes
+                    ram_sanitization_notes=ram_notes,
+                    glossary_provenance=_sb_gloss_prov if _sb_gloss_prov else None,
                 )
             except Exception:
                 logger.debug("Rejestracja bazy wiedzy serii zakończona wyjątkiem", exc_info=True)
@@ -16710,12 +16895,20 @@ class MultimodalTranslator:
             try:
                 from scene_snapper import SceneShotSnapper
                 self.scene_cuts_ms = SceneShotSnapper.detect_scene_cuts_ffmpeg(video_path, threshold=0.38)
+                _cuts_m = dict(getattr(SceneShotSnapper, "last_run_meta_by_method", {}).get("detect_scene_cuts_ffmpeg") or {})
                 self.black_intervals_ms = SceneShotSnapper.detect_black_frames_ffmpeg(video_path)
+                _black_m = dict(getattr(SceneShotSnapper, "last_run_meta_by_method", {}).get("detect_black_frames_ffmpeg") or {})
+                if isinstance(getattr(self, "_ep_health_stats", None), dict):
+                    self._ep_health_stats["cuts_meta"] = _cuts_m
+                    self._ep_health_stats["black_meta"] = _black_m
                 if self.scene_cuts_ms:
                     print(f"  [FFmpeg Scene Cuts]: Wykryto {len(self.scene_cuts_ms)} cięć montażowych w wideo.")
                 if self.black_intervals_ms:
                     print(f"  [FFmpeg Black Fades]: Wykryto {len(self.black_intervals_ms)} przejść przez czerń (Fade to Black).")
             except Exception as e:
+                report_degradation("scene_snapper", type(e).__name__, str(e))
+                if isinstance(getattr(self, "_ep_health_stats", None), dict):
+                    self._ep_health_stats["cuts_meta"] = {"status": "error", "elapsed_sec": 0.0, "error": str(e)}
                 logger.warning(f"Nie udało się wykryć cięć montażowych lub czerni: {e}")
 
         self.effective_scene_boundaries, self.hard_scene_boundaries = _build_effective_scene_boundaries(
@@ -17775,6 +17968,61 @@ class MultimodalTranslator:
 
         if self.flight_recorder:
             try:
+                _hs = getattr(self, "_ep_health_stats", {}) or {}
+                try:
+                    import importlib.util as _ilu
+                    _librosa_ok = _ilu.find_spec("librosa") is not None
+                except Exception:
+                    _librosa_ok = False
+                _w_dlg = int(_hs.get("whisper_dialogue_lines_total", 0) or 0)
+                _w_non_empty = int(_hs.get("whisper_non_empty_jp_lines", 0) or 0)
+                _w_cov = round(_w_non_empty / float(_w_dlg), 4) if _w_dlg > 0 else 0.0
+                _cm = _hs.get("cuts_meta") or {}
+                _bm = _hs.get("black_meta") or {}
+                _snap_err = _cm.get("error") or _bm.get("error")
+                self.flight_recorder.log_subsystem_health(
+                    whisper={
+                        "enabled": bool(self.whisper),
+                        "model": getattr(self.whisper, "model_size", None) if self.whisper else None,
+                        "batches_total": int(_hs.get("whisper_batches_total", 0) or 0),
+                        "batches_failed": int(_hs.get("whisper_batches_failed", 0) or 0),
+                        "errors_sample": list(_hs.get("whisper_errors_sample") or []),
+                        "dialogue_lines_total": _w_dlg,
+                        "non_empty_jp_lines": _w_non_empty,
+                        "coverage_ratio": _w_cov,
+                    },
+                    f0_diarizer={
+                        "librosa_available": bool(_librosa_ok),
+                        "batches_total": int(_hs.get("f0_batches_total", 0) or 0),
+                        "batches_failed": int(_hs.get("f0_batches_failed", 0) or 0),
+                        "errors_sample": list(_hs.get("f0_errors_sample") or []),
+                        "speaker_tags_count": int(_hs.get("f0_speaker_tags_count", 0) or 0),
+                    },
+                    scene_snapper={
+                        "cuts_status": _cm.get("status", "skipped" if not (video_path and os.path.exists(video_path)) else "ok"),
+                        "cuts_count": len(getattr(self, "scene_cuts_ms", []) or []),
+                        "cuts_elapsed_sec": float(_cm.get("elapsed_sec", 0.0) or 0.0),
+                        "black_status": _bm.get("status", "skipped" if not (video_path and os.path.exists(video_path)) else "ok"),
+                        "black_count": len(getattr(self, "black_intervals_ms", []) or []),
+                        "sign_walls_count": len(getattr(self, "_dedup_sign_wall_ms", []) or []),
+                        "error": _snap_err,
+                    },
+                    contact_sheets={
+                        "enabled": bool(is_contact_sheets_enabled()),
+                        "sheets_total": int(_hs.get("cs_sheets_total", 0) or 0),
+                        "tiles_total": int(_hs.get("cs_tiles_total", 0) or 0),
+                        "uncertain_2p_candidates": int(_hs.get("cs_uncertain_2p_candidates", 0) or 0),
+                        "uncertain_2p_covered": int(_hs.get("cs_uncertain_2p_covered", 0) or 0),
+                    },
+                    recurring_signs={
+                        "cache_hits": int(_hs.get("rs_cache_hits", 0) or 0),
+                        "dedup_hits": int(_hs.get("rs_dedup_hits", 0) or 0),
+                        "staff_skipped": int(_hs.get("rs_staff_skipped", 0) or 0),
+                    },
+                )
+            except Exception:
+                logger.debug("Rejestracja subsystem_health zakończona wyjątkiem", exc_info=True)
+            try:
                 self.flight_recorder.log_quality_gate_and_pricing(
                     quality_gate_fixes=qg_fixes if 'qg_fixes' in locals() else [],
                     avt_metrics={
@@ -17789,6 +18037,10 @@ class MultimodalTranslator:
                 self.flight_recorder.finalize()
             except Exception:
                 logger.debug("Finalizacja rejestratora zdarzeń zakończona wyjątkiem", exc_info=True)
+            finally:
+                set_active_flight_recorder(None)
+        else:
+            set_active_flight_recorder(None)
 
         # Clean up server-side Context Cache objects across all clients in the pool to avoid storage fees
         try:

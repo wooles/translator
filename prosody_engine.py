@@ -12,6 +12,7 @@ import wave
 import math
 from typing import Dict, List, Tuple, Any, Optional
 import numpy as np
+from pipeline_logger import report_degradation
 
 logger = logging.getLogger("prosody_engine")
 
@@ -73,6 +74,7 @@ class AudioProsodyEngine:
         except Exception as exc:
             AudioProsodyEngine.last_error = f"{type(exc).__name__}: {exc}"
             AudioProsodyEngine.error_count += 1
+            report_degradation("prosody_engine", type(exc).__name__, str(exc))
             logger.warning("Błąd odczytu segmentu WAV dla analizy prozodii (%s): %s", type(exc).__name__, exc)
             if not AudioProsodyEngine._warning_emitted:
                 AudioProsodyEngine._warning_emitted = True

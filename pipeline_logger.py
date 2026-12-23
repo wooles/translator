@@ -11,7 +11,7 @@ import logging
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 
 def _safe_json_default(obj: Any) -> Any:
@@ -31,6 +31,35 @@ def _safe_json_default(obj: Any) -> Any:
 
 SEP_80 = "=" * 80
 SEP_78 = "-" * 78
+
+_ACTIVE_RECORDER_LOCK = threading.RLock()
+_ACTIVE_FLIGHT_RECORDER: Optional["EpisodeFlightRecorder"] = None
+
+
+def set_active_flight_recorder(recorder: Optional["EpisodeFlightRecorder"]) -> None:
+    """Rejestruje aktywny rejestrator odcinka dla zdarzeń degradacji podsystemów (Standard 15.5b)."""
+    global _ACTIVE_FLIGHT_RECORDER
+    with _ACTIVE_RECORDER_LOCK:
+        _ACTIVE_FLIGHT_RECORDER = recorder
+
+
+def report_degradation(
+    subsystem: str,
+    error_type: str,
+    detail: str,
+    batch_id: Optional[int] = None,
+) -> bool:
+    """Przekazuje zdarzenie degradacji podsystemu do aktywnego EpisodeFlightRecorder."""
+    with _ACTIVE_RECORDER_LOCK:
+        rec = _ACTIVE_FLIGHT_RECORDER
+    if rec is None:
+        return False
+    return rec.log_degradation(
+        subsystem=subsystem,
+        error_type=error_type,
+        detail=detail,
+        batch_id=batch_id,
+    )
 
 
 class EpisodeFlightRecorder:
@@ -52,6 +81,7 @@ class EpisodeFlightRecorder:
         self._initialized: bool = False
         self._finalized: bool = False
         self._cli_init_logged: bool = False
+        self._degradation_counts: Dict[Tuple[str, str], int] = {}
         self.anime_slug: str = anime_slug or "anime"
         self.filename: str = filename or "episode"
         self.trace_dir: Path = Path(trace_dir or "logs")
@@ -279,10 +309,11 @@ class EpisodeFlightRecorder:
         self,
         cache_status: str,
         episode_profile: Optional[Any] = None,
-        profile_brief: str = ""
+        profile_brief: str = "",
+        glossary_provenance: Optional[Dict[str, str]] = None,
     ) -> None:
         """Rejestruje KROK 5: Wstępną analizę profilera odcinka."""
-        payload = {
+        payload: Dict[str, Any] = {
             "cache_status": cache_status,
             "profile": episode_profile,
             "profile_brief": profile_brief
@@ -291,6 +322,12 @@ class EpisodeFlightRecorder:
             f"Status pamięci podręcznej profilera: {cache_status}",
             f"Podsumowanie wygenerowanego profilu:\n{profile_brief}"
         ]
+        if glossary_provenance is not None:
+            payload["glossary_provenance"] = dict(glossary_provenance)
+            text_lines.append(
+                f"Proweniencja glosariusza ({len(glossary_provenance)}): "
+                f"{json.dumps(glossary_provenance, default=_safe_json_default, ensure_ascii=False)}"
+            )
         self.record_event("profile_prepass", payload)
         self.write_log_section("[KROK 5: PROFILER ODCINKA PRE-PASS]", "\n".join(text_lines))
 
@@ -301,7 +338,8 @@ class EpisodeFlightRecorder:
         relations: Optional[Dict[str, Any]] = None,
         declensions: Optional[Dict[str, Any]] = None,
         locked_glossary: Optional[Dict[str, str]] = None,
-        ram_sanitization_notes: Optional[List[str]] = None
+        ram_sanitization_notes: Optional[List[str]] = None,
+        glossary_provenance: Optional[Dict[str, str]] = None,
     ) -> None:
         """Rejestruje KROK 6: Stan bazy wiedzy serii, rejestru postaci i deklinacji."""
         payload: Dict[str, Any] = {
@@ -320,6 +358,12 @@ class EpisodeFlightRecorder:
             payload["locked_glossary"] = locked_glossary
             text_lines.append(
                 f"Zablokowany glosariusz ({len(locked_glossary)}): {json.dumps(locked_glossary, default=_safe_json_default, ensure_ascii=False)}"
+            )
+        if glossary_provenance is not None:
+            payload["glossary_provenance"] = dict(glossary_provenance)
+            text_lines.append(
+                f"Proweniencja glosariusza ({len(glossary_provenance)}): "
+                f"{json.dumps(glossary_provenance, default=_safe_json_default, ensure_ascii=False)}"
             )
         if ram_sanitization_notes is not None:
             payload["ram_sanitization_notes"] = ram_sanitization_notes
@@ -415,6 +459,66 @@ class EpisodeFlightRecorder:
         )
         self.record_event("budget_audit", payload, batch_id=batch_id, message=msg)
 
+    def log_degradation(
+        self,
+        subsystem: str,
+        error_type: str,
+        detail: str,
+        batch_id: Optional[int] = None,
+    ) -> bool:
+        """
+        Standard 15.5b: Rejestruje cichą degradację podsystemu z deduplikacją
+        per (subsystem, error_type) — maksymalnie 3 wpisy na typ błędu w odcinku.
+        """
+        if not self.enabled:
+            return False
+        sub_key = str(subsystem or "unknown").strip() or "unknown"
+        err_key = str(error_type or "Exception").strip() or "Exception"
+        with self._lock:
+            count = self._degradation_counts.get((sub_key, err_key), 0) + 1
+            if count > 3:
+                return False
+            self._degradation_counts[(sub_key, err_key)] = count
+
+        detail_clean = str(detail or "")[:400]
+        payload: Dict[str, Any] = {
+            "subsystem": sub_key,
+            "error_type": err_key,
+            "detail": detail_clean,
+            "batch_id": batch_id,
+            "occurrence": count,
+        }
+        batch_part = f" | Paczka {batch_id}" if batch_id is not None else ""
+        msg = f"[DEGRADATION | {sub_key} | {err_key} | #{count}{batch_part}] {detail_clean}"
+        self.record_event("degradation_warning", payload, batch_id=batch_id, message=msg)
+        return True
+
+    def log_subsystem_health(
+        self,
+        whisper: Optional[Dict[str, Any]] = None,
+        f0_diarizer: Optional[Dict[str, Any]] = None,
+        scene_snapper: Optional[Dict[str, Any]] = None,
+        contact_sheets: Optional[Dict[str, Any]] = None,
+        recurring_signs: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Standard 15.5b: Rejestruje zbiorczy stan zdrowia podsystemów raz na odcinek przed quality_gate_pricing."""
+        payload: Dict[str, Any] = {
+            "whisper": dict(whisper or {}),
+            "f0_diarizer": dict(f0_diarizer or {}),
+            "scene_snapper": dict(scene_snapper or {}),
+            "contact_sheets": dict(contact_sheets or {}),
+            "recurring_signs": dict(recurring_signs or {}),
+        }
+        text_lines = [
+            f"Whisper ASR: {json.dumps(payload['whisper'], default=_safe_json_default, ensure_ascii=False)}",
+            f"F0 Diarizer: {json.dumps(payload['f0_diarizer'], default=_safe_json_default, ensure_ascii=False)}",
+            f"Scene Snapper: {json.dumps(payload['scene_snapper'], default=_safe_json_default, ensure_ascii=False)}",
+            f"Contact Sheets: {json.dumps(payload['contact_sheets'], default=_safe_json_default, ensure_ascii=False)}",
+            f"Recurring Signs: {json.dumps(payload['recurring_signs'], default=_safe_json_default, ensure_ascii=False)}",
+        ]
+        self.record_event("subsystem_health", payload)
+        self.write_log_section("[ZDROWIE PODSYSTEMÓW WEJŚCIOWYCH (SUBSYSTEM HEALTH)]", "\n".join(text_lines))
+
     def log_phase1_batch(
         self,
         batch_id: int,
@@ -425,7 +529,10 @@ class EpisodeFlightRecorder:
         focused_rules: Optional[str] = None,
         locked_glossary_count: Optional[int] = None,
         rendered_characters: Optional[List[str]] = None,
-        line_ids: Optional[List[int]] = None
+        line_ids: Optional[List[int]] = None,
+        contact_sheet_manifest: Optional[List[Dict[str, Any]]] = None,
+        dropped_uncertain_2p_count: Optional[int] = None,
+        ref_frames_summary: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Rejestruje KROK 8: Wykonanie Fazy 1 modelu pierwotnego przekładu."""
         payload: Dict[str, Any] = {
@@ -451,6 +558,21 @@ class EpisodeFlightRecorder:
         if focused_rules is not None:
             payload["focused_rules"] = focused_rules
             text_lines.append(f"Aktywne reguły focused_rules:\n{focused_rules[:600]}")
+        if contact_sheet_manifest is not None:
+            payload["contact_sheet_manifest"] = list(contact_sheet_manifest)
+            text_lines.append(
+                f"Manifest kontaktówek 2x2 ({len(contact_sheet_manifest)} kafelków): "
+                f"{json.dumps(contact_sheet_manifest, default=_safe_json_default, ensure_ascii=False)}"
+            )
+        if dropped_uncertain_2p_count is not None:
+            payload["dropped_uncertain_2p_count"] = int(dropped_uncertain_2p_count)
+            text_lines.append(f"Pominięte niepewne linie 2P (limit kontaktówek): {int(dropped_uncertain_2p_count)}")
+        if ref_frames_summary is not None:
+            payload["ref_frames_summary"] = dict(ref_frames_summary)
+            text_lines.append(
+                f"Podsumowanie klatek referencyjnych: "
+                f"{json.dumps(ref_frames_summary, default=_safe_json_default, ensure_ascii=False)}"
+            )
         text_lines.extend([
             f"Wyrenderowany prompt Fazy 1 (fragment):\n{prompt_dump[:800]}...",
             f"Surowa odpowiedź modelu Fazy 1:\n{json.dumps(raw_response, default=_safe_json_default, ensure_ascii=False)[:1000]}..."
@@ -543,7 +665,10 @@ class EpisodeFlightRecorder:
         f2_changes_made: Optional[str] = None,
         post_f2_fixes: Optional[List[str]] = None,
         raw_actor: Optional[str] = None,
-        speaker_gender_source: Optional[str] = None
+        speaker_gender_source: Optional[str] = None,
+        f1_ambiguity_note: Optional[str] = None,
+        f2_effective_notes: Optional[str] = None,
+        verified_gender_conflict_flag: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Rejestruje KROK 10: Pełną ścieżkę ewolucji pojedynczej linii dialogowej."""
         payload: Dict[str, Any] = {
@@ -579,6 +704,9 @@ class EpisodeFlightRecorder:
             "post_f2_fixes": post_f2_fixes,
             "raw_actor": raw_actor,
             "speaker_gender_source": speaker_gender_source,
+            "f1_ambiguity_note": f1_ambiguity_note,
+            "f2_effective_notes": f2_effective_notes,
+            "verified_gender_conflict_flag": verified_gender_conflict_flag,
         }
         for key, val in optional_fields.items():
             if val is not None or (key == "f2_not_selected_reason" and f2_selected is not None):
