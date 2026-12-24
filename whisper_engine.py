@@ -86,6 +86,53 @@ def _load_pcm16_wav_as_float32(wav_path: str) -> Optional[np.ndarray]:
         return None
 
 
+def _is_sign_whisper_event(ev: Any) -> bool:
+    """Returns True for on-screen sign events that should not be transcribed as spoken dialogue."""
+    return bool(
+        getattr(ev, "is_sign", False)
+        or str(getattr(ev, "style", "")).lower() in ("sign", "signs", "napis", "napisy")
+    )
+
+
+def _build_whisper_subwindows(
+    spoken_events: List[Tuple[int, Any]],
+    max_window_ms: int = 28000,
+    gap_split_ms: int = 1200,
+) -> List[Tuple[int, int, List[Tuple[int, Any]]]]:
+    """
+    Partitions spoken subtitle events into natural sub-windows of <= max_window_ms,
+    splitting at inter-line silence gaps >= gap_split_ms or when adding the next line
+    would exceed max_window_ms. Keeps every window safely within a single 30s Whisper
+    encoder frame without decoding long inter-scene gaps.
+    """
+    if not spoken_events:
+        return []
+    ordered = sorted(spoken_events, key=lambda item: (int(item[1].start), int(item[1].end)))
+    windows: List[Tuple[int, int, List[Tuple[int, Any]]]] = []
+    cur_events: List[Tuple[int, Any]] = [ordered[0]]
+    cur_start = int(ordered[0][1].start)
+    cur_end = max(cur_start, int(ordered[0][1].end))
+
+    for item in ordered[1:]:
+        ev = item[1]
+        ev_start = int(ev.start)
+        ev_end = max(ev_start, int(ev.end))
+        gap_ms = ev_start - cur_end
+        projected_end = max(cur_end, ev_end)
+        projected_span = projected_end - cur_start
+        if gap_ms >= gap_split_ms or projected_span > max_window_ms:
+            windows.append((cur_start, cur_end, cur_events))
+            cur_events = [item]
+            cur_start = ev_start
+            cur_end = ev_end
+        else:
+            cur_events.append(item)
+            cur_end = projected_end
+
+    windows.append((cur_start, cur_end, cur_events))
+    return windows
+
+
 class JapaneseWhisperEngine:
     def __init__(
         self,
@@ -279,72 +326,109 @@ class JapaneseWhisperEngine:
                 "compression_ratio_threshold": 2.4,
                 "word_timestamps": use_word_ts
             }
-            if initial_prompt:
+            if initial_prompt and not is_distil_or_kotoba:
                 transcribe_kwargs["initial_prompt"] = initial_prompt
 
             audio_input: Any = _load_pcm16_wav_as_float32(scene_wav_path)
             if audio_input is None:
                 audio_input = scene_wav_path
 
-            with self._infer_lock:
-                segments, info = self.model.transcribe(
-                    audio_input,
-                    **transcribe_kwargs
-                )
-                segments_list = list(segments)
+            sample_rate = 16000
+            spoken_events = [(b_id, ev) for b_id, ev in events if not _is_sign_whisper_event(ev)]
+            spoken_span_ms = (
+                max(int(ev.end) for _, ev in spoken_events) - min(int(ev.start) for _, ev in spoken_events)
+                if spoken_events
+                else 0
+            )
+            use_subchunks = (
+                is_distil_or_kotoba
+                and isinstance(audio_input, np.ndarray)
+                and len(audio_input) > 35 * sample_rate
+                and bool(spoken_events)
+                and spoken_span_ms > 35000
+            )
+
+            chunk_outputs: List[Tuple[int, List[Tuple[int, Any]], List[Any]]] = []
+            if use_subchunks:
+                pad_ms = 250
+                total_samples = len(audio_input)
+                subwindows = _build_whisper_subwindows(spoken_events, max_window_ms=28000, gap_split_ms=1200)
+                with self._infer_lock:
+                    for win_start_ms, win_end_ms, win_events in subwindows:
+                        rel_start_ms = max(0, (win_start_ms - pad_ms) - batch_start_ms)
+                        rel_end_ms = max(rel_start_ms, (win_end_ms + pad_ms) - batch_start_ms)
+                        start_sample = min(total_samples, int((rel_start_ms / 1000.0) * sample_rate))
+                        end_sample = min(total_samples, int((rel_end_ms / 1000.0) * sample_rate))
+                        if end_sample <= start_sample:
+                            continue
+                        sub_audio = audio_input[start_sample:end_sample]
+                        sub_start_ms = batch_start_ms + int(round((start_sample / float(sample_rate)) * 1000.0))
+                        sub_segments, _ = self.model.transcribe(
+                            sub_audio,
+                            **transcribe_kwargs
+                        )
+                        chunk_outputs.append((sub_start_ms, win_events, list(sub_segments)))
+            else:
+                with self._infer_lock:
+                    segments, info = self.model.transcribe(
+                        audio_input,
+                        **transcribe_kwargs
+                    )
+                    chunk_outputs.append((batch_start_ms, events, list(segments)))
 
             result_words: Dict[int, List[str]] = {b_id: [] for b_id, _ in events}
             result_segs: Dict[int, List[str]] = {b_id: [] for b_id, _ in events}
-            
-            for seg in segments_list:
-                nsp_raw = getattr(seg, "no_speech_prob", None)
-                alp_raw = getattr(seg, "avg_logprob", None)
-                nsp = float(nsp_raw) if isinstance(nsp_raw, (int, float)) and not isinstance(nsp_raw, bool) else None
-                alp = float(alp_raw) if isinstance(alp_raw, (int, float)) and not isinstance(alp_raw, bool) else None
-                if (nsp is not None and nsp > 0.85) or (
-                    nsp is not None and alp is not None and nsp > 0.75 and alp < -1.2
-                ):
-                    continue
-                seg_text = seg.text.strip()
-                if not seg_text:
-                    continue
-                # Segment timestamp in milliseconds in episode timeline
-                seg_start_abs = batch_start_ms + int(seg.start * 1000)
-                seg_end_abs = batch_start_ms + int(seg.end * 1000)
-                seg_dur = max(1, seg_end_abs - seg_start_abs)
 
-                seg_words = getattr(seg, "words", None) or []
-                if seg_words:
-                    for w in seg_words:
-                        w_text = getattr(w, "word", "")
-                        if not w_text:
-                            continue
-                        w_start_abs = batch_start_ms + int(getattr(w, "start", 0.0) * 1000)
-                        w_end_abs = batch_start_ms + int(getattr(w, "end", 0.0) * 1000)
-                        w_mid_abs = (w_start_abs + w_end_abs) // 2
-                        w_dur = max(1, w_end_abs - w_start_abs)
+            for chunk_start_ms, chunk_events, segments_list in chunk_outputs:
+                for seg in segments_list:
+                    nsp_raw = getattr(seg, "no_speech_prob", None)
+                    alp_raw = getattr(seg, "avg_logprob", None)
+                    nsp = float(nsp_raw) if isinstance(nsp_raw, (int, float)) and not isinstance(nsp_raw, bool) else None
+                    alp = float(alp_raw) if isinstance(alp_raw, (int, float)) and not isinstance(alp_raw, bool) else None
+                    if (nsp is not None and nsp > 0.85) or (
+                        nsp is not None and alp is not None and nsp > 0.75 and alp < -1.2
+                    ):
+                        continue
+                    seg_text = seg.text.strip()
+                    if not seg_text:
+                        continue
+                    # Segment timestamp in milliseconds in episode timeline
+                    seg_start_abs = chunk_start_ms + int(seg.start * 1000)
+                    seg_end_abs = chunk_start_ms + int(seg.end * 1000)
+                    seg_dur = max(1, seg_end_abs - seg_start_abs)
 
-                        for b_id, ev in events:
-                            if getattr(ev, "is_sign", False) or str(getattr(ev, "style", "")).lower() in ("sign", "signs", "napis", "napisy"):
+                    seg_words = getattr(seg, "words", None) or []
+                    if seg_words:
+                        for w in seg_words:
+                            w_text = getattr(w, "word", "")
+                            if not w_text:
                                 continue
-                            overlap_w_start = max(ev.start, w_start_abs)
-                            overlap_w_end = min(ev.end, w_end_abs)
-                            overlap_w_dur = max(0, overlap_w_end - overlap_w_start)
-                            if (ev.start - 120 <= w_mid_abs <= ev.end + 120) or (overlap_w_dur / w_dur >= 0.5):
-                                result_words[b_id].append(w_text)
-                else:
-                    for b_id, ev in events:
-                        # Sign isolation: signs receive empty ASR transcription
-                        if getattr(ev, "is_sign", False) or str(getattr(ev, "style", "")).lower() in ("sign", "signs", "napis", "napisy"):
-                            continue
-                        # Strict event boundary checking [start, end]
-                        event_dur = max(1, ev.end - ev.start)
-                        overlap_start = max(ev.start, seg_start_abs)
-                        overlap_end = min(ev.end, seg_end_abs)
-                        overlap_dur = overlap_end - overlap_start
-                        if overlap_dur > 80 and (overlap_dur >= 0.25 * event_dur or overlap_dur >= 0.35 * seg_dur or (ev.start <= seg_start_abs and ev.end >= seg_end_abs)):
-                            if seg_text not in result_segs[b_id]:
-                                result_segs[b_id].append(seg_text)
+                            w_start_abs = chunk_start_ms + int(getattr(w, "start", 0.0) * 1000)
+                            w_end_abs = chunk_start_ms + int(getattr(w, "end", 0.0) * 1000)
+                            w_mid_abs = (w_start_abs + w_end_abs) // 2
+                            w_dur = max(1, w_end_abs - w_start_abs)
+
+                            for b_id, ev in chunk_events:
+                                if _is_sign_whisper_event(ev):
+                                    continue
+                                overlap_w_start = max(ev.start, w_start_abs)
+                                overlap_w_end = min(ev.end, w_end_abs)
+                                overlap_w_dur = max(0, overlap_w_end - overlap_w_start)
+                                if (ev.start - 120 <= w_mid_abs <= ev.end + 120) or (overlap_w_dur / w_dur >= 0.5):
+                                    result_words[b_id].append(w_text)
+                    else:
+                        for b_id, ev in chunk_events:
+                            # Sign isolation: signs receive empty ASR transcription
+                            if _is_sign_whisper_event(ev):
+                                continue
+                            # Strict event boundary checking [start, end]
+                            event_dur = max(1, ev.end - ev.start)
+                            overlap_start = max(ev.start, seg_start_abs)
+                            overlap_end = min(ev.end, seg_end_abs)
+                            overlap_dur = overlap_end - overlap_start
+                            if overlap_dur > 80 and (overlap_dur >= 0.25 * event_dur or overlap_dur >= 0.35 * seg_dur or (ev.start <= seg_start_abs and ev.end >= seg_end_abs)):
+                                if seg_text not in result_segs[b_id]:
+                                    result_segs[b_id].append(seg_text)
 
             final_res: Dict[int, str] = {}
             for b_id, _ in events:

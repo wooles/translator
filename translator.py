@@ -5376,17 +5376,34 @@ def _has_full_outer_balanced_brackets(txt: str) -> bool:
     return depth == 0
 
 
-def _strip_spurious_positioned_sign_parens(pl_text: str, orig_en: str, ts_prefix: str) -> str:
+def _strip_spurious_positioned_sign_parens(
+    pl_text: str,
+    orig_en: str,
+    ts_prefix: str,
+    is_sign: bool = False,
+) -> str:
     """
     Strips one outer balanced (...) or [...] wrapper accidentally added around positioned (\\pos/\\move)
-    on-screen signs when the original English sign was not wrapped in that outer wrapper.
+    or explicitly aligned on-screen signs (\\an1/3/4/5/6/7/8/9 when is_sign=True) when the original
+    English sign was not wrapped in that outer wrapper.
     """
     if not pl_text or not isinstance(pl_text, str):
         return pl_text
     prefix_str = re.sub(r"^(?:\{\s*\})+", "", str(ts_prefix or ""))
     if is_ass_vector_drawing(prefix_str) or is_ass_vector_drawing(pl_text) or is_ass_vector_drawing(orig_en):
         return pl_text
-    if not (re.search(r"\\(?:pos|move)\s*\(", prefix_str) or re.search(r"\\(?:pos|move)\s*\(", pl_text)):
+    has_pos_or_move = bool(
+        re.search(r"\\(?:pos|move)\s*\(", prefix_str)
+        or re.search(r"\\(?:pos|move)\s*\(", pl_text)
+    )
+    has_sign_align = bool(
+        is_sign
+        and (
+            re.search(r"\\an[13456789](?![0-9])", prefix_str)
+            or re.search(r"\\an[13456789](?![0-9])", pl_text)
+        )
+    )
+    if not (has_pos_or_move or has_sign_align):
         return pl_text
     en_plain = re.sub(r"\{[^}]*\}", "", str(orig_en or "")).replace(r"\N", " ").replace(r"\n", " ").strip()
     m_lead = re.match(r"^((?:\{[^}]*\}|\s)*)", pl_text)
@@ -11477,7 +11494,7 @@ class MultimodalTranslator:
                     if duration_s <= 0.8 and any(h in jp_text for h in ["え", "う", "あの", "えっと", "ん", "ま…", "あ…", "え…"]) and len(clean_text.split()) > 2:
                         lines.append(f"  [TELEMETRIA: wahanie_audio_jp: w audio seiyū wahanie ('{jp_display}')]")
             if episode_profile:
-                pinned_alerts = getattr(self, "profile_line_alerts", {}).get(original_idx) or getattr(self, "profile_line_alerts", {}).get(idx)
+                pinned_alerts = getattr(self, "profile_line_alerts", {}).get(original_idx)
                 if pinned_alerts:
                     for pa in pinned_alerts:
                         lines.append(f"  {pa}")
@@ -12359,6 +12376,7 @@ class MultimodalTranslator:
                             start_ms=batch_start,
                             end_ms=batch_end
                         )
+                        actual_wav_start_ms = max(0, int(batch_start) - 200)
                         events_tuples = _events_tuples_pre
                     
                         # 1. Local Whisper transcription with character and terminology context
@@ -12402,7 +12420,7 @@ class MultimodalTranslator:
                             _prev_w_fail = int(getattr(self.whisper, "failed_batches_count", 0) or 0)
                             whisper_transcriptions = self.whisper.transcribe_batch_scene(
                                 scene_wav_path=temp_audio_file,
-                                batch_start_ms=batch_start,
+                                batch_start_ms=actual_wav_start_ms,
                                 events=events_tuples,
                                 initial_prompt=initial_prompt_str
                             )
@@ -12500,7 +12518,7 @@ class MultimodalTranslator:
                             # 2. Local prosody analysis (RMS dBFS / whisper / shout)
                             prosody_tags = AudioProsodyEngine.analyze_scene_prosody(
                                 wav_path=temp_audio_file,
-                                batch_start_ms=batch_start,
+                                batch_start_ms=actual_wav_start_ms,
                                 events=dialogue_audio_tuples,
                             )
 
@@ -12508,7 +12526,7 @@ class MultimodalTranslator:
                             _prev_f0_err = int(getattr(SpeakerVoiceClassifier, "error_count", 0) or 0)
                             speaker_tags = SpeakerVoiceClassifier.classify_scene_speakers(
                                 wav_path=temp_audio_file,
-                                batch_start_ms=batch_start,
+                                batch_start_ms=actual_wav_start_ms,
                                 events=dialogue_audio_tuples,
                             )
                             _cur_f0_err = int(getattr(SpeakerVoiceClassifier, "error_count", 0) or 0)
@@ -13368,7 +13386,7 @@ class MultimodalTranslator:
                     notes = f"{notes} [Zwrot T-V: {tv_hint_f2}]".strip()
 
             # Line-Level Pinning: Direct Profiler alerts for this specific line
-            pinned_alerts = getattr(self, "profile_line_alerts", {}).get(orig_idx) or getattr(self, "profile_line_alerts", {}).get(idx)
+            pinned_alerts = getattr(self, "profile_line_alerts", {}).get(orig_idx)
             if pinned_alerts:
                 for pa in pinned_alerts:
                     notes = f"{notes} {pa}".strip()
@@ -17978,6 +17996,7 @@ class MultimodalTranslator:
                     clean_translated_text,
                     orig_en=getattr(orig_event, "plaintext", None) or orig_event.text or "",
                     ts_prefix=ts_prefix_applied or ts_prefix or "",
+                    is_sign=is_sign_flag,
                 )
             is_all_caps_sign_event = False
             if is_sign_flag and (master_id in all_caps_sign_masters or orig_idx in all_caps_sign_masters):

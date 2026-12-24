@@ -6885,11 +6885,41 @@ class EpisodeQualityGate:
                                     if s_sign and getattr(s_sign, "alignment", 2) in (7, 8, 9):
                                         top_sign_active = True
                                         break
+                    def _is_top_aligned_event(ev_chk: Any) -> bool:
+                        txt_chk = getattr(ev_chk, "text", "") or ""
+                        if not txt_chk.strip() or getattr(ev_chk, "is_comment", False):
+                            return False
+                        if re.search(r"\\an[789](?![0-9])", txt_chk):
+                            return True
+                        if hasattr(subs, "styles") and subs.styles:
+                            s_chk = subs.styles.get(getattr(ev_chk, "style", ""))
+                            if s_chk and getattr(s_chk, "alignment", 2) in (7, 8, 9):
+                                return True
+                        return False
+
+                    def _has_overlapping_top_aligned(cand_idx: int, cand_ev: Any) -> bool:
+                        for other_idx, other_ev in enumerate(events):
+                            if other_idx == cand_idx:
+                                continue
+                            if other_ev.start < cand_ev.end and other_ev.end > cand_ev.start:
+                                if _is_top_aligned_event(other_ev):
+                                    return True
+                        return False
+
                     if cls.should_apply_top_alignment_on_collision(align_a, align_b, speaker_a=spk_a, speaker_b=spk_b, text_b=ev_b.text, has_active_top_sign=top_sign_active):
-                        target_ev = ev_b if len(ev_b.text) <= len(ev_a.text) else ev_a
-                        target_idx = idx_b if len(ev_b.text) <= len(ev_a.text) else idx_a
-                        target_ev.text = r"{\an8}" + target_ev.text
-                        fixes.append(f"[Episode Quality Gate - Filar LVII Kolizja Czasowa] Linia #{target_idx+1}: podniesiono nakładającą się kwestię dialogową na górę kadru (\\an8)")
+                        if len(ev_b.text) <= len(ev_a.text):
+                            candidates = [(idx_b, ev_b), (idx_a, ev_a)]
+                        else:
+                            candidates = [(idx_a, ev_a), (idx_b, ev_b)]
+                        chosen_target = None
+                        for cand_idx, cand_ev in candidates:
+                            if not _has_overlapping_top_aligned(cand_idx, cand_ev):
+                                chosen_target = (cand_idx, cand_ev)
+                                break
+                        if chosen_target is not None:
+                            target_idx, target_ev = chosen_target
+                            target_ev.text = r"{\an8}" + target_ev.text
+                            fixes.append(f"[Episode Quality Gate - Filar LVII Kolizja Czasowa] Linia #{target_idx+1}: podniesiono nakładającą się kwestię dialogową na górę kadru (\\an8)")
 
         # Step 0: Episode-Wide Character Gender Knowledge Base (Filar CLXII)
         from series_memory import CANONICAL_MALE_NAMES, CANONICAL_MALE_NAMES_ON_A
