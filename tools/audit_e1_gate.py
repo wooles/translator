@@ -47,9 +47,11 @@ from translator import (
     _PL_2P_SG_VERB_DRIFT_RE,
     _PL_IMPERSONAL_ONLY_RE,
     _SCENE_DIAG_GROUP_CUE_RE,
+    _detect_intra_clause_tv_hybrid,
     _detect_intra_turn_2p_number_drift,
     _detect_verified_1p_gender_mismatch_f2,
     _detect_verified_2p_gender_mismatch_f2,
+    _detect_virile_noun_nonvirile_verb,
     _has_en_2p_or_imperative,
     _has_singular_name_vocative,
     _match_2p_vocative_epithet_f2,
@@ -536,7 +538,10 @@ _PL_1P_GENDERED_VERB_RE = re.compile(
 )
 
 
-def _detect_2p_sg_gendered_form(pl_clean_no_quotes: str) -> Optional[Tuple[str, str]]:
+def _detect_2p_sg_gendered_form(
+    pl_clean_no_quotes: str,
+    protected_terms: Optional[Sequence[str]] = None,
+) -> Optional[Tuple[str, str]]:
     """
     Detects a 2nd-person singular gendered Polish form: past/conditional verb, subjunctive,
     copula predicate noun in instrumental, or unambiguous gendered personal 2P vocative/epithet.
@@ -555,10 +560,14 @@ def _detect_2p_sg_gendered_form(pl_clean_no_quotes: str) -> Optional[Tuple[str, 
     m_sf = _SUBJUNCTIVE_2P_FEM_RE.search(pl_clean_no_quotes)
     if m_sf:
         return m_sf.group(0), "FEMININE"
-    m_pm = _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2)
+    m_pm = _match_copula_predicate_noun_f2(
+        pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2, protected_terms=protected_terms
+    )
     if m_pm:
         return m_pm, "MASCULINE"
-    m_pf = _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2)
+    m_pf = _match_copula_predicate_noun_f2(
+        pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2, protected_terms=protected_terms
+    )
     if m_pf:
         return m_pf, "FEMININE"
     m_vm = _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _MASC_2P_VOCATIVE_EPITHETS_F2)
@@ -1933,7 +1942,11 @@ def _detect_mirror_sign_typo_drift(
     return flags
 
 
-def _extract_recap_grammar_profile(pl_clean_no_quotes: str, en_clean: str) -> Dict[str, Optional[str]]:
+def _extract_recap_grammar_profile(
+    pl_clean_no_quotes: str,
+    en_clean: str,
+    protected_terms: Optional[Sequence[str]] = None,
+) -> Dict[str, Optional[str]]:
     """Extracts 2P number and 1P/2P gender profile for cross-episode cold-open recap comparison."""
     num_2p: Optional[str] = None
     if _has_pl_2p_plural_e1(pl_clean_no_quotes):
@@ -1953,12 +1966,16 @@ def _extract_recap_grammar_profile(pl_clean_no_quotes: str, en_clean: str) -> Di
                 gen_1p = "MASCULINE"
                 break
     if gen_1p is None:
-        if _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2):
+        if _match_copula_predicate_noun_f2(
+            pl_clean_no_quotes, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2, protected_terms=protected_terms
+        ):
             gen_1p = "FEMININE"
-        elif _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2):
+        elif _match_copula_predicate_noun_f2(
+            pl_clean_no_quotes, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2, protected_terms=protected_terms
+        ):
             gen_1p = "MASCULINE"
 
-    hit_2p = _detect_2p_sg_gendered_form(pl_clean_no_quotes)
+    hit_2p = _detect_2p_sg_gendered_form(pl_clean_no_quotes, protected_terms=protected_terms)
     gen_2p = hit_2p[1] if hit_2p else None
     return {"num_2p": num_2p, "gen_1p": gen_1p, "gen_2p": gen_2p}
 
@@ -1969,6 +1986,7 @@ def _detect_cross_episode_recap_drift(
     curr_pl_dialogues: List[pysubs2.SSAEvent],
     curr_en_resolver: Any,
     curr_le_lookup: Any,
+    protected_terms: Optional[Sequence[str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Standard 15.5b/15.5c: Compares last 300s (5 minutes) of previous episode with first 120s of current episode
@@ -2016,7 +2034,9 @@ def _detect_cross_episode_recap_drift(
         pl_clean_nq = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(p_ev.text or "")))
         if not pl_clean_nq:
             continue
-        prof = _extract_recap_grammar_profile(pl_clean_nq, _pure_onscreen_text(p_en_ev.text or ""))
+        prof = _extract_recap_grammar_profile(
+            pl_clean_nq, _pure_onscreen_text(p_en_ev.text or ""), protected_terms=protected_terms
+        )
         prev_tail_map[en_norm].append((pl_clean_nq, prof))
 
     if not prev_tail_map:
@@ -2038,7 +2058,9 @@ def _detect_cross_episode_recap_drift(
         c_pl_nq = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(c_ev.text or "")))
         if not c_pl_nq:
             continue
-        c_prof = _extract_recap_grammar_profile(c_pl_nq, _pure_onscreen_text(c_en_raw))
+        c_prof = _extract_recap_grammar_profile(
+            c_pl_nq, _pure_onscreen_text(c_en_raw), protected_terms=protected_terms
+        )
         for p_pl_nq, p_prof in prev_tail_map[c_en_norm]:
             drift_reasons: List[str] = []
             if p_prof["num_2p"] and c_prof["num_2p"] and p_prof["num_2p"] != c_prof["num_2p"]:
@@ -3165,6 +3187,12 @@ def evaluate_episode_e1(
                 )
 
         # RED 6: GENDER_1P_MISMATCH (verified P0 actor vs unambiguous 1st person)
+        _protected_glossary_terms_1p: List[str] = list(
+            dict.fromkeys(
+                [str(v).strip() for v in series_bible_locked_glossary.values() if str(v).strip()]
+                + [str(tp).strip() for _, tp in profiler_glossary_entries if str(tp).strip()]
+            )
+        )
         verified_gen = None
         if actor_low in bible_genders:
             b_rec = bible_records.get(actor_low, {})
@@ -3183,7 +3211,10 @@ def evaluate_episode_e1(
                     break
             if matched_1p_fem is None:
                 matched_1p_fem = _match_copula_predicate_noun_f2(
-                    pl_clean, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2
+                    pl_clean,
+                    _COPULA_1P_PRED_F2_RE,
+                    _FEM_PRED_INST_F2,
+                    protected_terms=_protected_glossary_terms_1p or None,
                 )
             if matched_1p_fem is not None:
                 red_flags.append(
@@ -3207,7 +3238,10 @@ def evaluate_episode_e1(
                 break
             if matched_1p_masc is None:
                 matched_1p_masc = _match_copula_predicate_noun_f2(
-                    pl_clean, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2
+                    pl_clean,
+                    _COPULA_1P_PRED_F2_RE,
+                    _MASC_PRED_INST_F2,
+                    protected_terms=_protected_glossary_terms_1p or None,
                 )
             if matched_1p_masc is not None:
                 red_flags.append(
@@ -3222,6 +3256,12 @@ def evaluate_episode_e1(
 
     max_cps = 0.0
     max_cpl = 0
+    _protected_glossary_terms: List[str] = list(
+        dict.fromkeys(
+            [str(v).strip() for v in series_bible_locked_glossary.values() if str(v).strip()]
+            + [str(tp).strip() for _, tp in profiler_glossary_entries if str(tp).strip()]
+        )
+    )
     last_ended_by_track: Dict[str, bool] = {}
     last_ended_by_speaker: Dict[str, bool] = {}
     last_state_by_track: Dict[str, Dict[str, Any]] = {}
@@ -3842,7 +3882,12 @@ def evaluate_episode_e1(
                             m_masc_2p.group(0)
                             if m_masc_2p
                             else (
-                                _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2)
+                                _match_copula_predicate_noun_f2(
+                                    pl_clean_no_quotes,
+                                    _COPULA_2P_PRED_F2_RE,
+                                    _MASC_PRED_INST_F2,
+                                    protected_terms=_protected_glossary_terms or None,
+                                )
                                 or _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _MASC_2P_VOCATIVE_EPITHETS_F2)
                             )
                         )
@@ -3850,7 +3895,12 @@ def evaluate_episode_e1(
                             m_fem_2p.group(0)
                             if m_fem_2p
                             else (
-                                _match_copula_predicate_noun_f2(pl_clean_no_quotes, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2)
+                                _match_copula_predicate_noun_f2(
+                                    pl_clean_no_quotes,
+                                    _COPULA_2P_PRED_F2_RE,
+                                    _FEM_PRED_INST_F2,
+                                    protected_terms=_protected_glossary_terms or None,
+                                )
                                 or _match_2p_vocative_epithet_f2(pl_clean_no_quotes, _FEM_2P_VOCATIVE_EPITHETS_F2)
                             )
                         )
@@ -3959,7 +4009,13 @@ def evaluate_episode_e1(
                         if _a3_val:
                             cov_tv_hint_present += 1
 
-                hit_2p_sg = _detect_2p_sg_gendered_form(pl_clean_no_quotes) if pl_clean_no_quotes else None
+                hit_2p_sg = (
+                    _detect_2p_sg_gendered_form(
+                        pl_clean_no_quotes, protected_terms=_protected_glossary_terms or None
+                    )
+                    if pl_clean_no_quotes
+                    else None
+                )
                 if hit_2p_sg is not None:
                     cov_2p_sg_total += 1
                     if has_verified_addressee_2p:
@@ -4610,7 +4666,9 @@ def evaluate_episode_e1(
                             exp_2p_g = "FEMALE" if ag_u in ("FEMININE", "FEMALE") else ("MALE" if ag_u in ("MASCULINE", "MALE") else None)
                         off_2p = str(vgcf.get("offending_token") or "").strip() if vgcf.get("person") == "2P" else ""
                         if not off_2p and exp_2p_g and phase1_raw_c:
-                            off_2p = _detect_verified_2p_gender_mismatch_f2(phase1_raw_c, exp_2p_g) or ""
+                            off_2p = _detect_verified_2p_gender_mismatch_f2(
+                                phase1_raw_c, exp_2p_g, protected_terms=_protected_glossary_terms or None
+                            ) or ""
                         checks_f2_p0.append(("2P", exp_2p_g, off_2p, (t_conf_val >= 0.95) or has_f1_ambig))
                     if has_ver_1p_r:
                         exp_1p_g: Optional[str] = None
@@ -4632,16 +4690,22 @@ def evaluate_episode_e1(
                                 is_p0_1p_spk = True
                         off_1p = str(vgcf.get("offending_token") or "").strip() if vgcf.get("person") == "1P" else ""
                         if not off_1p and exp_1p_g and phase1_raw_c:
-                            off_1p = _detect_verified_1p_gender_mismatch_f2(phase1_raw_c, exp_1p_g) or ""
+                            off_1p = _detect_verified_1p_gender_mismatch_f2(
+                                phase1_raw_c, exp_1p_g, protected_terms=_protected_glossary_terms or None
+                            ) or ""
                         checks_f2_p0.append(("1P", exp_1p_g, off_1p, is_p0_1p_spk or has_f1_ambig))
 
                     for p_kind, exp_g_k, off_tok_k, cond_ok in checks_f2_p0:
                         if not cond_ok or not exp_g_k or not off_tok_k:
                             continue
                         final_off_k = (
-                            _detect_verified_2p_gender_mismatch_f2(pl_clean_no_quotes, exp_g_k)
+                            _detect_verified_2p_gender_mismatch_f2(
+                                pl_clean_no_quotes, exp_g_k, protected_terms=_protected_glossary_terms or None
+                            )
                             if p_kind == "2P"
-                            else _detect_verified_1p_gender_mismatch_f2(pl_clean_no_quotes, exp_g_k)
+                            else _detect_verified_1p_gender_mismatch_f2(
+                                pl_clean_no_quotes, exp_g_k, protected_terms=_protected_glossary_terms or None
+                            )
                         )
                         still_has_same = bool(
                             final_off_k
@@ -4678,7 +4742,35 @@ def evaluate_episode_e1(
                             )
                             break
 
-            # Standard 15.5b #5: SCENE_DIAGNOSIS_GROUP_SINGULAR_CONFLICT (AMBER-SPOT)
+            # Standard 15.5d #4.4: VIRILE_NOUN_NONVIRILE_VERB (AMBER-SPOT)
+            if pl_clean_no_quotes:
+                _vir_nv_hit = _detect_virile_noun_nonvirile_verb(pl_clean_no_quotes)
+                if _vir_nv_hit:
+                    amber_flags.append(
+                        {
+                            "code": "VIRILE_NOUN_NONVIRILE_VERB",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx}: {_vir_nv_hit!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                            "detail": f"Non-virile verb paired with inherently virile subject noun ({_vir_nv_hit!r}) in ASS#{ass_idx}.",
+                        }
+                    )
+
+            # Standard 15.5d #4.5: INTRA_CLAUSE_TV_HYBRID (AMBER-SPOT)
+            if pl_clean_no_quotes:
+                _tv_hyb_hit = _detect_intra_clause_tv_hybrid(pl_clean_no_quotes)
+                if _tv_hyb_hit:
+                    amber_flags.append(
+                        {
+                            "code": "INTRA_CLAUSE_TV_HYBRID",
+                            "line_id": lid,
+                            "ass_idx": ass_idx,
+                            "snippet": f"ASS#{ass_idx}: {_tv_hyb_hit!r} in {_snippet(pl_clean_no_quotes, 70)}",
+                            "detail": f"Intra-clause formal+informal T-V hybrid ({_tv_hyb_hit!r}) in ASS#{ass_idx}.",
+                        }
+                    )
+
+            # Standard 15.5b #5 / 15.5d #4.3: SCENE_DIAGNOSIS_GROUP_SINGULAR_CONFLICT (AMBER-SPOT)
             if not is_curr_mono and pl_clean_no_quotes and not has_verified_addressee_2p:
                 _nm_sg = (le_entry.get("notes_meta") or {}) if le_entry else {}
                 _obs_conf_sg = _nm_sg.get("obs13c_target_conf")
@@ -4742,57 +4834,42 @@ def evaluate_episode_e1(
                                 _diag_txt_sg = batch_scene_diag.get(_bid_sg, "") if _bid_sg is not None else ""
                                 if not _diag_txt_sg and len(batch_scene_diag) == 1:
                                     _diag_txt_sg = next(iter(batch_scene_diag.values()))
+                                _opp_has_we = False
+                                _fwd_checked = 0
+                                _prev_fwd_end_sg = int(ev.end)
+                                for _n_i in range(lid + 1, len(pl_dialogues)):
+                                    _n_ev = pl_dialogues[_n_i]
+                                    _n_le = _lookup_le_for_event(_n_i, _n_ev)
+                                    if _is_vector_drawing_event(_n_ev) or _is_sign_or_song_event(_n_ev, _n_le) or _is_credits_or_staff_event(_n_ev, _n_le):
+                                        continue
+                                    if int(_n_ev.start) - int(ev.end) > 15000:
+                                        break
+                                    if (
+                                        int(_n_ev.start) - _prev_fwd_end_sg >= 4000
+                                        or _has_scene_boundary_between(_prev_fwd_end_sg, int(_n_ev.start), scene_boundaries_ms)
+                                    ):
+                                        break
+                                    _prev_fwd_end_sg = max(_prev_fwd_end_sg, int(_n_ev.end))
+                                    _fwd_checked += 1
+                                    if _fwd_checked > 4:
+                                        break
+                                    _n_act = str((_n_le.get("actor") if _n_le else None) or getattr(_n_ev, "name", "") or "").strip()
+                                    if (
+                                        _n_act
+                                        and (not actor or not _is_same_participant(actor, _n_act, bible_records))
+                                        and not _shares_generic_role_prefix(actor, _n_act)
+                                    ):
+                                        _n_en_ev = _resolve_en_event_for_pl(_n_ev, _n_i)
+                                        _n_en_txt = (_n_en_ev.text or "") if _n_en_ev is not None else str((_n_le or {}).get("en_text") or "")
+                                        if _EN_WE_PRON_RE.search(_pure_onscreen_text(_n_en_txt)):
+                                            _opp_has_we = True
+                                            break
+                                _has_diag_group = bool(_diag_txt_sg and _SCENE_DIAG_GROUP_CUE_RE.search(_diag_txt_sg))
                                 _group_signal_src = ""
-                                if _diag_txt_sg and _SCENE_DIAG_GROUP_CUE_RE.search(_diag_txt_sg):
-                                    _group_signal_src = "scene_diagnosis"
-                                else:
-                                    _opp_spks: Set[str] = set()
-                                    _opp_has_we = False
-                                    _fwd_checked = 0
-                                    for _n_i in range(lid + 1, len(pl_dialogues)):
-                                        _n_ev = pl_dialogues[_n_i]
-                                        _n_le = _lookup_le_for_event(_n_i, _n_ev)
-                                        if _is_vector_drawing_event(_n_ev) or _is_sign_or_song_event(_n_ev, _n_le) or _is_credits_or_staff_event(_n_ev, _n_le):
-                                            continue
-                                        if int(_n_ev.start) - int(ev.end) > 15000:
-                                            break
-                                        _fwd_checked += 1
-                                        if _fwd_checked > 4:
-                                            break
-                                        _n_act = str((_n_le.get("actor") if _n_le else None) or getattr(_n_ev, "name", "") or "").strip()
-                                        if (
-                                            _n_act
-                                            and (not actor or not _is_same_participant(actor, _n_act, bible_records))
-                                            and not _shares_generic_role_prefix(actor, _n_act)
-                                        ):
-                                            _opp_spks.add(_n_act.lower())
-                                            _n_en_ev = _resolve_en_event_for_pl(_n_ev, _n_i)
-                                            _n_en_txt = (_n_en_ev.text or "") if _n_en_ev is not None else str((_n_le or {}).get("en_text") or "")
-                                            if _EN_WE_PRON_RE.search(_pure_onscreen_text(_n_en_txt)):
-                                                _opp_has_we = True
-                                    if _gap_prev_sg < 4000:
-                                        _bwd_checked = 0
-                                        for _n_i in range(lid - 1, -1, -1):
-                                            _n_ev = pl_dialogues[_n_i]
-                                            _n_le = _lookup_le_for_event(_n_i, _n_ev)
-                                            if _is_vector_drawing_event(_n_ev) or _is_sign_or_song_event(_n_ev, _n_le) or _is_credits_or_staff_event(_n_ev, _n_le):
-                                                continue
-                                            if int(ev.start) - int(_n_ev.end) > 15000:
-                                                break
-                                            _bwd_checked += 1
-                                            if _bwd_checked > 4:
-                                                break
-                                            _n_act = str((_n_le.get("actor") if _n_le else None) or getattr(_n_ev, "name", "") or "").strip()
-                                            if (
-                                                _n_act
-                                                and (not actor or not _is_same_participant(actor, _n_act, bible_records))
-                                                and not _shares_generic_role_prefix(actor, _n_act)
-                                            ):
-                                                _opp_spks.add(_n_act.lower())
-                                    if _opp_has_we:
-                                        _group_signal_src = "local_we_reply"
-                                    elif len(_opp_spks) >= 2:
-                                        _group_signal_src = f"local_multi_speakers({len(_opp_spks)})"
+                                if _opp_has_we:
+                                    _group_signal_src = "local_we_reply"
+                                elif _prev_is_ordinal and _has_diag_group:
+                                    _group_signal_src = "ordinal_speaker+scene_diagnosis"
                                 if _group_signal_src:
                                     amber_flags.append(
                                         {
@@ -5065,6 +5142,7 @@ def evaluate_episode_e1(
                 curr_pl_dialogues=pl_dialogues,
                 curr_en_resolver=_resolve_en_event_for_pl,
                 curr_le_lookup=_lookup_le_for_event,
+                protected_terms=_protected_glossary_terms or None,
             )
         )
 

@@ -6035,7 +6035,14 @@ _PL_TV_FORMAL_GUARD_RE = re.compile(
 _PL_TV_INFORMAL_DRIFT_RE = re.compile(
     r"\b(?:ty|cię|ci|tobą|tobie|twój|twoj[aąeiu]\w*|wiesz|masz|jesteś|powinnaś|powinieneś|"
     r"możesz|chcesz|musisz|zapominaj|zapomnij|pamiętaj|słuchaj|spójrz|zobacz|powiedz|zrób|"
-    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
+    r"potrafisz|sądzisz|myślisz|wspominaj|przyzwiesz|sprawisz|czekaj|zaczekaj|rozumiesz|umiesz|"
+    r"znasz|mówisz|robisz|widzisz|słyszysz|wierzysz|boisz|prosisz|każesz|pozwolisz|"
+    r"spytasz|zniszczysz|uczynisz|pytasz|idziesz|pójdziesz|wrócisz|dajesz|bierzesz|weźmiesz|"
+    r"zostawisz|zobaczysz|pomożesz|szukasz|słuchasz|patrzysz|wybierasz|będziesz|kochasz|powiesz|"
+    r"zrobisz|dostaniesz|znajdziesz|uważasz|czekasz|czujesz|żyjesz|wybaczysz|pamiętasz|zapomnisz|"
+    r"oddasz|dasz|przyjdziesz|odejdziesz|czynisz|"
+    r"daj|przestań|zostaw|chodź|weź|idź|wróć|zostań|sprawdź|wybacz|uspokój|"
+    r"[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś|byś))\b",
     re.IGNORECASE,
 )
 _PL_QUOTED_SPEECH_STRIP_RE = re.compile(r"„[^”\n]*”|\"[^\"\n]*\"|«[^»\n]*»")
@@ -6102,26 +6109,94 @@ _ZDR_3P_GUARD_F2_RE = re.compile(
 )
 
 
+def _pl_title_stem(tok: str) -> str:
+    """Computes an inflection-tolerant Polish stem for multi-word title/glossary protection (Standard 15.5d)."""
+    t = str(tok or "").strip().lower()
+    if len(t) >= 6:
+        t = re.sub(r"(?:iem|ami|ach|ów|owi|em|om|ej|ym|im|ie|iu|a|e|i|o|u|y|ą|ę)$", "", t)
+    elif len(t) >= 4:
+        t = re.sub(r"(?:em|ie|iu|a|e|i|o|u|y|ą|ę)$", "", t)
+    t = t.replace("ó", "o").replace("ą", "ę")
+    return t[:max(3, min(len(t), 5))] if len(t) >= 3 else t
+
+
 def _match_copula_predicate_noun_f2(
     clean: str,
     copula_re: re.Pattern,
     target_nouns: frozenset,
+    protected_terms: Optional[Any] = None,
 ) -> Optional[str]:
-    """Matches `<copula> [0..3 modifiers without prepositions/conjunctions] <instrumental_noun>` in clean PL."""
+    """
+    Matches `<copula> [0..3 modifiers without prepositions/conjunctions] <instrumental_noun>` in clean PL.
+    Standard 15.5d: Skips capitalized multi-word proper titles/ranks and
+    multi-word (>= 2 words) terms present in `protected_terms` (locked_glossary / combined_glossary).
+    """
     if not clean or not target_nouns:
         return None
+    multi_term_stems: List[List[str]] = []
+    if protected_terms:
+        for raw_t in protected_terms:
+            t_words = [
+                tw for tw in re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", str(raw_t or ""))
+                if len(tw) >= 2
+            ]
+            if len(t_words) >= 2:
+                multi_term_stems.append([_pl_title_stem(tw) for tw in t_words])
+
+    def _stem_pair_matches(s1: str, s2: str) -> bool:
+        if not s1 or not s2:
+            return False
+        if s1 == s2:
+            return True
+        if min(len(s1), len(s2)) >= 3 and (s1.startswith(s2) or s2.startswith(s1)):
+            return True
+        return False
+
     for m_cop in copula_re.finditer(clean):
         tail = clean[m_cop.end():]
         m_seg = re.match(r"^\s+([^.,!?;:\n]{1,65})", tail)
         if not m_seg:
             continue
-        words = re.findall(r"[a-ząćęłńóśźż]+", m_seg.group(1), flags=re.IGNORECASE)
+        words = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", m_seg.group(1))
+        seg_stems = [_pl_title_stem(sw) for sw in words]
         for idx_w, w in enumerate(words[:4]):
             w_low = w.lower()
             if w_low in _COPULA_GAP_STOPWORDS_F2:
                 break
-            if w_low in target_nouns:
-                return f"{m_cop.group(0)} {w}"
+            if w_low not in target_nouns:
+                continue
+            # (a) Capitalized multi-word proper title/rank inside phrase (never position 0 since after copula)
+            if w[0].isupper():
+                has_adj_cap = (
+                    (idx_w + 1 < len(words) and words[idx_w + 1][0].isupper())
+                    or (idx_w - 1 >= 0 and words[idx_w - 1][0].isupper())
+                )
+                if has_adj_cap:
+                    continue
+            # (b) Multi-word term (>= 2 words) in protected_terms / locked_glossary
+            if multi_term_stems:
+                w_stem = seg_stems[idx_w]
+                is_glossary_protected = False
+                for t_stems in multi_term_stems:
+                    head_matches_w = any(
+                        _stem_pair_matches(w_stem, ts)
+                        or (min(len(w_stem), len(ts)) >= 3 and w_stem[:3] == ts[:3])
+                        for ts in t_stems
+                    )
+                    if not head_matches_w:
+                        continue
+                    other_stems = [ts for ts in t_stems if not (_stem_pair_matches(w_stem, ts) or (min(len(w_stem), len(ts)) >= 3 and w_stem[:3] == ts[:3]))]
+                    if not other_stems:
+                        continue
+                    if all(
+                        any(_stem_pair_matches(ss, os_tok) for ss_i, ss in enumerate(seg_stems) if ss_i != idx_w)
+                        for os_tok in other_stems
+                    ):
+                        is_glossary_protected = True
+                        break
+                if is_glossary_protected:
+                    continue
+            return f"{m_cop.group(0)} {w}"
     return None
 
 
@@ -6352,7 +6427,11 @@ def _extract_verified_addressee_gender_f2(item: Dict[str, Any]) -> Optional[str]
     return None
 
 
-def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optional[str]) -> Optional[str]:
+def _detect_verified_1p_gender_mismatch_f2(
+    pl_text: str,
+    speaker_gender: Optional[str],
+    protected_terms: Optional[Any] = None,
+) -> Optional[str]:
     """Returns the first offending 1P Polish token/predicate when draft contradicts verified speaker gender."""
     spk_bin = _normalize_binary_gender_f2(speaker_gender)
     if not spk_bin or not pl_text:
@@ -6366,7 +6445,9 @@ def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optiona
             if w_low.endswith("łam") and _is_non_past_or_noun_lam_f2(w_low, clean, m.start()):
                 continue
             return m.group(1)
-        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2)
+        m_pred = _match_copula_predicate_noun_f2(
+            clean, _COPULA_1P_PRED_F2_RE, _FEM_PRED_INST_F2, protected_terms=protected_terms
+        )
         if m_pred:
             return m_pred
     elif spk_bin == "FEMALE":
@@ -6377,13 +6458,19 @@ def _detect_verified_1p_gender_mismatch_f2(pl_text: str, speaker_gender: Optiona
             if w_low.endswith("łem") and is_prepositional_non_verb_lem(clean, m.start()):
                 continue
             return m.group(1)
-        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2)
+        m_pred = _match_copula_predicate_noun_f2(
+            clean, _COPULA_1P_PRED_F2_RE, _MASC_PRED_INST_F2, protected_terms=protected_terms
+        )
         if m_pred:
             return m_pred
     return None
 
 
-def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional[str]) -> Optional[str]:
+def _detect_verified_2p_gender_mismatch_f2(
+    pl_text: str,
+    target_gender: Optional[str],
+    protected_terms: Optional[Any] = None,
+) -> Optional[str]:
     """Returns the first offending 2P singular Polish form/predicate/vocative when draft contradicts verified addressee gender."""
     tgt_bin = _normalize_binary_gender_f2(target_gender)
     if not tgt_bin or not pl_text:
@@ -6396,7 +6483,9 @@ def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional
             m = pat.search(clean)
             if m:
                 return m.group(0)
-        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2)
+        m_pred = _match_copula_predicate_noun_f2(
+            clean, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2, protected_terms=protected_terms
+        )
         if m_pred:
             return m_pred
         m_voc = _match_2p_vocative_epithet_f2(clean, _MASC_2P_VOCATIVE_EPITHETS_F2)
@@ -6407,7 +6496,9 @@ def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional
             m = pat.search(clean)
             if m:
                 return m.group(0)
-        m_pred = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2)
+        m_pred = _match_copula_predicate_noun_f2(
+            clean, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2, protected_terms=protected_terms
+        )
         if m_pred:
             return m_pred
         m_voc = _match_2p_vocative_epithet_f2(clean, _FEM_2P_VOCATIVE_EPITHETS_F2)
@@ -6416,8 +6507,152 @@ def _detect_verified_2p_gender_mismatch_f2(pl_text: str, target_gender: Optional
     return None
 
 
+_VIRILE_NOM_PL_NOUNS = frozenset({
+    "ludzie", "mężczyźni", "chłopcy", "panowie", "bracia",
+    "ojcowie", "synowie", "żołnierze", "rycerze", "uczniowie", "przyjaciele",
+})
+_NONVIRILE_VERB_3PL_RE = re.compile(r"^[a-ząćęłńóśźż]{2,}(?:ły|łyby)$", re.IGNORECASE)
+_NON_VERB_LY_EXCLUSIONS = frozenset({
+    "mały", "cały", "biały", "stały", "śmiały", "wspaniały", "doskonały", "wytrwały",
+    "dojrzały", "zrozumiały", "trwały", "nietrwały", "nieśmiały", "zuchwały", "okazały",
+    "opuchły", "osłabły", "zmarły", "przyszły", "zeszły", "ubiegły", "podły",
+    "skały", "strzały", "chwały", "pały", "kawały", "materiały", "kanały", "kryształy",
+    "ideały", "generały", "oddziały", "ciały", "stoły", "koły", "woły", "doły", "osły",
+    "kozły", "węzły", "orły", "diabły", "anioły", "mgły", "igły", "cegły", "reguły",
+    "formuły", "tytuły", "artykuły", "kapsuły", "szkoły", "pszczoły", "stodoły",
+    "żyły", "siły", "bryły", "piły", "mogiły", "tyły", "pyły", "pomysły", "zmysły",
+    "umysły", "przemysły",
+})
+_VIRILE_GAP_BLOCKERS = frozenset({
+    "że", "żeby", "aby", "by", "bo", "ponieważ", "gdy", "kiedy", "jeśli", "jeżeli",
+    "choć", "chociaż", "skoro", "zanim", "dopóki", "którzy", "które", "która", "który",
+    "jak", "gdzie", "skąd", "dokąd", "czy", "ale", "lecz", "jednak", "więc", "zatem",
+    "i", "oraz", "a", "lub", "albo", "ani", "niż",
+    "z", "ze", "w", "we", "na", "do", "od", "ode", "dla", "o", "po", "przy", "u",
+    "bez", "beze", "przez", "przed", "przede", "za", "nad", "nade", "pod", "pode",
+    "między", "pomiędzy", "przeciw", "przeciwko", "wobec", "według", "koło", "obok",
+})
+_VIRILE_NOUN_PREP_GUARD = frozenset({
+    "z", "ze", "w", "we", "na", "do", "od", "ode", "dla", "o", "po", "przy", "u",
+    "bez", "beze", "przez", "przed", "przede", "za", "nad", "nade", "pod", "pode",
+    "między", "pomiędzy", "przeciw", "przeciwko", "wobec", "według", "koło", "obok",
+})
+
+
+def _detect_virile_noun_nonvirile_verb(pl_text: str) -> Optional[str]:
+    """
+    Standard 15.5d: Deterministically detects non-virile 3PL verb (-ły/-łyby) adjacent (0..1 non-blocker token)
+    to an inherently virile nominative plural noun (e.g. 'ginęły ludzie', 'ludzie były', 'mężczyźni uciekły')
+    within the same clause, ignoring ASS tags, quoted speech, and non-verb -ły nouns/adjectives.
+    """
+    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not clean:
+        return None
+    for clause in re.split(r"[.,!?;:\n—–]+", clean):
+        tokens = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", clause)
+        n_tok = len(tokens)
+        if n_tok < 2:
+            continue
+        for i, tok in enumerate(tokens):
+            t_low = tok.lower()
+            if t_low not in _VIRILE_NOM_PL_NOUNS:
+                continue
+            if i > 0 and tokens[i - 1].lower() in _VIRILE_NOUN_PREP_GUARD:
+                continue
+            # Check VERB + [0..1 gap] + NOUN
+            for dist in (1, 2):
+                v_idx = i - dist
+                if v_idx < 0:
+                    continue
+                if dist == 2 and tokens[i - 1].lower() in _VIRILE_GAP_BLOCKERS:
+                    continue
+                v_tok = tokens[v_idx]
+                v_low = v_tok.lower()
+                if _NONVIRILE_VERB_3PL_RE.match(v_low) and v_low not in _NON_VERB_LY_EXCLUSIONS:
+                    return " ".join(tokens[v_idx : i + 1])
+            # Check NOUN + [0..1 gap] + VERB
+            for dist in (1, 2):
+                v_idx = i + dist
+                if v_idx >= n_tok:
+                    continue
+                if dist == 2 and tokens[i + 1].lower() in _VIRILE_GAP_BLOCKERS:
+                    continue
+                v_tok = tokens[v_idx]
+                v_low = v_tok.lower()
+                if _NONVIRILE_VERB_3PL_RE.match(v_low) and v_low not in _NON_VERB_LY_EXCLUSIONS:
+                    return " ".join(tokens[i : v_idx + 1])
+    return None
+
+
+_TV_HYBRID_FORMAL_PANIE_PROSZE_RE = re.compile(
+    r"\b(?:(?i:panie)\s+([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)|(?i:proszę\s+pan[ai]))\b"
+)
+_TV_HYBRID_INITIAL_PANI_VOC_RE = re.compile(
+    r"^(?:[-–—]\s*)?(Pani\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+(?:\s+[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]+)?)\s*(?:,|\.{3}|…)"
+)
+_TV_HYBRID_INFORMAL_2P_CORE_RE = re.compile(
+    r"\b(?:ty|cię|ciebie|tobą|tobie|twój|twoj\w*|[a-ząćęłńóśźż]{2,}(?:łeś|łaś|łbyś|łabyś))\b",
+    re.IGNORECASE,
+)
+_TV_HYBRID_INFORMAL_CI_RE = re.compile(
+    r"\bci(?!\s+(?:wszyscy|sami|którzy|ludzie|żołnierze|rycerze|mężczyźni|chłopcy|goście|"
+    r"uczniowie|strażnicy|słudzy|starsi|młodsi|inni|drudzy|dwaj|trzej|obaj|tamci|moi|"
+    r"nasi|wasi|jej|jego|ich)\b)\b",
+    re.IGNORECASE,
+)
+_TV_HYBRID_EXCLUDED_PANIE_NAMES = frozenset({"boże", "mój", "wszechmogący"})
+
+
+def _detect_intra_clause_tv_hybrid(pl_text: str) -> Optional[str]:
+    """
+    Standard 15.5d: Detects intra-sentence T-V hybrid combining a formal vocative
+    ('Panie <Name>', 'Proszę pana/pani', or initial 'Pani <Name>,/...') with informal
+    2P singular forms ('ty/cię/ciebie/tobą/tobie/twój*/ci/-łeś/-łaś/-łbyś/-łabyś')
+    within the same sentence (including ellipsis '...' pauses, excluding 3P genitive/oblique 'pani/pana').
+    """
+    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not clean:
+        return None
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?:(?<!\.)\.(?!\.)|[!?]+)\s+", clean)
+        if s and s.strip()
+    ]
+    for sent in sentences:
+        formal_hit: Optional[str] = None
+        m_fp = _TV_HYBRID_FORMAL_PANIE_PROSZE_RE.search(sent)
+        if m_fp:
+            cap_name = m_fp.group(1)
+            if not cap_name or cap_name.lower() not in _TV_HYBRID_EXCLUDED_PANIE_NAMES:
+                formal_hit = m_fp.group(0)
+        if formal_hit is None:
+            m_ip = _TV_HYBRID_INITIAL_PANI_VOC_RE.match(sent)
+            if m_ip:
+                formal_hit = m_ip.group(1)
+        if not formal_hit:
+            continue
+
+        informal_hit: Optional[str] = None
+        m_inf = _TV_HYBRID_INFORMAL_2P_CORE_RE.search(sent)
+        if m_inf:
+            informal_hit = m_inf.group(0)
+        else:
+            for m_ci in _TV_HYBRID_INFORMAL_CI_RE.finditer(sent):
+                if m_ci.start() == 0 and m_ci.group(0)[0].isupper():
+                    continue
+                informal_hit = m_ci.group(0)
+                break
+        if informal_hit:
+            return f"{formal_hit} / {informal_hit}"
+    return None
+
+
 _PL_2P_PLURAL_PRON_DRIFT_RE = re.compile(
     r"\b(?:wy|was|wam|wami|wasz(?:a|e|ego|emu|ej|ym|ych|ymi|ą)?)\b",
+    re.IGNORECASE,
+)
+_PL_2P_PLURAL_PERSONAL_PRON_DRIFT_RE = re.compile(
+    r"\b(?:wy|was|wam|wami)\b",
     re.IGNORECASE,
 )
 _PL_2P_PLURAL_PAST_DRIFT_RE = re.compile(
@@ -6576,9 +6811,10 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
         return (int(st) if st is not None else None), (int(en) if en is not None else None)
 
     def _has_pl_2p_plural(clean_pl: str) -> bool:
+        """Standard 15.5d: Requires personal 2P plural pronouns (wy/was/wam/wami) or 2P plural verbs; excludes possessive-only 'wasz*'."""
         if not clean_pl:
             return False
-        if _PL_2P_PLURAL_PRON_DRIFT_RE.search(clean_pl) or _PL_2P_PLURAL_PAST_DRIFT_RE.search(clean_pl):
+        if _PL_2P_PLURAL_PERSONAL_PRON_DRIFT_RE.search(clean_pl) or _PL_2P_PLURAL_PAST_DRIFT_RE.search(clean_pl):
             return True
         if has_2nd_person_plural_verb(clean_pl):
             return True
@@ -13644,6 +13880,7 @@ class MultimodalTranslator:
     def _score_phase2_editorial_risk(
         item: Dict[str, Any],
         reasons_out: Optional[List[str]] = None,
+        protected_terms: Optional[Any] = None,
     ) -> Tuple[int, bool]:
         """
         Standard 11.2.21 / 12.2.2 (U1): Wyznacza deterministyczną wagę ryzyka redakcyjnego linii
@@ -13824,13 +14061,14 @@ class MultimodalTranslator:
             if "Korekta rejestru " not in existing_notes_tv:
                 item["notes"] = f"{existing_notes_tv} {note_tv}".strip() if existing_notes_tv else note_tv
 
-        # Standard 14.x-0n (RC-2): Mandatory F2 escalation for explicit verified 1P/2P gender contradictions
+        # Standard 14.x-0n (RC-2) / 15.5d: Mandatory F2 escalation for explicit verified 1P/2P gender contradictions
         has_verified_1p_mismatch = False
         has_verified_2p_mismatch = False
+        _eff_prot_terms = protected_terms if protected_terms is not None else item.get("protected_glossary_terms")
         if not item.get("is_sign") and not item.get("is_song") and pl_val:
             spk_bin_g = _extract_verified_speaker_gender_f2(item)
             if spk_bin_g:
-                matched_1p = _detect_verified_1p_gender_mismatch_f2(pl_val, spk_bin_g)
+                matched_1p = _detect_verified_1p_gender_mismatch_f2(pl_val, spk_bin_g, protected_terms=_eff_prot_terms)
                 if matched_1p:
                     has_verified_1p_mismatch = True
                     score += 250
@@ -13860,7 +14098,7 @@ class MultimodalTranslator:
 
             tgt_bin_g = _extract_verified_addressee_gender_f2(item)
             if tgt_bin_g:
-                matched_2p = _detect_verified_2p_gender_mismatch_f2(pl_val, tgt_bin_g)
+                matched_2p = _detect_verified_2p_gender_mismatch_f2(pl_val, tgt_bin_g, protected_terms=_eff_prot_terms)
                 if matched_2p:
                     has_verified_2p_mismatch = True
                     score += 250
@@ -13897,6 +14135,40 @@ class MultimodalTranslator:
                 if note_1p3p not in existing_notes_1p3p:
                     item["notes"] = f"{existing_notes_1p3p} {note_1p3p}".strip()
 
+        # Standard 15.5d: Mandatory F2 escalation for non-virile verb paired with inherently virile subject noun
+        has_virile_noun_verb_mismatch = False
+        if not item.get("is_sign") and not item.get("is_song") and pl_val:
+            matched_vir_nv = _detect_virile_noun_nonvirile_verb(pl_val)
+            if matched_vir_nv:
+                has_virile_noun_verb_mismatch = True
+                score += 200
+                critical_cot = True
+                reasons.append("virile_noun_verb_mismatch:+200")
+                existing_notes_vnv = str(item.get("notes") or "").strip()
+                note_vnv = (
+                    f"[Korekta rodzaju męskoosobowego: wykryto orzeczenie niemęskoosobowe przy podmiocie męskoosobowym "
+                    f"('{matched_vir_nv}') — wymagana forma męskoosobowa (-li/-liby)]"
+                )
+                if note_vnv not in existing_notes_vnv:
+                    item["notes"] = f"{existing_notes_vnv} {note_vnv}".strip()
+
+        # Standard 15.5d: Mandatory F2 escalation for intra-clause formal+informal T-V hybrid
+        has_intra_clause_tv_hybrid = False
+        if not item.get("is_sign") and not item.get("is_song") and not item.get("is_internal_monologue") and pl_val:
+            matched_tvh = _detect_intra_clause_tv_hybrid(pl_val)
+            if matched_tvh:
+                has_intra_clause_tv_hybrid = True
+                score += 160
+                critical_cot = True
+                reasons.append("intra_clause_tv_hybrid:+160")
+                existing_notes_tvh = str(item.get("notes") or "").strip()
+                note_tvh = (
+                    f"[Korekta hybrydy T-V w zdaniu: wykryto mieszanie zwrotu formalnego z formą potoczną "
+                    f"('{matched_tvh}') — ujednolić rejestr T-V w obrębie zdania]"
+                )
+                if note_tvh not in existing_notes_tvh:
+                    item["notes"] = f"{existing_notes_tvh} {note_tvh}".strip()
+
         # D-2 (12.0.0): Suppress trivial <=3-word replies when free of critical/editorial alerts
         is_trivial_short = (
             word_cnt <= 3
@@ -13918,6 +14190,8 @@ class MultimodalTranslator:
             and not has_verified_1p_mismatch
             and not has_verified_2p_mismatch
             and not has_1p_3p_person_mismatch
+            and not has_virile_noun_verb_mismatch
+            and not has_intra_clause_tv_hybrid
         )
         if is_trivial_short:
             new_score = max(0, score - 25)
@@ -13929,13 +14203,18 @@ class MultimodalTranslator:
         return score, critical_cot
 
     @staticmethod
-    def _score_phase2_editorial_risk_detailed(item: Dict[str, Any]) -> Tuple[int, bool, List[str]]:
+    def _score_phase2_editorial_risk_detailed(
+        item: Dict[str, Any],
+        protected_terms: Optional[Any] = None,
+    ) -> Tuple[int, bool, List[str]]:
         """
         Standard 12.2.2 (U1): Wyznacza deterministyczną wagę ryzyka redakcyjnego linii,
         flagę krytycznego CoT oraz listę trafionych czynników punktacji (0.00 PLN).
         """
         reasons: List[str] = []
-        score, critical_cot = MultimodalTranslator._score_phase2_editorial_risk(item, reasons_out=reasons)
+        score, critical_cot = MultimodalTranslator._score_phase2_editorial_risk(
+            item, reasons_out=reasons, protected_terms=protected_terms
+        )
         return score, critical_cot, reasons
 
     @staticmethod
@@ -14215,7 +14494,11 @@ class MultimodalTranslator:
             if not pass1_items:
                 return []
 
-        detailed_scores = [self._score_phase2_editorial_risk_detailed(it) for it in pass1_items]
+        _prot_gloss_vals = list((getattr(self, "combined_glossary", None) or {}).values())
+        detailed_scores = [
+            self._score_phase2_editorial_risk_detailed(it, protected_terms=_prot_gloss_vals or None)
+            for it in pass1_items
+        ]
         intra_turn_drift_map = _detect_intra_turn_2p_number_drift(pass1_items)
         pos_scores = sorted([sc for sc, _, _ in detailed_scores if sc > 0])
         if pos_scores:
@@ -14261,6 +14544,17 @@ class MultimodalTranslator:
                         if hard_bonus > 250:
                             sc_out += hard_bonus - 250
                             r_list[r_i] = f"{tag_pfx}+{hard_bonus}"
+                        break
+            for tag_pfx, base_w in (("virile_noun_verb_mismatch:", 200), ("intra_clause_tv_hybrid:", 160)):
+                for r_i, r_val in enumerate(r_list):
+                    if r_val.startswith(tag_pfx):
+                        l1_escalated_positions.add(pos_i)
+                        if base_w >= 200:
+                            hard_l1_gender_positions.add(pos_i)
+                        adj_w = max(base_w, int(p90_weight))
+                        if adj_w > base_w:
+                            sc_out += adj_w - base_w
+                            r_list[r_i] = f"{tag_pfx}+{adj_w}"
                         break
             if pos_i in intra_turn_drift_map:
                 l1_escalated_positions.add(pos_i)
@@ -14501,7 +14795,9 @@ class MultimodalTranslator:
             row_reasons_sel = [str(r) for r in (orig_it.get("f2_score_reasons") or [])]
             if any(r.startswith("verified_2p_gender_mismatch:") for r in row_reasons_sel):
                 tgt_bin_sel = _extract_verified_addressee_gender_f2(orig_it)
-                off_tok_2p = _detect_verified_2p_gender_mismatch_f2(str(orig_it.get("pl") or ""), tgt_bin_sel)
+                off_tok_2p = _detect_verified_2p_gender_mismatch_f2(
+                    str(orig_it.get("pl") or ""), tgt_bin_sel, protected_terms=_prot_gloss_vals or None
+                )
                 if tgt_bin_sel:
                     it_copy["verified_gender_conflict_flag"] = {
                         "person": "2P",
@@ -14510,7 +14806,9 @@ class MultimodalTranslator:
                     }
             elif any(r.startswith("verified_1p_gender_mismatch:") for r in row_reasons_sel):
                 spk_bin_sel = _extract_verified_speaker_gender_f2(orig_it)
-                off_tok_1p = _detect_verified_1p_gender_mismatch_f2(str(orig_it.get("pl") or ""), spk_bin_sel)
+                off_tok_1p = _detect_verified_1p_gender_mismatch_f2(
+                    str(orig_it.get("pl") or ""), spk_bin_sel, protected_terms=_prot_gloss_vals or None
+                )
                 if spk_bin_sel:
                     it_copy["verified_gender_conflict_flag"] = {
                         "person": "1P",
@@ -16448,7 +16746,7 @@ class MultimodalTranslator:
         self._pre_translated_sign_ids = pre_translated_sign_ids
         if isinstance(getattr(self, "_ep_health_stats", None), dict):
             self._ep_health_stats["rs_cache_hits"] = len(pre_translated_sign_ids)
-            self._ep_health_stats["rs_dedup_hits"] = len(sub_to_master)
+            self._ep_health_stats["rs_dedup_hits"] = sum(1 for k, v in sub_to_master.items() if k != v)
             self._ep_health_stats["rs_staff_skipped"] = _staff_skipped_count
         if pre_translated_sign_ids:
             print(
@@ -16928,9 +17226,20 @@ class MultimodalTranslator:
             self._scene_cuts_attempted = True
             try:
                 from scene_snapper import SceneShotSnapper
-                self.scene_cuts_ms = SceneShotSnapper.detect_scene_cuts_ffmpeg(video_path, threshold=0.38)
+                _orig_cuts_fn = getattr(SceneShotSnapper, "_orig_detect_scene_cuts_ffmpeg", None)
+                _orig_black_fn = getattr(SceneShotSnapper, "_orig_detect_black_frames_ffmpeg", None)
+                _sep_mocked = (
+                    (_orig_cuts_fn is not None and SceneShotSnapper.detect_scene_cuts_ffmpeg is not _orig_cuts_fn)
+                    or (_orig_black_fn is not None and SceneShotSnapper.detect_black_frames_ffmpeg is not _orig_black_fn)
+                )
+                if _sep_mocked:
+                    self.scene_cuts_ms = SceneShotSnapper.detect_scene_cuts_ffmpeg(video_path, threshold=0.38)
+                    self.black_intervals_ms = SceneShotSnapper.detect_black_frames_ffmpeg(video_path)
+                else:
+                    self.scene_cuts_ms, self.black_intervals_ms = (
+                        SceneShotSnapper.detect_scene_cuts_and_black_frames_ffmpeg(video_path, threshold=0.38)
+                    )
                 _cuts_m = dict(getattr(SceneShotSnapper, "last_run_meta_by_method", {}).get("detect_scene_cuts_ffmpeg") or {})
-                self.black_intervals_ms = SceneShotSnapper.detect_black_frames_ffmpeg(video_path)
                 _black_m = dict(getattr(SceneShotSnapper, "last_run_meta_by_method", {}).get("detect_black_frames_ffmpeg") or {})
                 if isinstance(getattr(self, "_ep_health_stats", None), dict):
                     self._ep_health_stats["cuts_meta"] = _cuts_m

@@ -241,11 +241,11 @@ def test_15_5a_dom1_scene_snapper_flags_meta_and_no_double_timeout(tmp_path: Pat
     assert len(recorded_cmds) == 3
     for cmd in recorded_cmds:
         assert "-an" in cmd and "-sn" in cmd and "-dn" in cmd
-    # scale=320:-2 in scene cuts and black frames filters
+    # scale=160:-2:flags=fast_bilinear in scene cuts and black frames filters (Standard 15.5d)
     fv_scene = recorded_cmds[0][recorded_cmds[0].index("-filter:v") + 1]
     fv_black = recorded_cmds[1][recorded_cmds[1].index("-filter:v") + 1]
-    assert fv_scene.startswith("scale=320:-2,select=")
-    assert fv_black.startswith("scale=320:-2,blackdetect=")
+    assert fv_scene.startswith("scale=160:-2:flags=fast_bilinear,select=")
+    assert fv_black.startswith("scale=160:-2:flags=fast_bilinear,blackdetect=")
 
     # Timeout metadata recording
     def _timeout_run(cmd, **kwargs):

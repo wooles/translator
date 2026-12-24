@@ -24,8 +24,8 @@ _SONG_ACTOR_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Standard 13.x-4c: Structural ALL CAPS sign invariant (excludes single-letter pronoun 'I' and 1-letter dialogue)
-_SINGLE_PRONOUN_I_RE = re.compile(r"^[«„\"\'(\[\s]*I[—–\-….,!?;:\"\')\]\s]*$")
+# Standard 13.x-4c / 15.5d: Structural ALL CAPS sign invariant (excludes single or stuttered pronoun 'I' and 1-letter dialogue)
+_SINGLE_PRONOUN_I_RE = re.compile(r"^[«„\"\'(\[\s]*I(?:[—–\-….,!?;:\s]+I)*[—–\-….,!?;:\"\')\]\s]*$")
 _SIGN_OR_TECH_STYLE_RE = re.compile(
     r"(?<![a-ząćęłńóśźż])(?:sign|signs|caption|captions|typeset|typesetting|board|poster|"
     r"szyld|szyldy|napisy?|napisy_ekranowe|title|titles|eptitle|card|"
@@ -117,9 +117,13 @@ def is_structural_all_caps_sign(
     is_named_dialogue_actor = bool(actor_clean) and not is_explicit_sign_actor
     is_dialogue_style = bool(_DIALOGUE_STYLE_FOR_ALLCAPS_RE.search(style_low))
 
-    # Rule 1: Exclude single-letter English pronoun I with trailing/leading punctuation
+    # Rule 1: Exclude single or repeated/stuttered standalone English pronoun 'I' (e.g. 'I...', 'I... I...', 'I-I...', 'I, I...')
+    alpha_tokens = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+", text_no_tags)
     if (
-        _SINGLE_PRONOUN_I_RE.match(text_no_tags)
+        (
+            _SINGLE_PRONOUN_I_RE.match(text_no_tags)
+            or (bool(alpha_tokens) and all(tok == "I" for tok in alpha_tokens))
+        )
         and not is_explicit_sign_style
         and not is_explicit_sign_actor
         and not has_geom_tag

@@ -42,7 +42,8 @@ class SceneShotSnapper:
     ) -> List[int]:
         """
         Detects timestamps of shot transitions in video (in milliseconds)
-        using native FFmpeg filter 'scale=320:-2,select=gt(scene,0.38)'.
+        using native FFmpeg filter 'scale=160:-2:flags=fast_bilinear,select=gt(scene,0.38)'
+        with '-skip_frame noref' and '-map 0:v:0'.
         Executes at several hundred fps without full video rendering.
         """
         if not video_path or not os.path.exists(video_path):
@@ -56,17 +57,20 @@ class SceneShotSnapper:
             "ffmpeg",
             "-hide_banner",
             "-nostats",
+            "-skip_frame", "noref",
             "-i", video_path,
+        ]
+        if max_duration_sec:
+            cmd.extend(["-t", str(max_duration_sec)])
+        cmd.extend([
+            "-map", "0:v:0",
             "-an",
             "-sn",
             "-dn",
-            "-filter:v", f"scale=320:-2,select='gt(scene,{threshold})',showinfo",
+            "-filter:v", f"scale=160:-2:flags=fast_bilinear,select='gt(scene,{threshold})',showinfo",
             "-f", "null",
-            "-"
-        ]
-        if max_duration_sec:
-            cmd.insert(5, "-t")
-            cmd.insert(6, str(max_duration_sec))
+            "-",
+        ])
 
         try:
             # Execute process and capture stderr containing showinfo timestamps
@@ -76,7 +80,7 @@ class SceneShotSnapper:
                 text=True,
                 encoding="utf-8",
                 errors="ignore",
-                timeout=120
+                timeout=180
             )
             
             # FFmpeg showinfo pattern: pts_time:12.345
@@ -252,17 +256,20 @@ class SceneShotSnapper:
             "ffmpeg",
             "-hide_banner",
             "-nostats",
+            "-skip_frame", "noref",
             "-i", video_path,
+        ]
+        if max_duration_sec:
+            cmd.extend(["-t", str(max_duration_sec)])
+        cmd.extend([
+            "-map", "0:v:0",
             "-an",
             "-sn",
             "-dn",
-            "-filter:v", f"scale=320:-2,blackdetect=d={min_duration_sec}:pix_th={pix_th}",
+            "-filter:v", f"scale=160:-2:flags=fast_bilinear,blackdetect=d={min_duration_sec}:pix_th={pix_th}",
             "-f", "null",
-            "-"
-        ]
-        if max_duration_sec:
-            cmd.insert(5, "-t")
-            cmd.insert(6, str(max_duration_sec))
+            "-",
+        ])
 
         try:
             result = subprocess.run(
@@ -271,7 +278,7 @@ class SceneShotSnapper:
                 text=True,
                 encoding="utf-8",
                 errors="ignore",
-                timeout=120
+                timeout=180
             )
             pattern = re.compile(r"black_start:([0-9\.]+)\s+black_end:([0-9\.]+)")
             for match in pattern.finditer(result.stderr or ""):
@@ -293,6 +300,95 @@ class SceneShotSnapper:
             logger.warning(f"Could not extract black frames via FFmpeg: {e}")
 
         return sorted(intervals, key=lambda x: x[0])
+
+    @staticmethod
+    def detect_scene_cuts_and_black_frames_ffmpeg(
+        video_path: str,
+        threshold: float = 0.38,
+        min_duration_sec: float = 0.15,
+        pix_th: float = 0.10,
+        max_duration_sec: Optional[float] = None,
+    ) -> Tuple[List[int], List[Tuple[int, int]]]:
+        """
+        Standard 15.5d: Single-pass fast FFmpeg detector extracting BOTH scene cuts (pts_time)
+        and black fade intervals (black_start/black_end) in one invocation using
+        `-skip_frame noref` + `-map 0:v:0` + `scale=160:-2:flags=fast_bilinear`.
+        Populates `last_run_meta_by_method` for both `detect_scene_cuts_ffmpeg` and
+        `detect_black_frames_ffmpeg`.
+        """
+        if not video_path or not os.path.exists(video_path):
+            SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", 0.0, "video_path_not_found")
+            SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", 0.0, "video_path_not_found")
+            return [], []
+
+        cuts_ms: List[int] = []
+        intervals: List[Tuple[int, int]] = []
+        t0 = time.perf_counter()
+
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-skip_frame", "noref",
+            "-i", video_path,
+        ]
+        if max_duration_sec:
+            cmd.extend(["-t", str(max_duration_sec)])
+        cmd.extend([
+            "-map", "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-filter:v",
+            f"scale=160:-2:flags=fast_bilinear,blackdetect=d={min_duration_sec}:pix_th={pix_th},select='gt(scene,{threshold})',showinfo",
+            "-f", "null",
+            "-",
+        ])
+
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=180,
+            )
+            stderr_txt = result.stderr or ""
+            for line in stderr_txt.splitlines():
+                if "pts_time:" in line:
+                    match = re.search(r"pts_time:([0-9\.]+)", line)
+                    if match:
+                        cuts_ms.append(int(float(match.group(1)) * 1000))
+            black_pat = re.compile(r"black_start:([0-9\.]+)\s+black_end:([0-9\.]+)")
+            for match in black_pat.finditer(stderr_txt):
+                b_start = int(float(match.group(1)) * 1000)
+                b_end = int(float(match.group(2)) * 1000)
+                intervals.append((b_start, b_end))
+
+            elapsed = time.perf_counter() - t0
+            rc = getattr(result, "returncode", 0)
+            if isinstance(rc, int) and rc != 0:
+                err_s = f"returncode={rc}"
+                SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", elapsed, err_s)
+                SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", elapsed, err_s)
+            else:
+                SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "ok", elapsed, None)
+                SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "ok", elapsed, None)
+        except subprocess.TimeoutExpired as e:
+            elapsed = time.perf_counter() - t0
+            SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "timeout", elapsed, str(e))
+            SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "timeout", elapsed, str(e))
+            report_degradation("scene_snapper", "TimeoutExpired", f"detect_scene_cuts_and_black_frames_ffmpeg: {e}")
+            logger.warning(f"Could not extract scene cuts/black frames via FFmpeg (timeout): {e}")
+        except Exception as e:
+            elapsed = time.perf_counter() - t0
+            SceneShotSnapper._record_run_meta("detect_scene_cuts_ffmpeg", "error", elapsed, str(e))
+            SceneShotSnapper._record_run_meta("detect_black_frames_ffmpeg", "error", elapsed, str(e))
+            report_degradation("scene_snapper", type(e).__name__, f"detect_scene_cuts_and_black_frames_ffmpeg: {e}")
+            logger.warning(f"Could not extract scene cuts/black frames via FFmpeg: {e}")
+
+        return sorted(list(set(cuts_ms))), sorted(intervals, key=lambda x: x[0])
 
     @staticmethod
     def is_black_fade_boundary(
@@ -475,3 +571,7 @@ class SceneShotSnapper:
                             break
 
         return events, snapped_cuts + snapped_keyframes
+
+
+SceneShotSnapper._orig_detect_scene_cuts_ffmpeg = SceneShotSnapper.detect_scene_cuts_ffmpeg
+SceneShotSnapper._orig_detect_black_frames_ffmpeg = SceneShotSnapper.detect_black_frames_ffmpeg

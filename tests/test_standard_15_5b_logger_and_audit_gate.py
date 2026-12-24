@@ -698,8 +698,8 @@ def test_15_5b_intra_turn_2p_number_drift_positive_and_boundary_negatives(tmp_pa
 
 def test_15_5b_scene_diagnosis_group_singular_conflict_pos_and_neg(tmp_path: Path):
     rows_en = [
-        (1000, 2500, "Default", "Alice", "All clear here."),
-        # Positive A: after >=4000ms gap, scene_diagnosis mentions gang/group, PL uses 2P singular
+        (1000, 2500, "Default", "Guard A", "All clear here."),
+        # Positive A: after generic ordinal speaker Guard A + >=4000ms gap, scene_diagnosis mentions gang/group, PL uses 2P singular
         (8000, 9500, "Default", "Alice", "Don't move!"),
         # Positive B: after generic ordinal speaker "Guard A", next line replies with "we", PL uses 2P singular
         (15000, 16500, "Default", "Guard A", "Hey, stop right there!"),
@@ -711,7 +711,7 @@ def test_15_5b_scene_diagnosis_group_singular_conflict_pos_and_neg(tmp_path: Pat
         (34000, 35500, "Default", "Alice", "Anna, don't move!"),
     ]
     rows_pl = [
-        (1000, 2500, "Default", "Alice", "Tutaj wszystko czysto."),
+        (1000, 2500, "Default", "Guard A", "Tutaj wszystko czysto."),
         (8000, 9500, "Default", "Alice", "Nie ruszaj się!"),
         (15000, 16500, "Default", "Guard A", "Hej, stój tam!"),
         (17000, 18500, "Default", "Alice", "Rzuć broń!"),
