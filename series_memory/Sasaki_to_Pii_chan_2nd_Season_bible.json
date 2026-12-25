@@ -1,327 +1,647 @@
 {
-  "anime_title": "Sasaki_to_Pii_chan_2nd_Season",
+  "anime_title": "Sasaki to Pii-chan S2",
   "characters": {
     "Sasaki": {
-      "description": "MĘŻCZYZNA (zweryfikowano przez EpisodeQualityGate)",
-      "source": "quality_gate",
+      "name": "Sasaki",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Sasaki"
       ],
+      "description": "mężczyzna (postać)",
       "entity_category": "ANTHROPONYM"
     },
     "Peeps": {
-      "description": "MĘŻCZYZNA (zweryfikowano przez EpisodeQualityGate)",
-      "source": "quality_gate",
+      "name": "Peeps",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Peeps"
       ],
+      "description": "mężczyzna (postać)",
       "entity_category": "ANTHROPONYM"
     },
     "Akutsu": {
-      "description": "MĘŻCZYZNA (zweryfikowano przez EpisodeQualityGate)",
-      "source": "quality_gate",
+      "name": "Akutsu",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Akutsu"
       ],
+      "description": "mężczyzna (Szef Wydziału Specjalnego Kancelarii Premiera.)",
       "entity_category": "ANTHROPONYM"
     },
     "Futari Shizuka": {
-      "description": "kobieta (postać)",
+      "name": "Futari Shizuka",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Futari",
         "Futari Shizuka",
         "Shizuka"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Hrabia Müller": {
-      "description": "mężczyzna (postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Hrabia Müller",
         "Muller",
         "Müller"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Abaddon": {
-      "description": "MĘŻCZYZNA (zweryfikowano przez EpisodeQualityGate)",
-      "source": "quality_gate",
+      "name": "Abaddon",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Abaddon"
       ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Hoshizaki-san": {
-      "description": "postać (Postać drugoplanowa) [MĘŻCZYZNA]",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Hoshizaki",
-        "Hoshizaki-san"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Otonari-san": {
-      "description": "postać (Postać drugoplanowa) [MĘŻCZYZNA]",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Otonari",
-        "Otonari-san"
-      ],
+      "description": "mężczyzna (postać)",
       "entity_category": "ANTHROPONYM"
     },
     "Elsa von Mueller": {
-      "description": "kobieta (postać)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Elsa",
         "Elsa von Mueller"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Shura": {
-      "description": "postać (Postać epizodyczna)",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Shura"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
     "Marc": {
-      "description": "postać (Postać drugoplanowa)",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Marc"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
     "Sebastian": {
-      "description": "postać (Postać drugoplanowa)",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Sebastian"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
     "Hrabia Mueller": {
-      "description": "postać (Postać drugoplanowa) [MĘŻCZYZNA]",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Hrabia",
         "Hrabia Mueller"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Wicehrabia French": {
-      "description": "postać (Postać drugoplanowa)",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
-      "has_verified_gender": false,
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "French",
         "Wicehrabia",
         "Wicehrabia French"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Josef": {
-      "description": "postać (Postać drugoplanowa)",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Josef"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
     "Maximilian": {
-      "description": "postać (Postać drugoplanowa)",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Maximilian"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
     "Książę Adonis": {
-      "description": "mężczyzna (postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Adonis",
         "Książę Adonis"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Książę Einhart": {
-      "description": "mężczyzna (postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Einhart",
         "Książę Einhart"
       ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Równiny Rectan": {
-      "description": "toponim (kraina geograficzna / równiny w innym świecie) [NIE-POSTAĆ]",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Rectan",
-        "Rowniny",
-        "Równiny",
-        "Równiny Rectan"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Herz": {
-      "description": "MĘŻCZYZNA (Król Herz, władca królestwa)",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Herz"
-      ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Mother": {
-      "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Mother"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Boyfriend": {
-      "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Boyfriend"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Masayuki": {
-      "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Masayuki"
       ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Pii-chan": {
-      "description": "postać (Główny bohater)",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Pii",
-        "Pii-chan",
-        "Pii-kun"
-      ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Magical Pink": {
-      "description": "postać (Postać drugoplanowa)",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
-      "has_verified_gender": false,
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Magical",
         "Magical Pink",
         "Pink"
       ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Pii": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Pii"
+      ],
+      "description": "Główny bohater (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Pink": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Pink"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Shizuka": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Shizuka"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Yoshikawa": {
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Yoshikawa"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Inukai": {
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Inukai"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Sąsiadka": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Neighbor",
+        "Sąsiadka"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Hoshizaki": {
+      "name": "Hoshizaki",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Hoshizaki"
+      ],
+      "description": "kobieta (Młoda kobieta, agentka wydziału władająca wodą.)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Red": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Red"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Yellow": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Yellow"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Blue": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Blue"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Pilot": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Pilot"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ally Soldier A": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Ally Soldier A"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ally Soldier B": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Ally Soldier B"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "American Soldier": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "American",
+        "American Soldier"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Müller": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Müller"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "French": {
+      "name": "French",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "French"
+      ],
+      "description": "mężczyzna (postać)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Carpenter": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Carpenter"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Trio": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Trio"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Hostess": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Hostess"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Mom": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Mom"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Himegami": {
+      "name": "Himegami",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Himegami"
+      ],
+      "description": "mężczyzna (postać)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Eriel": {
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Eriel"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Mary": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Mary"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "40s Man": {
+      "name": "40s Man",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "40s Man"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "30s Woman": {
+      "name": "30s Woman",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "30s Woman"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "70s Woman": {
+      "name": "70s Woman",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "70s Woman"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "50s Woman": {
+      "name": "50s Woman",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "50s Woman"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Woman 50s": {
+      "name": "Woman 50s",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Woman 50s"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Wife": {
+      "name": "Wife",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Wife"
+      ],
+      "description": "Postać epizodyczna / tło; KOBIETA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
+    },
+    "Grandmother": {
+      "name": "Grandmother",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Grandmother"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Otonari": {
+      "name": "Otonari-san",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Otonari"
+      ],
+      "description": "kobieta (postać)",
       "entity_category": "ANTHROPONYM"
     }
   },
@@ -334,29 +654,54 @@
     "Rectan Plains": "Równiny Rectan",
     "Kingdom of Herz": "Królestwo Herz",
     "Ohgen Empire": "Cesarstwo Ohgen",
-    "Java sparrow": "ryżowiec siwy"
+    "Java sparrow": "ryżowiec siwy",
+    "Unknown 04": "Nieznany 04",
+    "Maritime SDF": "Morskie Siły Samoobrony",
+    "Kuroshio Current": "Prąd Kuroshio",
+    "JSDF": "Siły Samoobrony",
+    "Ginsen Hot Spring": "Gorące źródła Ginsen"
   },
   "relationships": {
-    "Sasaki -> Peeps": "Zwrot: 'na ty / Peepsie' (partnerzy, pakt magiczny z szacunkiem mentora) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
+    "Sasaki -> Peeps": "Zwrot: 'Peeps / na ty' (Bliscy partnerzy i przyjaciele) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
     "Futari Shizuka -> Sasaki": "Zwrot: 'na ty / Sasaki' (współpracownicy w biurze ds. zjawisk nadprzyrodzonych) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Shizuka -> Sasaki": "Zwrot: 'na ty / Sasaki' (współpracownicy w biurze ds. zjawisk nadprzyrodzonych) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Peeps -> Sasaki": "Zwrot: 'na ty / Sasaki' (mistrz i uczeń, powiernicy) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
-    "Akutsu -> Sasaki": "Zwrot: 'panie Sasaki / Sasaki-kun' (przełożony -> podwładny w służbach specjalnych) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Akutsu -> Sasaki": "Zwrot: 'Sasaki' (Przełożony wobec podwładnego)[reżim: FORMALNY]",
     "Akutsu -> Futari Shizuka": "Zwrot: 'Futari Shizuka / pani Shizuka' (przełożony -> zwerbowana agentka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Hrabia Müller -> Sasaki": "Zwrot: 'panie Sasaki / Sasaki-dono / baronie Sasaki' (arystokrata sojusznik -> nowo mianowany baron) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Otonari-san -> Sasaki": "Zwrot: 'proszę pana / panie Sasaki' (sąsiadka z gimnazjum -> dorosły sąsiad) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Abaddon -> Otonari-san": "Zwrot: 'na ty / mała' (demon patron -> ludzka apostołka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+    "Abaddon -> Otonari-san": "Zwrot: 'na ty / mała' (demon patron -> ludzka apostołka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Sasaki -> Hoshizaki": "Zwrot: 'Hoshizaki / pani Hoshizaki' (Współpracownicy z zachowaniem uprzejmości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Sasaki -> Futari Shizuka": "Zwrot: 'Pani Futari Shizuko' (Służbowa, oparta na dystansie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Sąsiadka -> Abaddon": "Zwrot: 'Abaddon (na ty)' (Apostołka i jej patron) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "French -> Sasaki": "Zwrot: 'panie / panie Sasaki' (Relacja wasal–senior) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Hrabia Müller -> Peeps": "Zwrot: 'Gwiezdny Mędrcze' (Głęboki szacunek wobec istoty wyższej) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Sasaki -> Akutsu": "Zwrot: 'Naczelniku / Panie Akutsu' (Podwładny wobec przełożonego (oficjalny dystans)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
+    "Sasaki -> Shizuka": "Zwrot: 'Shizuka / pani' (Współpracownicy) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Neighbor -> Sasaki": "Zwrot: 'proszę pana / panie Sasaki' (Sąsiadka z głębokim szacunkiem do dorosłego opiekuna) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Neighbor -> Abaddon": "Zwrot: 'Abaddonie' (Pani wobec swojego demona) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Hoshizaki -> Sasaki": "Zwrot: 'Sasaki / na ty' (Partnerzy w terenie) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
   },
   "relations": {
-    "Sasaki -> Peeps": "Zwrot: 'na ty / Peepsie' (partnerzy, pakt magiczny z szacunkiem mentora) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
+    "Sasaki -> Peeps": "Zwrot: 'Peeps / na ty' (Bliscy partnerzy i przyjaciele) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
     "Peeps -> Sasaki": "Zwrot: 'na ty / Sasaki' (mistrz i uczeń, powiernicy) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
-    "Akutsu -> Sasaki": "Zwrot: 'panie Sasaki / Sasaki-kun' (przełożony -> podwładny w służbach specjalnych) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Akutsu -> Sasaki": "Zwrot: 'Sasaki' (Przełożony wobec podwładnego)[reżim: FORMALNY]",
     "Akutsu -> Futari Shizuka": "Zwrot: 'Futari Shizuka / pani Shizuka' (przełożony -> zwerbowana agentka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Futari Shizuka -> Sasaki": "Zwrot: 'na ty / Sasaki' (współpracownicy w biurze ds. zjawisk nadprzyrodzonych) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Shizuka -> Sasaki": "Zwrot: 'na ty / Sasaki' (współpracownicy w biurze ds. zjawisk nadprzyrodzonych) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Hrabia Müller -> Sasaki": "Zwrot: 'panie Sasaki / Sasaki-dono / baronie Sasaki' (arystokrata sojusznik -> nowo mianowany baron) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Otonari-san -> Sasaki": "Zwrot: 'proszę pana / panie Sasaki' (sąsiadka z gimnazjum -> dorosły sąsiad) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Abaddon -> Otonari-san": "Zwrot: 'na ty / mała' (demon patron -> ludzka apostołka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+    "Abaddon -> Otonari-san": "Zwrot: 'na ty / mała' (demon patron -> ludzka apostołka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Sasaki -> Hoshizaki": "Zwrot: 'Hoshizaki / pani Hoshizaki' (Współpracownicy z zachowaniem uprzejmości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Sasaki -> Futari Shizuka": "Zwrot: 'Pani Futari Shizuko' (Służbowa, oparta na dystansie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Sąsiadka -> Abaddon": "Zwrot: 'Abaddon (na ty)' (Apostołka i jej patron) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "French -> Sasaki": "Zwrot: 'panie / panie Sasaki' (Relacja wasal–senior) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Hrabia Müller -> Peeps": "Zwrot: 'Gwiezdny Mędrcze' (Głęboki szacunek wobec istoty wyższej) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Sasaki -> Akutsu": "Zwrot: 'Naczelniku / Panie Akutsu' (Podwładny wobec przełożonego (oficjalny dystans)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
+    "Sasaki -> Shizuka": "Zwrot: 'Shizuka / pani' (Współpracownicy) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Neighbor -> Sasaki": "Zwrot: 'proszę pana / panie Sasaki' (Sąsiadka z głębokim szacunkiem do dorosłego opiekuna) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Neighbor -> Abaddon": "Zwrot: 'Abaddonie' (Pani wobec swojego demona) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Hoshizaki -> Sasaki": "Zwrot: 'Sasaki / na ty' (Partnerzy w terenie) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
   },
   "declensions": {
     "Sasaki": {
@@ -366,8 +711,7 @@
       "B": "Sasaki",
       "N": "Sasaki",
       "Ms": "Sasaki",
-      "W": "Sasaki",
-      "gender": "MALE"
+      "W": "Sasaki"
     },
     "Peeps": {
       "M": "Peeps",
@@ -376,8 +720,7 @@
       "B": "Peepsa",
       "N": "Peepsem",
       "Ms": "Peepsie",
-      "W": "Peepsie",
-      "gender": "MALE"
+      "W": "Peepsie"
     },
     "Akutsu": {
       "M": "Akutsu",
@@ -386,8 +729,7 @@
       "B": "Akutsu",
       "N": "Akutsu",
       "Ms": "Akutsu",
-      "W": "Akutsu",
-      "gender": "MALE"
+      "W": "Akutsu"
     },
     "Futari Shizuka": {
       "M": "Futari Shizuka",
@@ -396,8 +738,7 @@
       "B": "Futari Shizukę",
       "N": "Futari Shizuką",
       "Ms": "Futari Shizuce",
-      "W": "Futari Shizuko",
-      "gender": "FEMALE"
+      "W": "Futari Shizuko"
     },
     "Hrabia Müller": {
       "M": "Hrabia Müller",
@@ -416,8 +757,7 @@
       "B": "Abaddona",
       "N": "Abaddonem",
       "Ms": "Abaddonie",
-      "W": "Abaddonie",
-      "gender": "MALE"
+      "W": "Abaddonie"
     },
     "Elsa von Mueller": {
       "M": "Elsa von Mueller",
@@ -468,12 +808,13 @@
     },
     "Wicehrabia French": {
       "M": "Wicehrabia French",
-      "D": "Wicehrabii Frencha",
-      "C": "Wicehrabii Frenchowi",
-      "B": "Wicehrabię Frencha",
-      "N": "Wicehrabią Frenchem",
-      "Ms": "Wicehrabii Frenchu",
-      "W": "Wicehrabio Frenchu"
+      "D": "Wicehrabiego French",
+      "C": "Wicehrabiemu French",
+      "B": "Wicehrabiego French",
+      "N": "Wicehrabią French",
+      "Ms": "Wicehrabim French",
+      "W": "Wicehrabio French",
+      "gender": "MALE"
     },
     "Josef": {
       "M": "Josef",
@@ -513,16 +854,6 @@
       "W": "Książę Einhart",
       "gender": "MALE"
     },
-    "Równiny Rectan": {
-      "M": "Równiny Rectan",
-      "D": "Równiny Rectan",
-      "C": "Równiny Rectan",
-      "B": "Równiny Rectan",
-      "N": "Równiny Rectan",
-      "Ms": "Równiny Rectan",
-      "W": "Równiny Rectan",
-      "gender": "FEMALE"
-    },
     "Mother": {
       "M": "Mother",
       "D": "Mother",
@@ -554,23 +885,367 @@
       "gender": "FEMALE"
     },
     "Magical Pink": {
-      "M": "Magical Pink (Shizuka Hachikai)",
-      "D": "Magicala Pinka (Shizuki Hachikai)a",
-      "C": "Magicalowi Pinkowi (Shizuce Hachikai)owi",
-      "B": "Magicala Pinka (Shizukę Hachikai)a",
-      "N": "Magicalem Pinkiem (Shizuką Hachikai)em",
-      "Ms": "Magicalu Pinku (Shizuce Hachikai)ie",
-      "W": "Magicalu Pinku (Shizuko Hachikai)ie"
+      "M": "Magical Pink",
+      "D": "Magical Pink",
+      "C": "Magical Pink",
+      "B": "Magical Pink",
+      "N": "Magical Pink",
+      "Ms": "Magical Pink",
+      "W": "Magical Pink",
+      "gender": "FEMALE"
+    },
+    "Futari": {
+      "M": "Futari",
+      "D": "Futari",
+      "C": "Futari",
+      "B": "Futari",
+      "N": "Futari",
+      "Ms": "Futari",
+      "W": "Futari"
+    },
+    "Shizuka": {
+      "M": "Shizuka",
+      "D": "Shizuki",
+      "C": "Shizuce",
+      "B": "Shizukę",
+      "N": "Shizuką",
+      "Ms": "Shizuce",
+      "W": "Shizuko"
+    },
+    "Magical": {
+      "M": "Magical",
+      "D": "Magical",
+      "C": "Magical",
+      "B": "Magical",
+      "N": "Magical",
+      "Ms": "Magical",
+      "W": "Magical"
+    },
+    "Pink": {
+      "M": "Pink",
+      "D": "Pink",
+      "C": "Pink",
+      "B": "Pink",
+      "N": "Pink",
+      "Ms": "Pink",
+      "W": "Pink",
+      "gender": "FEMALE"
+    },
+    "Yoshikawa": {
+      "M": "Yoshikawa",
+      "D": "Yoshikawy",
+      "C": "Yoshikawie",
+      "B": "Yoshikawę",
+      "N": "Yoshikawą",
+      "Ms": "Yoshikawie",
+      "W": "Yoshikawo",
+      "gender": "MALE"
+    },
+    "Inukai": {
+      "M": "Inukai",
+      "D": "Inukai",
+      "C": "Inukai",
+      "B": "Inukai",
+      "N": "Inukai",
+      "Ms": "Inukai",
+      "W": "Inukai",
+      "gender": "MALE"
+    },
+    "Sąsiadka": {
+      "M": "Sąsiadka",
+      "D": "Sąsiadki",
+      "C": "Sąsiadce",
+      "B": "Sąsiadkę",
+      "N": "Sąsiadką",
+      "Ms": "Sąsiadce",
+      "W": "Sąsiadko",
+      "gender": "FEMALE"
+    },
+    "Hoshizaki": {
+      "M": "Hoshizaki",
+      "D": "Hoshizaki",
+      "C": "Hoshizaki",
+      "B": "Hoshizaki",
+      "N": "Hoshizaki",
+      "Ms": "Hoshizaki",
+      "W": "Hoshizaki"
+    },
+    "Pii": {
+      "M": "Pii",
+      "D": "Pii",
+      "C": "Pii",
+      "B": "Pii",
+      "N": "Pii",
+      "Ms": "Pii",
+      "W": "Pii",
+      "gender": "MALE"
+    },
+    "Red": {
+      "M": "Red",
+      "D": "Reda",
+      "C": "Redowi",
+      "B": "Reda",
+      "N": "Redem",
+      "Ms": "Redzie",
+      "W": "Redzie"
+    },
+    "Yellow": {
+      "M": "Yellow",
+      "D": "Yellow",
+      "C": "Yellow",
+      "B": "Yellow",
+      "N": "Yellow",
+      "Ms": "Yellow",
+      "W": "Yellow"
+    },
+    "Blue": {
+      "M": "Blue",
+      "D": "Blue",
+      "C": "Blue",
+      "B": "Blue",
+      "N": "Blue",
+      "Ms": "Blue",
+      "W": "Blue",
+      "gender": "FEMALE"
+    },
+    "Pilot": {
+      "M": "Pilot",
+      "D": "Pilota",
+      "C": "Pilotowi",
+      "B": "Pilota",
+      "N": "Pilotem",
+      "Ms": "Pilocie",
+      "W": "Pilocie"
+    },
+    "Ally Soldier A": {
+      "M": "Ally Soldier A",
+      "D": "Ally Soldiera A",
+      "C": "Ally Soldierowi A",
+      "B": "Ally Soldiera A",
+      "N": "Ally Soldierem A",
+      "Ms": "Ally Soldierze A",
+      "W": "Ally Soldierze A"
+    },
+    "Ally Soldier B": {
+      "M": "Ally Soldier B",
+      "D": "Ally Soldier B",
+      "C": "Ally Soldier B",
+      "B": "Ally Soldier B",
+      "N": "Ally Soldier B",
+      "Ms": "Ally Soldier B",
+      "W": "Ally Soldier B"
+    },
+    "American Soldier": {
+      "M": "American Soldier",
+      "D": "Americana Soldiera",
+      "C": "Americanowi Soldierowi",
+      "B": "Americana Soldiera",
+      "N": "Americanem Soldierem",
+      "Ms": "Americanie Soldierze",
+      "W": "Americanie Soldierze"
+    },
+    "Müller": {
+      "M": "Müller",
+      "D": "Müllera",
+      "C": "Müllerowi",
+      "B": "Müllera",
+      "N": "Müllerem",
+      "Ms": "Müllerze",
+      "W": "Müllerze",
+      "gender": "MALE"
+    },
+    "French": {
+      "M": "French",
+      "D": "Frencha",
+      "C": "Frenchowi",
+      "B": "Frencha",
+      "N": "Frenchem",
+      "Ms": "Frenchu",
+      "W": "Frenchu",
+      "gender": "MALE"
+    },
+    "Carpenter": {
+      "M": "Carpenter",
+      "D": "Carpentera",
+      "C": "Carpenterowi",
+      "B": "Carpentera",
+      "N": "Carpenterem",
+      "Ms": "Carpenterze",
+      "W": "Carpenterze"
+    },
+    "Muller": {
+      "M": "Muller",
+      "D": "Mullera",
+      "C": "Mullerowi",
+      "B": "Mullera",
+      "N": "Mullerem",
+      "Ms": "Mullerze",
+      "W": "Mullerze"
+    },
+    "Trio": {
+      "M": "Trio",
+      "D": "Trio",
+      "C": "Trio",
+      "B": "Trio",
+      "N": "Trio",
+      "Ms": "Trio",
+      "W": "Trio"
+    },
+    "Hostess": {
+      "M": "Hostess",
+      "D": "Hostessa",
+      "C": "Hostessowi",
+      "B": "Hostessa",
+      "N": "Hostessem",
+      "Ms": "Hostessie",
+      "W": "Hostessie"
+    },
+    "Mom": {
+      "M": "Mom",
+      "D": "Mom",
+      "C": "Mom",
+      "B": "Mom",
+      "N": "Mom",
+      "Ms": "Mom",
+      "W": "Mom",
+      "gender": "FEMALE"
+    },
+    "Himegami": {
+      "M": "Himegami",
+      "D": "Himegami",
+      "C": "Himegami",
+      "B": "Himegami",
+      "N": "Himegami",
+      "Ms": "Himegami",
+      "W": "Himegami",
+      "gender": "MALE"
+    },
+    "Eriel": {
+      "M": "Eriel",
+      "D": "Eriela",
+      "C": "Erielowi",
+      "B": "Eriela",
+      "N": "Erielem",
+      "Ms": "Erielu",
+      "W": "Erielu",
+      "gender": "MALE"
+    },
+    "Mary": {
+      "M": "Mary",
+      "D": "Mary",
+      "C": "Mary",
+      "B": "Mary",
+      "N": "Mary",
+      "Ms": "Mary",
+      "W": "Mary"
+    },
+    "40s Man": {
+      "M": "40s Man",
+      "D": "40s Man",
+      "C": "40s Man",
+      "B": "40s Man",
+      "N": "40s Man",
+      "Ms": "40s Man",
+      "W": "40s Man",
+      "gender": "MALE"
+    },
+    "30s Woman": {
+      "M": "30s Woman",
+      "D": "30s Woman",
+      "C": "30s Woman",
+      "B": "30s Woman",
+      "N": "30s Woman",
+      "Ms": "30s Woman",
+      "W": "30s Woman",
+      "gender": "FEMALE"
+    },
+    "70s Woman": {
+      "M": "70s Woman",
+      "D": "70s Woman",
+      "C": "70s Woman",
+      "B": "70s Woman",
+      "N": "70s Woman",
+      "Ms": "70s Woman",
+      "W": "70s Woman",
+      "gender": "FEMALE"
+    },
+    "50s Woman": {
+      "M": "50s Woman",
+      "D": "50s Woman",
+      "C": "50s Woman",
+      "B": "50s Woman",
+      "N": "50s Woman",
+      "Ms": "50s Woman",
+      "W": "50s Woman",
+      "gender": "FEMALE"
+    },
+    "Woman 50s": {
+      "M": "Woman 50s",
+      "D": "Woman 50s",
+      "C": "Woman 50s",
+      "B": "Woman 50s",
+      "N": "Woman 50s",
+      "Ms": "Woman 50s",
+      "W": "Woman 50s",
+      "gender": "FEMALE"
+    },
+    "Wife": {
+      "M": "Wife",
+      "D": "Wife",
+      "C": "Wife",
+      "B": "Wife",
+      "N": "Wife",
+      "Ms": "Wife",
+      "W": "Wife"
+    },
+    "Grandmother": {
+      "M": "Grandmother",
+      "D": "Grandmother",
+      "C": "Grandmother",
+      "B": "Grandmother",
+      "N": "Grandmother",
+      "Ms": "Grandmother",
+      "W": "Grandmother",
+      "gender": "FEMALE"
+    },
+    "Otonari": {
+      "M": "Otonari-san",
+      "D": "Otonari-san",
+      "C": "Otonari-san",
+      "B": "Otonari-san",
+      "N": "Otonari-san",
+      "Ms": "Otonari-san",
+      "W": "Otonari-san",
+      "gender": "FEMALE"
     }
   },
   "hypocorisms": {},
   "plot_anchors": {
     "Incydent z jaszczuroludem (Lizardman incident)": "Bezwzględnie utrzymać termin 'jaszczurolud' i spójność odniesień do bitwy, w której poległ przybysz z innego świata.",
     "Biuro ds. Zjawisk Nadprzyrodzonych (Cabinet Office Special Division / Naikaku)": "Utrzymać oficjalną nazwę rządowej agencji esperów oraz stopnie: Akutsu jako 'naczelnik' / 'szef' (Chief).",
-    "Przymierze z Kompanią Handlową Marca i Keplera": "Zachować kanoniczne nazwy gildii kupieckich: Kompania Marca (Marc Trading Company) i Kompania Keplera."
+    "Przymierze z Kompanią Handlową Marca i Keplera": "Zachować kanoniczne nazwy gildii kupieckich: Kompania Marca (Marc Trading Company) i Kompania Keplera.",
+    "Death game / Quarantine space / Disciples": "Zachować ścisłą zgodność z glosariuszem: gra na śmierć i życie, przestrzeń kwarantanny, apostołowie.",
+    "Java sparrow": "Konsekwentnie używać nazwy 'ryżowiec siwy'.",
+    "Unknown 04": "Zachować oznaczenie wojskowe 'Nieznany 04' dla krakena.",
+    "Death game": "Tłumaczyć konsekwentnie jako gra na śmierć i życie.",
+    "Maritime SDF": "Tłumaczyć konsekwentnie jako Morskie Siły Samoobrony.",
+    "Starsage": "Konsekwentnie używać tytułu 'Gwiezdny Mędrzec'.",
+    "Kingdom of Herz / Ohgen Empire": "Konsekwentnie używać nazw 'Królestwo Herz' oraz 'Cesarstwo Ohgen'.",
+    "Gwiezdny Mędrzec (Starsage)": "Zachować utrwalony termin 'Gwiezdny Mędrzec' w piosence Shizuki oraz odniesieniach.",
+    "Przestrzeń kwarantanny (Quarantine space) i gra na śmierć i życie (Death game)": "Stosować konsekwentnie utrwalone polskie nazewnictwo z glosariusza sezonu.",
+    "Apostołowie (Disciples)": "Termin 'Disciples' tłumaczyć wyłącznie jako 'apostołowie'.",
+    "Quarantine space": "Zachować konsekwentnie termin 'przestrzeń kwarantanny'.",
+    "P-Channel": "Zachować oryginalną nazwę kanału jako element maskowania istnienia krakena.",
+    "quarantine space / przestrzeń kwarantanny": "Konsekwentnie stosować utrwalony termin 'przestrzeń kwarantanny'.",
+    "Starsage / Gwiezdny Mędrzec": "W napisie ostrzegawczym o karmieniu ryżowców siwych mięsem zachować termin 'Gwiezdny Mędrzec'."
   },
   "episodes_translated": [
-    "[ASW] Sasaki to Pii-chan S2 - 01 [1080p HEVC][C00D1DD5]"
+    "[ASW] Sasaki to Pii-chan S2 - 01 [1080p HEVC][C00D1DD5]",
+    "[ASW] Sasaki to Pii-chan S2 - 08 [1080p HEVC][2C78C80E]",
+    "[ASW] Sasaki to Pii-chan S2 - 09 [1080p HEVC][0A99BE5B]",
+    "[ASW] Sasaki to Pii-chan S2 - 10 [1080p HEVC][0A675651]",
+    "[ASW] Sasaki to Pii-chan S2 - 11 [1080p HEVC][D321ACEF]",
+    "[ASW] Sasaki to Pii-chan S2 - 12 [1080p HEVC][67F169B2]"
   ],
   "batch_stats": {
     "[ASW] Sasaki to Pii-chan S2 - 01 [1080p HEVC][C00D1DD5]": {
@@ -578,6 +1253,36 @@
       "batches": 30,
       "avg_batch_size": 22.0,
       "cost_pln": 6.18
+    },
+    "[ASW] Sasaki to Pii-chan S2 - 08 [1080p HEVC][2C78C80E]": {
+      "dialogues": 326,
+      "batches": 6,
+      "avg_batch_size": 54.3,
+      "cost_pln": 3.85
+    },
+    "[ASW] Sasaki to Pii-chan S2 - 09 [1080p HEVC][0A99BE5B]": {
+      "dialogues": 309,
+      "batches": 6,
+      "avg_batch_size": 51.5,
+      "cost_pln": 3.71
+    },
+    "[ASW] Sasaki to Pii-chan S2 - 10 [1080p HEVC][0A675651]": {
+      "dialogues": 339,
+      "batches": 7,
+      "avg_batch_size": 48.4,
+      "cost_pln": 2.31
+    },
+    "[ASW] Sasaki to Pii-chan S2 - 11 [1080p HEVC][D321ACEF]": {
+      "dialogues": 308,
+      "batches": 6,
+      "avg_batch_size": 51.3,
+      "cost_pln": 3.24
+    },
+    "[ASW] Sasaki to Pii-chan S2 - 12 [1080p HEVC][67F169B2]": {
+      "dialogues": 347,
+      "batches": 7,
+      "avg_batch_size": 49.6,
+      "cost_pln": 1.94
     }
   },
   "entity_categories": {
@@ -587,8 +1292,6 @@
     "Futari Shizuka": "ANTHROPONYM",
     "Hrabia Müller": "ANTHROPONYM",
     "Abaddon": "ANTHROPONYM",
-    "Hoshizaki-san": "ANTHROPONYM",
-    "Otonari-san": "ANTHROPONYM",
     "Elsa von Mueller": "ANTHROPONYM",
     "Shura": "ANTHROPONYM",
     "Marc": "ANTHROPONYM",
@@ -599,25 +1302,83 @@
     "Maximilian": "ANTHROPONYM",
     "Książę Adonis": "ANTHROPONYM",
     "Książę Einhart": "ANTHROPONYM",
-    "Równiny Rectan": "ANTHROPONYM",
-    "Herz": "ANTHROPONYM",
     "Mother": "ANTHROPONYM",
     "Boyfriend": "ANTHROPONYM",
     "Masayuki": "ANTHROPONYM",
-    "Pii-chan": "ANTHROPONYM",
     "Magical Pink": "ANTHROPONYM",
+    "Pii": "ANTHROPONYM",
+    "Pink": "ANTHROPONYM",
+    "Shizuka": "ANTHROPONYM",
+    "Yoshikawa": "ANTHROPONYM",
+    "Inukai": "ANTHROPONYM",
+    "Sąsiadka": "ANTHROPONYM",
+    "Hoshizaki": "ANTHROPONYM",
+    "Red": "ANTHROPONYM",
+    "Yellow": "ANTHROPONYM",
+    "Blue": "ANTHROPONYM",
+    "Pilot": "ANTHROPONYM",
+    "Ally Soldier A": "ANTHROPONYM",
+    "Ally Soldier B": "ANTHROPONYM",
+    "American Soldier": "ANTHROPONYM",
+    "Müller": "ANTHROPONYM",
+    "French": "ANTHROPONYM",
+    "Carpenter": "ANTHROPONYM",
+    "Trio": "ANTHROPONYM",
+    "Hostess": "ANTHROPONYM",
+    "Mom": "ANTHROPONYM",
+    "Himegami": "ANTHROPONYM",
+    "Eriel": "ANTHROPONYM",
+    "Mary": "ANTHROPONYM",
+    "Otonari": "ANTHROPONYM",
+    "Principal": "ANTHROPONYM",
+    "Officer": "ANTHROPONYM",
+    "Announcer": "ANTHROPONYM",
+    "Herz": "TOPONYM",
+    "Ohgen": "TOPONYM",
     "Cabinet Office Special Division": "TOPONYM",
-    "Starsage": "TOPONYM",
-    "Quarantine space": "TOPONYM",
-    "Death game": "TOPONYM",
     "Disciples": "TOPONYM",
     "Rectan Plains": "TOPONYM",
     "Kingdom of Herz": "TOPONYM",
     "Ohgen Empire": "TOPONYM",
-    "Java sparrow": "TOPONYM",
+    "Kuroshio Current": "TOPONYM",
+    "JSDF": "CHREMATONYM",
+    "Ginsen Hot Spring": "CHREMATONYM",
     "Incydent z jaszczuroludem (Lizardman incident)": "TOPONYM",
     "Biuro ds. Zjawisk Nadprzyrodzonych (Cabinet Office Special Division / Naikaku)": "TOPONYM",
-    "Przymierze z Kompanią Handlową Marca i Keplera": "TOPONYM"
+    "Przymierze z Kompanią Handlową Marca i Keplera": "TOPONYM",
+    "Death game / Quarantine space / Disciples": "TOPONYM",
+    "Java sparrow": "TOPONYM",
+    "Unknown 04": "TOPONYM",
+    "Death game": "TOPONYM",
+    "Maritime SDF": "TOPONYM",
+    "Starsage": "TOPONYM",
+    "Kingdom of Herz / Ohgen Empire": "TOPONYM",
+    "Gwiezdny Mędrzec (Starsage)": "TOPONYM",
+    "Przestrzeń kwarantanny (Quarantine space) i gra na śmierć i życie (Death game)": "TOPONYM",
+    "Apostołowie (Disciples)": "TOPONYM",
+    "Quarantine space": "TOPONYM",
+    "P-Channel": "CHREMATONYM",
+    "quarantine space / przestrzeń kwarantanny": "CHREMATONYM",
+    "Starsage / Gwiezdny Mędrzec": "CHREMATONYM"
   },
-  "fansub_canon": {}
+  "institutional_toponyms": [
+    "Herz",
+    "Ohgen"
+  ],
+  "fansub_canon": {},
+  "continuity_bridge_alerts": {
+    "P-Channel": "Zachować oryginalną nazwę kanału jako element maskowania istnienia krakena.",
+    "quarantine space / przestrzeń kwarantanny": "Konsekwentnie stosować utrwalony termin 'przestrzeń kwarantanny'.",
+    "Starsage / Gwiezdny Mędrzec": "W napisie ostrzegawczym o karmieniu ryżowców siwych mięsem zachować termin 'Gwiezdny Mędrzec'."
+  },
+  "recurring_signs": {
+    "kraken strategic documents confidential": "Dokumenty strategiczne: Kraken\\NPoufne",
+    "ginsen hot spring": "Gorące źródła Ginsen",
+    "bath": "Łaźnia",
+    "*do not feed meat to java sparrows that aren't reincarnations of starsages!": "*Nie karmić mięsem ryżowców siwych,\\Nktóre nie są reinkarnacją Gwiezdnego\\NMędrca!",
+    "p-channel": "P-Channel",
+    "trending (lower) idol n/k's love affair the sdf large amounts of unexploded ordnance": "Trendy (niżej)\\NRomans idolki N/K\\NSiły Samoobrony\\NDuża liczba niewybuchów",
+    "akutsu": "Akutsu",
+    "incoming call": "Połączenie przychodzące"
+  }
 }

@@ -610,27 +610,29 @@
       "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "Dworzanin"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "Doradca Suwy": {
       "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "Doradca",
         "Doradca Suwy",
         "Suwy"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "Go-Daigo": {
       "description": "mężczyzna (postać)",

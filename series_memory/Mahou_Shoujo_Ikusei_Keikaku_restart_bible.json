@@ -1,73 +1,479 @@
 {
-  "anime_title": "Mahou_Shoujo_Ikusei_Keikaku_restart",
+  "anime_title": "Mahou Shoujo Ikusei Keikaku Restart",
   "characters": {
     "Pechka": {
-      "description": "kobieta (Licealistka, początkująca czarodziejka potrafiąca przygotowywać pyszne jedzenie)",
+      "name": "Pechka",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Pechka"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Ninomiya": {
-      "description": "mężczyzna (postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Ninomiya"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Nokkochan": {
-      "description": "MĘŻCZYZNA (zweryfikowano przez EpisodeQualityGate)",
-      "source": "quality_gate",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
+      "name": "Nokkochan",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Nokkochan"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Magical Daisy": {
-      "description": "MĘŻCZYZNA (zweryfikowano przez EpisodeQualityGate)",
-      "source": "quality_gate",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Daisy",
         "Magical",
         "Magical Daisy"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Kanoe Hitokouji": {
-      "description": "MĘŻCZYZNA (wyodrębniono z relacji serii)",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
+      "name": "Kanoe Hitokouji",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Hitokouji",
         "Kanoe",
         "Kanoe Hitokouji"
       ],
+      "description": "Główny bohater (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Mamori Totoyama": {
+      "name": "Mamori Totoyama",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Mamori",
+        "Mamori Totoyama",
+        "Totoyama"
+      ],
+      "description": "Główny bohater (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Koyuki Himekawa": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Himekawa",
+        "Koyuki",
+        "Koyuki Himekawa"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Noriko Nonohara": {
+      "name": "Noriko Nonohara",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Nonohara",
+        "Noriko",
+        "Noriko Nonohara"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Karin Sonoda": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Karin",
+        "Karin Sonoda",
+        "Sonoda"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Chika Tatehara": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Chika",
+        "Chika Tatehara",
+        "Tatehara"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Nene Ono": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Nene",
+        "Nene Ono",
+        "Ono"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Anna Sarizae": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Anna",
+        "Anna Sarizae",
+        "Sarizae"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Shinobu Hioka": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Hioka",
+        "Shinobu",
+        "Shinobu Hioka"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Kiku Yakumo": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Kiku",
+        "Kiku Yakumo",
+        "Yakumo"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Lapis Lazuline": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Lapis",
+        "Lapis Lazuline",
+        "Lazuline"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Keek": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Keek"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Fal": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Fal"
+      ],
+      "description": "Postać (unknown); KOBIETA (f0_audio)",
+      "entity_category": "ANTHROPONYM",
+      "name": "Fal",
+      "gender_source": "f0_audio"
+    },
+    "Konomi Mita": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Konomi",
+        "Konomi Mita",
+        "Mita"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Cherna Mouse": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Cherna",
+        "Cherna Mouse",
+        "Mouse"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Akane Fuwa": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Akane",
+        "Akane Fuwa",
+        "Fuwa"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Snow White": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Snow",
+        "Snow White"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Rionetta": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Rionetta"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Himari Tanahashi": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Himari",
+        "Himari Tanahashi",
+        "Tanahashi"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Mashiro Kuji": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Kuji",
+        "Mashiro",
+        "Mashiro Kuji"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Rio Kujou": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Kujou",
+        "Rio",
+        "Rio Kujou"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Detec Bell": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Bell",
+        "Detec",
+        "Detec Bell"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Pfle": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Pfle"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Czarodziejki": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Czarodziejki"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ragi Zwe Nento": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Nento",
+        "Ragi",
+        "Ragi Zwe Nento",
+        "Zwe"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Czarodziejka": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Czarodziejka"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Nako": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Nako"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Cranberry": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Cranberry"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Clantail": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Clantail"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Melville": {
+      "name": "Melville",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Melville"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Demon King's Castle": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Castle",
+        "Demon King's Castle",
+        "King's"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Shadow Gale": {
       "description": "KOBIETA (wyodrębniono z relacji serii)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
@@ -75,227 +481,45 @@
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Mamori",
-        "Mamori Totoyama",
-        "Totoyama"
+        "Gale",
+        "Shadow Gale"
       ],
       "entity_category": "ANTHROPONYM"
     },
-    "Koyuki Himekawa": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
+    "Lazuline": {
+      "name": "Lazuline",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "aliases": [
-        "Himekawa",
-        "Koyuki",
-        "Koyuki Himekawa"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Noriko Nonohara": {
-      "description": "postać (Postać drugoplanowa)",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
-      "has_verified_gender": false,
-      "aliases": [
-        "Nonohara",
-        "Noriko",
-        "Noriko Nonohara"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Karin Sonoda": {
-      "description": "postać (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
       "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
       "aliases": [
-        "Karin",
-        "Karin Sonoda",
-        "Sonoda"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Chika Tatehara": {
-      "description": "postać (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Chika",
-        "Chika Tatehara",
-        "Tatehara"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Nene Ono": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Nene",
-        "Nene Ono",
-        "Ono"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Anna Sarizae": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Anna",
-        "Anna Sarizae",
-        "Sarizae"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Shinobu Hioka": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Hioka",
-        "Shinobu",
-        "Shinobu Hioka"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Kiku Yakumo": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Kiku",
-        "Kiku Yakumo",
-        "Yakumo"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Lapis Lazuline": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Lapis",
-        "Lapis Lazuline",
         "Lazuline"
       ],
+      "description": "Postać (female)",
       "entity_category": "ANTHROPONYM"
     },
-    "Keek": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
+    "Zwe": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "description": "mężczyzna (postać)",
       "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Keek"
+        "Zwe"
       ],
       "entity_category": "ANTHROPONYM"
     },
-    "Fal": {
-      "description": "postać (Postać drugoplanowa); KOBIETA (zweryfikowano z audio seiyū Whisper)",
+    "Ripple": {
+      "description": "Rola niezweryfikowana (wyodrębniono z relacji serii)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Fal"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Konomi Mita": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Konomi",
-        "Konomi Mita",
-        "Mita"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Cherna Mouse": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Cherna",
-        "Cherna Mouse",
-        "Mouse"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Akane Fuwa": {
-      "description": "kobieta / dziewczyna (Postać drugoplanowa)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Akane",
-        "Akane Fuwa",
-        "Fuwa"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Snow White": {
-      "description": "kobieta (Weteranka poprzedniego projektu wychowania czarodziejek, bezwzględna pogromczyni zła)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Snow",
-        "Snow White",
-        "White"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Rionetta": {
-      "description": "kobieta (postać)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
-      "aliases": [
-        "Rionetta"
+        "Ripple"
       ],
       "entity_category": "ANTHROPONYM"
     }
@@ -304,17 +528,60 @@
     "Land of Magic": "Kraina Magii",
     "Magical Candies": "Magiczne Cukierki",
     "Magical Girl Raising Project": "Projekt Wychowania Czarodziejek",
-    "Tutorial Mode": "Tryb samouczka"
+    "Tutorial Mode": "Tryb samouczka",
+    "Starting Position Changer": "Zmieniacz Pozycji Startowej",
+    "Dragon Shield": "Tarcza Smoka",
+    "Demon King's Castle": "Zamek Króla Demonów",
+    "Demon King's Room": "Sala Króla Demonów",
+    "Conqueror Item": "Przedmiot Zdobywcy",
+    "Memory Restorer": "Przywracacz Pamięci",
+    "Magical Phone": "Magiczny Telefon",
+    "Bow of the Evil God": "Łuk Złego Boga",
+    "Miracle Coin": "Cudowna Moneta",
+    "Travel Ticket": "Bilet Podróży",
+    "City Area": "Strefa Miejska",
+    "Wasteland Area": "Strefa Pustkowi",
+    "Earth Talisman": "Talizman Ziemi",
+    "Super Thermometer": "Super Termometr",
+    "Demon King": "Król Demonów"
   },
   "relationships": {
     "Pechka -> Ninomiya": "Zwrot: 'Ninomiya / po nazwisku' (uczennica -> szkolna miłość) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
-    "Nokkochan -> Magical Daisy": "Zwrot: 'Magical Daisy / po imieniu z podziwem' (młoda fanka -> starsza idolka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Kanoe Hitokouji -> Mamori Totoyama": "Zwrot: 'Mamori' (liderka / arystokratka -> zaufana służąca) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]"
+    "Nokkochan -> Magical Daisy": "Zwrot: 'Magical Daisy / po imieniu z podziwem' (młoda fanka -> starsza idolka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Kanoe Hitokouji -> Mamori Totoyama": "Zwrot: 'Mamori' (Przełożona i zaufana towarzyszka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna\\NOCHRONA PRZESKOKÓW SCEN (Filar CLXV): w rozmowach na osobności po przejściu eliminacja opóźnionego 'Jasne, o co chodzi?' -> otwarcie dialogu: 'Więc o co chodzi?']",
+    "Lapis Lazuline -> Detec Bell": "Zwrot: 'Belcia' (Bliska znajomość / przyjaźń) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Detec Bell -> Lapis Lazuline": "Zwrot: 'Lapis Lazuline / Lazuline' (Partnerki w drużynie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Keek -> Fal": "Zwrot: 'Fal' (Nadrzędna (twórczyni wobec asystentki)) [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Pechka -> Rionetta": "Zwrot: 'Rionetta / Rionetto' (Współuczestniczki gry, dystans z powodu charakteru Rionetty) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Czarodziejki -> Fal": "Zwrot: 'Fal' (Gracze wobec przewodnika gry) [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Ragi Zwe Nento -> Czarodziejka": "Zwrot: 'ty (pogardliwie)' (Przełożony / wysoki urzędnik wobec niższej rangą petentki) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Mamori Totoyama -> Kanoe Hitokouji": "Zwrot: 'Pani' (Lojalna ochroniarka i przełożona) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Clantail -> Pechka": "Zwrot: 'Pechka' (Sojuszniczki w grze) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Melville -> Rionetta": "Zwrot: 'Rionetta' (Wspólniczki na mocy umowy) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Shadow Gale -> Pfle": "Zwrot: 'Panienko' (Lojalna podwładna wobec swojej pani) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Pfle -> Shadow Gale": "Zwrot: 'Bezpośrednio (ty)' (Pani wobec podwładnej) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Lazuline -> Melville": "Zwrot: 'Mel-cchi' (Dawne towarzyszki, obecnie śmiertelne wrogowie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Snow White -> Keek": "Zwrot: 'ty' (Wrogowie / śledcza i przestępczyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Snow White -> Ripple": "Zwrot: 'Ripple' (Bliskie sojuszniczki) [reżim: POUFNY]"
   },
   "relations": {
     "Pechka -> Ninomiya": "Zwrot: 'Ninomiya / po nazwisku' (uczennica -> szkolna miłość) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
-    "Nokkochan -> Magical Daisy": "Zwrot: 'Magical Daisy / po imieniu z podziwem' (młoda fanka -> starsza idolka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Kanoe Hitokouji -> Mamori Totoyama": "Zwrot: 'Mamori' (liderka / arystokratka -> zaufana służąca) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]"
+    "Nokkochan -> Magical Daisy": "Zwrot: 'Magical Daisy / po imieniu z podziwem' (młoda fanka -> starsza idolka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Kanoe Hitokouji -> Mamori Totoyama": "Zwrot: 'Mamori' (Przełożona i zaufana towarzyszka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna\\NOCHRONA PRZESKOKÓW SCEN (Filar CLXV): w rozmowach na osobności po przejściu eliminacja opóźnionego 'Jasne, o co chodzi?' -> otwarcie dialogu: 'Więc o co chodzi?']",
+    "Lapis Lazuline -> Detec Bell": "Zwrot: 'Belcia' (Bliska znajomość / przyjaźń) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
+    "Detec Bell -> Lapis Lazuline": "Zwrot: 'Lapis Lazuline / Lazuline' (Partnerki w drużynie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Keek -> Fal": "Zwrot: 'Fal' (Nadrzędna (twórczyni wobec asystentki))",
+    "Pechka -> Rionetta": "Zwrot: 'Rionetta / Rionetto' (Współuczestniczki gry, dystans z powodu charakteru Rionetty) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Czarodziejki -> Fal": "Zwrot: 'Fal' (Gracze wobec przewodnika gry)",
+    "Ragi Zwe Nento -> Czarodziejka": "Zwrot: 'ty (pogardliwie)' (Przełożony / wysoki urzędnik wobec niższej rangą petentki) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Mamori Totoyama -> Kanoe Hitokouji": "Zwrot: 'Pani' (Lojalna ochroniarka i przełożona) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Clantail -> Pechka": "Zwrot: 'Pechka' (Sojuszniczki w grze) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Melville -> Rionetta": "Zwrot: 'Rionetta' (Wspólniczki na mocy umowy) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Shadow Gale -> Pfle": "Zwrot: 'Panienko' (Lojalna podwładna wobec swojej pani) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Pfle -> Shadow Gale": "Zwrot: 'Bezpośrednio (ty)' (Pani wobec podwładnej) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Lazuline -> Melville": "Zwrot: 'Mel-cchi' (Dawne towarzyszki, obecnie śmiertelne wrogowie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Snow White -> Keek": "Zwrot: 'ty' (Wrogowie / śledcza i przestępczyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Snow White -> Ripple": "Zwrot: 'Ripple' (Bliskie sojuszniczki) [reżim: POUFNY]"
   },
   "declensions": {
     "Pechka": {
@@ -324,8 +591,7 @@
       "B": "Pechkę",
       "N": "Pechką",
       "Ms": "Pechce",
-      "W": "Pechko",
-      "gender": "FEMALE"
+      "W": "Pechko"
     },
     "Ninomiya": {
       "M": "Ninomiya",
@@ -334,28 +600,26 @@
       "B": "Ninomiyę",
       "N": "Ninomiyą",
       "Ms": "Ninomiyi",
-      "W": "Ninomiyo",
-      "gender": "MALE"
+      "W": "Ninomiyo"
     },
     "Nokkochan": {
       "M": "Nokkochan",
-      "D": "Nokkochana",
-      "C": "Nokkochanowi",
-      "B": "Nokkochana",
-      "N": "Nokkochanem",
-      "Ms": "Nokkochanie",
-      "W": "Nokkochanie",
-      "gender": "MALE"
+      "D": "Nokkochan",
+      "C": "Nokkochan",
+      "B": "Nokkochan",
+      "N": "Nokkochan",
+      "Ms": "Nokkochan",
+      "W": "Nokkochan",
+      "gender": "FEMALE"
     },
     "Magical Daisy": {
       "M": "Magical Daisy",
-      "D": "Magicala Daisy",
-      "C": "Magicalowi Daisy",
-      "B": "Magicala Daisy",
-      "N": "Magicalem Daisy",
-      "Ms": "Magicalu Daisy",
-      "W": "Magicalu Daisy",
-      "gender": "MALE"
+      "D": "Magical Daisy",
+      "C": "Magical Daisy",
+      "B": "Magical Daisy",
+      "N": "Magical Daisy",
+      "Ms": "Magical Daisy",
+      "W": "Magical Daisy"
     },
     "Kanoe Hitokouji": {
       "M": "Kanoe Hitokouji",
@@ -364,8 +628,7 @@
       "B": "Kanoe Hitokouji",
       "N": "Kanoe Hitokouji",
       "Ms": "Kanoe Hitokouji",
-      "W": "Kanoe Hitokouji",
-      "gender": "MALE"
+      "W": "Kanoe Hitokouji"
     },
     "Mamori Totoyama": {
       "M": "Mamori Totoyama",
@@ -374,8 +637,7 @@
       "B": "Mamori Totoyamę",
       "N": "Mamori Totoyamą",
       "Ms": "Mamori Totoyamie",
-      "W": "Mamori Totoyamo",
-      "gender": "FEMALE"
+      "W": "Mamori Totoyamo"
     },
     "Koyuki Himekawa": {
       "M": "Koyuki Himekawa",
@@ -394,7 +656,8 @@
       "B": "Noriko Nonoharę",
       "N": "Noriko Nonoharą",
       "Ms": "Noriko Nonoharze",
-      "W": "Noriko Nonoharo"
+      "W": "Noriko Nonoharo",
+      "gender": "FEMALE"
     },
     "Karin Sonoda": {
       "M": "Karin Sonoda",
@@ -408,12 +671,12 @@
     },
     "Chika Tatehara": {
       "M": "Chika Tatehara",
-      "D": "Chiki Tatehary",
-      "C": "Chice Tateharze",
-      "B": "Chikę Tateharę",
-      "N": "Chiką Tateharą",
-      "Ms": "Chice Tateharze",
-      "W": "Chiko Tateharo",
+      "D": "Chika Tatehary",
+      "C": "Chika Tateharze",
+      "B": "Chika Tateharę",
+      "N": "Chika Tateharą",
+      "Ms": "Chika Tateharze",
+      "W": "Chika Tateharo",
       "gender": "FEMALE"
     },
     "Nene Ono": {
@@ -463,8 +726,7 @@
       "B": "Lapis Lazuline",
       "N": "Lapis Lazuline",
       "Ms": "Lapis Lazuline",
-      "W": "Lapis Lazuline",
-      "gender": "FEMALE"
+      "W": "Lapis Lazuline"
     },
     "Keek": {
       "M": "Keek",
@@ -473,8 +735,7 @@
       "B": "Keek",
       "N": "Keek",
       "Ms": "Keek",
-      "W": "Keek",
-      "gender": "FEMALE"
+      "W": "Keek"
     },
     "Fal": {
       "M": "Fal",
@@ -488,22 +749,12 @@
     },
     "Konomi Mita": {
       "M": "Konomi Mita",
-      "D": "Konomi Mitej",
-      "C": "Konomi Mitej",
-      "B": "Konomi Mitą",
+      "D": "Konomi Mity",
+      "C": "Konomi Micie",
+      "B": "Konomi Mitę",
       "N": "Konomi Mitą",
-      "Ms": "Konomi Mitej",
-      "W": "Konomi Mita",
-      "gender": "FEMALE"
-    },
-    "Cherna Mouse": {
-      "M": "Cherna Mouse",
-      "D": "Chernej Mouse",
-      "C": "Chernej Mouse",
-      "B": "Cherną Mouse",
-      "N": "Cherną Mouse",
-      "Ms": "Chernej Mouse",
-      "W": "Cherna Mouse",
+      "Ms": "Konomi Micie",
+      "W": "Konomi Mito",
       "gender": "FEMALE"
     },
     "Akane Fuwa": {
@@ -533,17 +784,313 @@
       "B": "Rionettę",
       "N": "Rionettą",
       "Ms": "Rionetcie",
-      "W": "Rionetto",
+      "W": "Rionetto"
+    },
+    "Daisy": {
+      "M": "Daisy",
+      "D": "Daisy",
+      "C": "Daisy",
+      "B": "Daisy",
+      "N": "Daisy",
+      "Ms": "Daisy",
+      "W": "Daisy"
+    },
+    "Magical": {
+      "M": "Magical",
+      "D": "Magical",
+      "C": "Magical",
+      "B": "Magical",
+      "N": "Magical",
+      "Ms": "Magical",
+      "W": "Magical"
+    },
+    "Totoyama": {
+      "M": "Totoyama",
+      "D": "Totoyamy",
+      "C": "Totoyamie",
+      "B": "Totoyamę",
+      "N": "Totoyamą",
+      "Ms": "Totoyamie",
+      "W": "Totoyamo"
+    },
+    "Detec Bell": {
+      "M": "Detec Bell",
+      "D": "Detec Bell",
+      "C": "Detec Bell",
+      "B": "Detec Bell",
+      "N": "Detec Bell",
+      "Ms": "Detec Bell",
+      "W": "Detec Bell"
+    },
+    "Pfle": {
+      "M": "Pfle",
+      "D": "Pfle",
+      "C": "Pfle",
+      "B": "Pfle",
+      "N": "Pfle",
+      "Ms": "Pfle",
+      "W": "Pfle"
+    },
+    "Himari Tanahashi": {
+      "M": "Himari Tanahashi",
+      "D": "Himari Tanahashi",
+      "C": "Himari Tanahashi",
+      "B": "Himari Tanahashi",
+      "N": "Himari Tanahashi",
+      "Ms": "Himari Tanahashi",
+      "W": "Himari Tanahashi",
       "gender": "FEMALE"
+    },
+    "Mashiro Kuji": {
+      "M": "Mashiro Kuji",
+      "D": "Mashiro Kuji",
+      "C": "Mashiro Kuji",
+      "B": "Mashiro Kuji",
+      "N": "Mashiro Kuji",
+      "Ms": "Mashiro Kuji",
+      "W": "Mashiro Kuji",
+      "gender": "FEMALE"
+    },
+    "Rio Kujou": {
+      "M": "Rio Kujou",
+      "D": "Rio Kujou",
+      "C": "Rio Kujou",
+      "B": "Rio Kujou",
+      "N": "Rio Kujou",
+      "Ms": "Rio Kujou",
+      "W": "Rio Kujou",
+      "gender": "FEMALE"
+    },
+    "Lapis": {
+      "M": "Lapis",
+      "D": "Lapis",
+      "C": "Lapis",
+      "B": "Lapis",
+      "N": "Lapis",
+      "Ms": "Lapis",
+      "W": "Lapis"
+    },
+    "Lazuline": {
+      "M": "Lazuline",
+      "D": "Lazuline",
+      "C": "Lazuline",
+      "B": "Lazuline",
+      "N": "Lazuline",
+      "Ms": "Lazuline",
+      "W": "Lazuline"
+    },
+    "Bell": {
+      "M": "Bell",
+      "D": "Bell",
+      "C": "Bell",
+      "B": "Bell",
+      "N": "Bell",
+      "Ms": "Bell",
+      "W": "Bell"
+    },
+    "Detec": {
+      "M": "Detec",
+      "D": "Detec",
+      "C": "Detec",
+      "B": "Detec",
+      "N": "Detec",
+      "Ms": "Detec",
+      "W": "Detec"
+    },
+    "Czarodziejki": {
+      "M": "Czarodziejki",
+      "D": "Czarodziejki",
+      "C": "Czarodziejki",
+      "B": "Czarodziejki",
+      "N": "Czarodziejki",
+      "Ms": "Czarodziejki",
+      "W": "Czarodziejki",
+      "gender": "FEMALE"
+    },
+    "Ragi Zwe Nento": {
+      "M": "Ragi Zwe Nento",
+      "D": "Ragi Zwe'a Nento",
+      "C": "Ragi Zwe'owi Nento",
+      "B": "Ragi Zwe'a Nento",
+      "N": "Ragi Zwe'em Nento",
+      "Ms": "Ragi Zwe'u Nento",
+      "W": "Ragi Zwe Nento",
+      "gender": "MALE"
+    },
+    "Czarodziejka": {
+      "M": "Czarodziejka",
+      "D": "Czarodziejki",
+      "C": "Czarodziejce",
+      "B": "Czarodziejkę",
+      "N": "Czarodziejką",
+      "Ms": "Czarodziejce",
+      "W": "Czarodziejko"
+    },
+    "Nako": {
+      "M": "Nako",
+      "D": "Nako",
+      "C": "Nako",
+      "B": "Nako",
+      "N": "Nako",
+      "Ms": "Nako",
+      "W": "Nako",
+      "gender": "FEMALE"
+    },
+    "Cranberry": {
+      "M": "Cranberry",
+      "D": "Cranberry",
+      "C": "Cranberry",
+      "B": "Cranberry",
+      "N": "Cranberry",
+      "Ms": "Cranberry",
+      "W": "Cranberry",
+      "gender": "FEMALE"
+    },
+    "Nento": {
+      "M": "Nento",
+      "D": "Nento",
+      "C": "Nento",
+      "B": "Nento",
+      "N": "Nento",
+      "Ms": "Nento",
+      "W": "Nento"
+    },
+    "Ragi": {
+      "M": "Ragi",
+      "D": "Ragi",
+      "C": "Ragi",
+      "B": "Ragi",
+      "N": "Ragi",
+      "Ms": "Ragi",
+      "W": "Ragi"
+    },
+    "Zwe": {
+      "M": "Zwe",
+      "D": "Zwe'a",
+      "C": "Zwe'owi",
+      "B": "Zwe'a",
+      "N": "Zwe'em",
+      "Ms": "Zwe'u",
+      "W": "Zwe",
+      "gender": "MALE"
+    },
+    "Clantail": {
+      "M": "Clantail",
+      "D": "Clantail",
+      "C": "Clantail",
+      "B": "Clantail",
+      "N": "Clantail",
+      "Ms": "Clantail",
+      "W": "Clantail",
+      "gender": "FEMALE"
+    },
+    "Melville": {
+      "M": "Melville",
+      "D": "Melville",
+      "C": "Melville",
+      "B": "Melville",
+      "N": "Melville",
+      "Ms": "Melville",
+      "W": "Melville"
+    },
+    "Hitokouji": {
+      "M": "Hitokouji",
+      "D": "Hitokouji",
+      "C": "Hitokouji",
+      "B": "Hitokouji",
+      "N": "Hitokouji",
+      "Ms": "Hitokouji",
+      "W": "Hitokouji"
+    },
+    "Kanoe": {
+      "M": "Kanoe",
+      "D": "Kanoe",
+      "C": "Kanoe",
+      "B": "Kanoe",
+      "N": "Kanoe",
+      "Ms": "Kanoe",
+      "W": "Kanoe"
+    },
+    "Mamori": {
+      "M": "Mamori",
+      "D": "Mamori",
+      "C": "Mamori",
+      "B": "Mamori",
+      "N": "Mamori",
+      "Ms": "Mamori",
+      "W": "Mamori"
+    },
+    "Gale": {
+      "M": "Gale",
+      "D": "Gale",
+      "C": "Gale",
+      "B": "Gale",
+      "N": "Gale",
+      "Ms": "Gale",
+      "W": "Gale"
+    },
+    "Ripple": {
+      "M": "Ripple",
+      "D": "Ripple",
+      "C": "Ripple",
+      "B": "Ripple",
+      "N": "Ripple",
+      "Ms": "Ripple",
+      "W": "Ripple",
+      "gender": "FEMALE"
+    },
+    "Nonohara": {
+      "M": "Nonohara",
+      "D": "Nonohary",
+      "C": "Nonoharze",
+      "B": "Nonoharę",
+      "N": "Nonoharą",
+      "Ms": "Nonoharze",
+      "W": "Nonoharo"
+    },
+    "Noriko": {
+      "M": "Noriko",
+      "D": "Noriko",
+      "C": "Noriko",
+      "B": "Noriko",
+      "N": "Noriko",
+      "Ms": "Noriko",
+      "W": "Noriko"
+    },
+    "Snow": {
+      "M": "Snow",
+      "D": "Snow",
+      "C": "Snow",
+      "B": "Snow",
+      "N": "Snow",
+      "Ms": "Snow",
+      "W": "Snow"
     }
   },
   "hypocorisms": {},
   "plot_anchors": {
     "Magical Candies": "Bezwzględnie zachować kanoniczną nazwę „Magiczne Cukierki” jako walutę i wskaźnik przeżycia w grze.",
-    "Snow White / Biały Płatek Śniegu": "Utrzymać imię „Snow White” w oryginalnej transkrypcji z polskiego fandomu/wydania jako miano Czarodziejki Łowczyni."
+    "Snow White / Biały Płatek Śniegu": "Utrzymać imię „Snow White” w oryginalnej transkrypcji z polskiego fandomu/wydania jako miano Czarodziejki Łowczyni.",
+    "Land of Magic / Magical Candies": "Bezwzględnie stosować utrwalone polskie odpowiedniki: Kraina Magii oraz Magiczne Cukierki.",
+    "Masked Wonder": "Wzmianka o zdradzie Masked Wonder wymaga spójnego nawiązania do wcześniejszych wydarzeń w serii.",
+    "Kraina Magii": "Używać wyłącznie nazwy 'Kraina Magii' (Land of Magic).",
+    "Projekt Wychowania Czarodziejek": "Używać wyłącznie nazwy 'Projekt Wychowania Czarodziejek' (Magical Girl Raising Project).",
+    "Zamek Króla Demonów": "Używać wyłącznie nazwy 'Zamek Króla Demonów' (Demon King's Castle).",
+    "Memory Restorer": "Zachować kanoniczną nazwę 'Przywracacz Pamięci'.",
+    "Land of Magic": "Stosować wyłącznie kanoniczną nazwę: Kraina Magii.",
+    "Demon King's Castle": "Zachować kanoniczną nazwę 'Zamek Króla Demonów'.",
+    "Miracle Coin": "Użyć ustalonego tłumaczenia: Cudowna Moneta.",
+    "Cranberry's trial": "Nawiązanie do egzaminu przeprowadzonego przez Cranberry w pierwszej serii.",
+    "Super Thermometer": "Stosować wyłącznie kanoniczną nazwę: Super Termometr.",
+    "Pythie Frederica / Forest Musician Cranberry": "Zachować spójność przydomka Cranberry (Leśna Muzykantka) i imienia Pythie Frederica."
   },
   "episodes_translated": [
-    "Magical.Girl.Raising.Project.Restart.S01E01.1080p.UNEXT.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub"
+    "Magical.Girl.Raising.Project.Restart.S01E01.1080p.UNEXT.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub",
+    "Magical.Girl.Raising.Project.Restart.S01E08.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub",
+    "Magical.Girl.Raising.Project.Restart.S01E09.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub",
+    "Mahou Shoujo Ikusei Keikaku Restart.S01E10.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub",
+    "Mahou Shoujo Ikusei Keikaku Restart.S01E11.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub",
+    "Mahou Shoujo Ikusei Keikaku Restart s01E12.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub"
   ],
   "batch_stats": {
     "Magical.Girl.Raising.Project.Restart.S01E01.1080p.UNEXT.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub": {
@@ -551,6 +1098,36 @@
       "batches": 15,
       "avg_batch_size": 19.9,
       "cost_pln": 2.6
+    },
+    "Magical.Girl.Raising.Project.Restart.S01E08.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub": {
+      "dialogues": 348,
+      "batches": 8,
+      "avg_batch_size": 43.5,
+      "cost_pln": 4.21
+    },
+    "Magical.Girl.Raising.Project.Restart.S01E09.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub": {
+      "dialogues": 314,
+      "batches": 6,
+      "avg_batch_size": 52.3,
+      "cost_pln": 3.3
+    },
+    "Mahou Shoujo Ikusei Keikaku Restart.S01E10.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub": {
+      "dialogues": 297,
+      "batches": 6,
+      "avg_batch_size": 49.5,
+      "cost_pln": 2.01
+    },
+    "Mahou Shoujo Ikusei Keikaku Restart.S01E11.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub": {
+      "dialogues": 262,
+      "batches": 6,
+      "avg_batch_size": 43.7,
+      "cost_pln": 2.11
+    },
+    "Mahou Shoujo Ikusei Keikaku Restart s01E12.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.MSubs-ToonsHub": {
+      "dialogues": 349,
+      "batches": 7,
+      "avg_batch_size": 49.9,
+      "cost_pln": 1.96
     }
   },
   "entity_categories": {
@@ -576,11 +1153,60 @@
     "Akane Fuwa": "ANTHROPONYM",
     "Snow White": "ANTHROPONYM",
     "Rionetta": "ANTHROPONYM",
-    "Land of Magic": "TOPONYM",
+    "Himari Tanahashi": "ANTHROPONYM",
+    "Mashiro Kuji": "ANTHROPONYM",
+    "Rio Kujou": "ANTHROPONYM",
+    "Detec Bell": "ANTHROPONYM",
+    "Pfle": "ANTHROPONYM",
+    "Czarodziejki": "ANTHROPONYM",
+    "Ragi Zwe Nento": "ANTHROPONYM",
+    "Czarodziejka": "ANTHROPONYM",
+    "Nako": "ANTHROPONYM",
+    "Cranberry": "ANTHROPONYM",
+    "Clantail": "ANTHROPONYM",
+    "Melville": "ANTHROPONYM",
+    "Demon King's Castle": "ANTHROPONYM",
+    "Shadow Gale": "ANTHROPONYM",
+    "Lazuline": "ANTHROPONYM",
     "Magical Girl Raising Project": "TOPONYM",
     "Tutorial Mode": "TOPONYM",
+    "Starting Position Changer": "TOPONYM",
+    "Dragon Shield": "TOPONYM",
+    "Demon King's Room": "TOPONYM",
+    "Conqueror Item": "TOPONYM",
+    "Magical Phone": "TOPONYM",
+    "Bow of the Evil God": "TOPONYM",
+    "Travel Ticket": "TOPONYM",
+    "City Area": "TOPONYM",
+    "Wasteland Area": "TOPONYM",
+    "Earth Talisman": "TOPONYM",
+    "Demon King": "CHREMATONYM",
     "Magical Candies": "TOPONYM",
-    "Snow White / Biały Płatek Śniegu": "TOPONYM"
+    "Snow White / Biały Płatek Śniegu": "TOPONYM",
+    "Land of Magic / Magical Candies": "TOPONYM",
+    "Masked Wonder": "TOPONYM",
+    "Kraina Magii": "TOPONYM",
+    "Projekt Wychowania Czarodziejek": "TOPONYM",
+    "Zamek Króla Demonów": "TOPONYM",
+    "Memory Restorer": "TOPONYM",
+    "Land of Magic": "TOPONYM",
+    "Miracle Coin": "TOPONYM",
+    "Cranberry's trial": "TOPONYM",
+    "Super Thermometer": "TOPONYM",
+    "Pythie Frederica / Forest Musician Cranberry": "CHREMATONYM"
   },
-  "fansub_canon": {}
+  "fansub_canon": {},
+  "continuity_bridge_alerts": {
+    "Super Thermometer": "Stosować wyłącznie kanoniczną nazwę: Super Termometr.",
+    "Land of Magic": "Stosować wyłącznie kanoniczną nazwę: Kraina Magii.",
+    "Pythie Frederica / Forest Musician Cranberry": "Zachować spójność przydomka Cranberry (Leśna Muzykantka) i imienia Pythie Frederica."
+  },
+  "recurring_signs": {
+    "12 - and et cetera|CAPS": "12 – AND ET CETERA",
+    "i... i...|CAPS": "JA... JA...",
+    "your role is the demon king. victory condition: all other players die.|CAPS": "TWOJĄ ROLĄ JEST KRÓL DEMONÓW.\\NWARUNEK ZWYCIĘSTWA: ŚMIERĆ INNYCH\\NGRACZY.",
+    "you cannot refuse. we are aware of all your actions.|CAPS": "NIE MOŻESZ ODMÓWIĆ. WIEMY\\NO WSZYSTKICH TWOICH CZYNACH.",
+    "demon king victory condition: survive until the end without getting caught.|CAPS": "WARUNEK ZWYCIĘSTWA KRÓLA DEMONÓW:\\NPRZETRWAĆ DO KOŃCA\\NBEZ ZDEMASKOWANIA.",
+    "tatehara family grave|CAPS": "GRÓB RODZINY TATEHARA"
+  }
 }

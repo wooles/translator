@@ -266,13 +266,14 @@
       "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "Maki"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     }
   },
   "glossary": {

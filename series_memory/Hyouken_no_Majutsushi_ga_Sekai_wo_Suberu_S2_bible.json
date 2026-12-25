@@ -1,5 +1,5 @@
 {
-  "anime_title": "Hyouken_no_Majutsushi_ga_Sekai_wo_Suberu_S2",
+  "anime_title": "Hyouken no Majutsushi ga Sekai wo Suberu S2",
   "characters": {
     "Ray White": {
       "name": "Ray White",
@@ -16,6 +16,7 @@
       "entity_category": "ANTHROPONYM"
     },
     "Amelia Rose": {
+      "name": "Amelia Rose",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "confidence": 0.95,
@@ -57,6 +58,7 @@
       "entity_category": "ANTHROPONYM"
     },
     "Lydia Ainsworth": {
+      "name": "Lydia Ainsworth",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "confidence": 0.95,
@@ -99,7 +101,6 @@
       "entity_category": "ANTHROPONYM"
     },
     "Evi Armstrong": {
-      "name": "Evi Armstrong",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
@@ -114,7 +115,6 @@
       "entity_category": "ANTHROPONYM"
     },
     "Abbie Garnet": {
-      "description": "postać (Postać)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "confidence": 0.95,
@@ -125,10 +125,10 @@
         "Abbie Garnet",
         "Garnet"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Carol Caroline": {
-      "name": "Carol Caroline",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "confidence": 0.95,
@@ -143,7 +143,6 @@
       "entity_category": "ANTHROPONYM"
     },
     "Albert Alium": {
-      "name": "Albert Alium",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
@@ -172,7 +171,6 @@
       "entity_category": "ANTHROPONYM"
     },
     "Lucas Bradley": {
-      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
@@ -182,6 +180,7 @@
         "Lucas",
         "Lucas Bradley"
       ],
+      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Wanda Wykes": {
@@ -212,27 +211,27 @@
       "entity_category": "ANTHROPONYM"
     },
     "Lieselotte": {
+      "description": "postać (Postać)",
       "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
+      "grammatical_gender": "FEMININE",
       "aliases": [
         "Lieselotte"
       ],
-      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Dina": {
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
       "priority": "P0",
       "has_verified_gender": true,
       "aliases": [
         "Dina"
       ],
-      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Lily": {
@@ -244,7 +243,7 @@
       "aliases": [
         "Lily"
       ],
-      "description": "Postać (KOBIETA)",
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Carla": {
@@ -256,22 +255,23 @@
       "aliases": [
         "Carla"
       ],
-      "description": "Postać (KOBIETA)",
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Zuina": {
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
       "priority": "P0",
       "has_verified_gender": true,
       "aliases": [
         "Zuina"
       ],
-      "description": "Postać (KOBIETA)",
       "entity_category": "ANTHROPONYM"
     },
     "Cusuechs": {
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
@@ -280,7 +280,6 @@
       "aliases": [
         "Cusuechs"
       ],
-      "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
     "Takenoko": {
@@ -296,106 +295,79 @@
       "entity_category": "ANTHROPONYM"
     },
     "Francoise": {
-      "name": "Francoise",
+      "description": "postać (Postać)",
       "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
+      "grammatical_gender": "FEMININE",
       "aliases": [
         "Fran",
         "Francoise"
       ],
-      "description": "Postać epizodyczna / tło",
-      "entity_category": "ANTHROPONYM"
-    },
-    "Olivia": {
-      "description": "Postać epizodyczna / tło",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "confidence": 0.95,
-      "priority": "P0",
-      "has_verified_gender": true,
-      "aliases": [
-        "Olivia"
-      ],
       "entity_category": "ANTHROPONYM"
     },
     "Maria": {
-      "name": "Maria",
+      "description": "postać (Postać)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
       "aliases": [
         "Maria"
       ],
-      "description": "Postać epizodyczna / tło",
       "entity_category": "ANTHROPONYM"
     },
     "Kinoko": {
-      "description": "Postać epizodyczna / tło",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Kinoko"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
-    "Bianca": {
-      "description": "Postać epizodyczna / tło",
+    "Jeryl": {
+      "description": "postać (Postać)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "confidence": 0.95,
       "priority": "P0",
       "has_verified_gender": true,
-      "aliases": [
-        "Bianca"
-      ],
-      "entity_category": "ANTHROPONYM"
-    },
-    "Jeryl": {
-      "description": "Postać epizodyczna / tło",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
-      "has_verified_gender": false,
       "aliases": [
         "Jeryl"
       ],
       "entity_category": "ANTHROPONYM"
     },
     "Laquis": {
-      "description": "Postać epizodyczna / tło",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
-      "has_verified_gender": false,
+      "description": "postać (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Laquis"
       ],
       "entity_category": "ANTHROPONYM"
     },
     "Pukkapuka": {
-      "description": "Postać epizodyczna / tło",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P1",
+      "confidence": 0.8,
+      "priority": "P0",
       "has_verified_gender": false,
       "aliases": [
         "Pukkapuka"
       ],
+      "description": "Postać (unknown)",
       "entity_category": "ANTHROPONYM"
     },
     "Mia": {
-      "description": "Postać epizodyczna / tło; KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "confidence": 0.95,
@@ -404,10 +376,10 @@
       "aliases": [
         "Mia"
       ],
+      "description": "Postać (kobieta)",
       "entity_category": "ANTHROPONYM"
     },
     "Lucas Forst": {
-      "name": "Lucas Forst",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
@@ -417,7 +389,679 @@
         "Forst",
         "Lucas Forst"
       ],
-      "description": "MĘŻCZYZNA (wyodrębniono z relacji serii)",
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Olivia Arnold": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Arnold",
+        "Olivia",
+        "Olivia Arnold"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Nate Hoskins": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Hoskins",
+        "Nate",
+        "Nate Hoskins"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Bianca Miller": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Bianca",
+        "Bianca Miller",
+        "Miller"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "BiancaMom": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "BiancaMom"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Rabbit": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Rabbit"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Glorious": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Glorious"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Claude": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Claude"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Elenora": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Elenora"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Grey": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Grey"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Emma": {
+      "description": "kobieta (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Emma"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Julius": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Julius"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Eins": {
+      "name": "Eins",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Eins"
+      ],
+      "description": "mężczyzna (postać)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Mob1": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Mob1"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Mob2": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Mob2"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Mob3": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Mob3"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Umakki": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Umakki"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Sanshita": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Sanshita"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ninoggi": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Ninoggi"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ichimi": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Ichimi"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Deena": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Deena"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ray kid": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Ray kid"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Freesia Rosenkreuz": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Freesia",
+        "Freesia Rosenkreuz"
+      ],
+      "description": "Postać (kobieta)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "U-S-A": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "U-S-A"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Vier": {
+      "name": "Vier",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Vier"
+      ],
+      "description": "Postać epizodyczna / tło; KOBIETA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
+    },
+    "Fünf": {
+      "name": "Fünf",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Fünf"
+      ],
+      "description": "Postać epizodyczna / tło; MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
+    },
+    "Faulkhart": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "Faulkhart"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Tiana": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Tiana"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Henrick": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Henrick"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Derek": {
+      "description": "postać (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Derek"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Flore": {
+      "name": "Flore",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Flore"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Lex": {
+      "name": "Lex",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Lex"
+      ],
+      "description": "Postać epizodyczna / tło; MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
+    },
+    "Lulu": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Lulu"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "SoldierB": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "SoldierB"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "SoldierC": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "SoldierC"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "SoliderD": {
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.8,
+      "priority": "P0",
+      "has_verified_gender": false,
+      "aliases": [
+        "SoliderD"
+      ],
+      "description": "Postać (unknown)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Drei": {
+      "description": "kobieta (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Drei"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Sechs": {
+      "description": "kobieta (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Sechs"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Zwei": {
+      "name": "Zwei",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Zwei"
+      ],
+      "description": "Postać epizodyczna / tło; MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
+    },
+    "Guard1": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Guard1"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Guard2": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Guard2"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Paratrogo": {
+      "name": "Paratrogo",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Paratrogo"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Linus Rosenkreuz": {
+      "name": "Linus Rosenkreuz",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Linus",
+        "Linus Rosenkreuz"
+      ],
+      "description": "Postać (mężczyzna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Marius": {
+      "name": "Marius",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Marius"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Miriana": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Miriana"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Cathy": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Cathy"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Abel": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Abel"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Torimaki": {
+      "name": "Torimaki",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Torimaki"
+      ],
+      "description": "Rola zbiorowa / orszak / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "GardeningClub": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "GardeningClub"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ev": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Ev"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Sasha": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Sasha"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Luther": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Luther"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Father": {
+      "name": "Father",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Father"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Sound": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Sound"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Laran": {
+      "name": "Laran",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.8,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Laran"
+      ],
+      "description": "Postać epizodyczna / tło; KOBIETA (f0_audio)",
       "entity_category": "ANTHROPONYM"
     }
   },
@@ -433,7 +1077,12 @@
     "inside code": "kod wewnętrzny",
     "outside code": "kod zewnętrzny",
     "Hymn Festival": "Festiwal Hymnów",
-    "Alphelia": "Alphelia"
+    "Alphelia": "Alphelia",
+    "Seven Grand Sorcerers": "Siedmiu Wielkich Magów",
+    "Akashic materia": "materia Akashy",
+    "Ordinary": "Zwykły",
+    "Eugenics": "Eugenika",
+    "Seven Sages": "Siedmiu Mędrców"
   },
   "relationships": {
     "Ray White -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio / kadetko Amelio (w trybie musztry)' (przyjaciele z klasy / instruktor i rekrutka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
@@ -442,14 +1091,28 @@
     "Ariane Olgren -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu (z wojskowym respektem)' (podwładna w obozie / zafascynowana rywalka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Ray White -> Rebecca Bradley": "Zwrot: 'pani przewodnicząca / Rebecco-senpai (lub per starsza koleżanko)' (młodszy kolega z klubu -> starsza mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
     "Rebecca Bradley -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu' (starsza koleżanka zakochana w młodszym koledze) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni / Shishou' (uczeń -> mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni' (Uczeń i mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Lydia Ainsworth -> Ray White": "Zwrot: 'na ty / Rayu' (mistrzyni -> uczeń) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Rebecca Bradley -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio' (senpai -> kouhai / sojuszniczki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Amelia Rose -> Rebecca Bradley": "Zwrot: 'panno Rebecco / przewodnicząca Rebecco' (kouhai -> senpai) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Amelia Rose -> Ariane Olgren": "Zwrot: 'Ariane (ty)' (Towarzyszki broni, bliskie przyjaciółki i zadeklarowane rywalki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Ray White -> Carol Caroline": "Zwrot: 'Carol (ty)' (Przyjaciele i sojusznicy; Ray traktuje ją z troską, Carol czuje rosnące zakłopotanie damsko-męskie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
-    "Lydia Ainsworth -> Carol Caroline": "Zwrot: 'Różowy Pustaku' (Złośliwa, acz zażyła relacja koleżeńska) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
-    "Lucas Forst -> Ray White": "Zwrot: 'Rayu / ty' (Wzajemny głęboki szacunek utalentowanych szermierzy-magów) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+    "Lydia Ainsworth -> Carol Caroline": "Zwrot: 'Różowy Łbie' (Dawne towarzyszki broni, żartobliwa rywalizacja) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Lucas Forst -> Ray White": "Zwrot: 'Rayu / ty' (Wzajemny głęboki szacunek utalentowanych szermierzy-magów) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Stella White -> Ray White": "Zwrot: 'Bracie / Braciszku' (Rodzeństwo (przybrane)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Olivia Arnold -> Ray White": "Zwrot: 'Ray / Starszy kolego' (Księżniczka i starszy uczeń (zażyłość)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Nate Hoskins -> Amelia Rose": "Zwrot: 'Amelio / Panno Amelio' (Zauroczony arystokrata i obiekt westchnień) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Nate Hoskins -> Ray White": "Zwrot: 'ty / Ray White' (Wrogość i pogarda klasowa) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray -> Olivia": "Zwrot: 'Księżniczko Olivio' (eskorta wobec księżniczki (oficjalny dystans)) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Stella -> Ray": "Zwrot: 'Bracie / Lily' (młodsza siostra do starszego brata (zmiana w obecności innych)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray -> Lydia": "Zwrot: 'Mistrzyni' (Uczeń i mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Lily -> Olivia": "Zwrot: 'Księżniczko Olivio' (Ochroniarz i księżniczka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Abbie -> Henrick": "Zwrot: 'Pułkowniku' (Relacja służbowa / wojskowa)",
+    "Amelia -> Ray": "Zwrot: 'Ty / Ray' (Bliscy przyjaciele / relacja romantyczna) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
+    "Lydia -> Francoise": "Zwrot: 'Ty / złośliwe przezwiska' (Dawne rywalki i towarzyszki broni) [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
+    "Tiana -> Ray": "Zwrot: 'Bezpośrednio / z szacunkiem' (Młodsza siostra Amelii prosząca o pomoc) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray White -> Eins": "Zwrot: 'Bracie / Starszy bracie' (Młodszy brat i starszy brat) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray White -> Helena Grady": "Zwrot: 'panno Gray' (Były przeciwnik / nieformalna mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna [reżim: POUFNY]"
   },
   "relations": {
     "Ray White -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio / kadetko Amelio (w trybie musztry)' (przyjaciele z klasy / instruktor i rekrutka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
@@ -458,14 +1121,28 @@
     "Ariane Olgren -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu (z wojskowym respektem)' (podwładna w obozie / zafascynowana rywalka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Ray White -> Rebecca Bradley": "Zwrot: 'pani przewodnicząca / Rebecco-senpai (lub per starsza koleżanko)' (młodszy kolega z klubu -> starsza mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
     "Rebecca Bradley -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu' (starsza koleżanka zakochana w młodszym koledze) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni / Shishou' (uczeń -> mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni' (Uczeń i mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Lydia Ainsworth -> Ray White": "Zwrot: 'na ty / Rayu' (mistrzyni -> uczeń) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Rebecca Bradley -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio' (senpai -> kouhai / sojuszniczki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Amelia Rose -> Rebecca Bradley": "Zwrot: 'panno Rebecco / przewodnicząca Rebecco' (kouhai -> senpai) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Amelia Rose -> Ariane Olgren": "Zwrot: 'Ariane (ty)' (Towarzyszki broni, bliskie przyjaciółki i zadeklarowane rywalki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
     "Ray White -> Carol Caroline": "Zwrot: 'Carol (ty)' (Przyjaciele i sojusznicy; Ray traktuje ją z troską, Carol czuje rosnące zakłopotanie damsko-męskie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
-    "Lydia Ainsworth -> Carol Caroline": "Zwrot: 'Różowy Pustaku' (Złośliwa, acz zażyła relacja koleżeńska) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
-    "Lucas Forst -> Ray White": "Zwrot: 'Rayu / ty' (Wzajemny głęboki szacunek utalentowanych szermierzy-magów) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+    "Lydia Ainsworth -> Carol Caroline": "Zwrot: 'Różowy Łbie' (Dawne towarzyszki broni, żartobliwa rywalizacja) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Lucas Forst -> Ray White": "Zwrot: 'Rayu / ty' (Wzajemny głęboki szacunek utalentowanych szermierzy-magów) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Stella White -> Ray White": "Zwrot: 'Bracie / Braciszku' (Rodzeństwo (przybrane)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Olivia Arnold -> Ray White": "Zwrot: 'Ray / Starszy kolego' (Księżniczka i starszy uczeń (zażyłość)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Nate Hoskins -> Amelia Rose": "Zwrot: 'Amelio / Panno Amelio' (Zauroczony arystokrata i obiekt westchnień) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Nate Hoskins -> Ray White": "Zwrot: 'ty / Ray White' (Wrogość i pogarda klasowa) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray -> Olivia": "Zwrot: 'Księżniczko Olivio' (eskorta wobec księżniczki (oficjalny dystans)) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
+    "Stella -> Ray": "Zwrot: 'Bracie / Lily' (młodsza siostra do starszego brata (zmiana w obecności innych)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray -> Lydia": "Zwrot: 'Mistrzyni' (Uczeń i mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Lily -> Olivia": "Zwrot: 'Księżniczko Olivio' (Ochroniarz i księżniczka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Abbie -> Henrick": "Zwrot: 'Pułkowniku' (Relacja służbowa / wojskowa)",
+    "Amelia -> Ray": "Zwrot: 'Ty / Ray' (Bliscy przyjaciele / relacja romantyczna) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
+    "Lydia -> Francoise": "Zwrot: 'Ty / złośliwe przezwiska' (Dawne rywalki i towarzyszki broni)",
+    "Tiana -> Ray": "Zwrot: 'Bezpośrednio / z szacunkiem' (Młodsza siostra Amelii prosząca o pomoc) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray White -> Eins": "Zwrot: 'Bracie / Starszy bracie' (Młodszy brat i starszy brat) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray White -> Helena Grady": "Zwrot: 'panno Gray' (Były przeciwnik / nieformalna mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna [reżim: POUFNY]"
   },
   "declensions": {
     "Ray White": {
@@ -474,9 +1151,8 @@
       "C": "Rayowi White'owi",
       "B": "Raya White'a",
       "N": "Rayem White'em",
-      "Ms": "Rayu White'cie",
-      "W": "Rayu White",
-      "gender": "MALE"
+      "Ms": "Rayu Whicie",
+      "W": "Rayu White"
     },
     "Amelia Rose": {
       "M": "Amelia Rose",
@@ -485,8 +1161,7 @@
       "B": "Amelię Rose",
       "N": "Amelią Rose",
       "Ms": "Amelii Rose",
-      "W": "Amelio Rose",
-      "gender": "FEMALE"
+      "W": "Amelio Rose"
     },
     "Ariane Olgren": {
       "M": "Ariane Olgren",
@@ -495,8 +1170,7 @@
       "B": "Ariane Olgren",
       "N": "Ariane Olgren",
       "Ms": "Ariane Olgren",
-      "W": "Ariane Olgren",
-      "gender": "FEMALE"
+      "W": "Ariane Olgren"
     },
     "Rebecca Bradley": {
       "M": "Rebecca Bradley",
@@ -505,27 +1179,25 @@
       "B": "Rebeccę Bradley",
       "N": "Rebeccą Bradley",
       "Ms": "Rebeccy Bradley",
-      "W": "Rebecco Bradley",
-      "gender": "FEMALE"
+      "W": "Rebecco Bradley"
     },
     "Lydia Ainsworth": {
       "M": "Lydia Ainsworth",
-      "D": "Lydii Ainsworth",
-      "C": "Lydii Ainsworth",
-      "B": "Lydię Ainsworth",
-      "N": "Lydią Ainsworth",
-      "Ms": "Lydii Ainsworth",
-      "W": "Lydio Ainsworth",
-      "gender": "FEMALE"
+      "D": "Lydia Ainsworth",
+      "C": "Lydia Ainsworth",
+      "B": "Lydia Ainsworth",
+      "N": "Lydia Ainsworth",
+      "Ms": "Lydia Ainsworth",
+      "W": "Lydia Ainsworth"
     },
     "Elisa Griffith": {
       "M": "Elisa Griffith",
-      "D": "Elisy Griffith",
-      "C": "Elisie Griffith",
-      "B": "Elisę Griffith",
-      "N": "Elisą Griffith",
-      "Ms": "Elisie Griffith",
-      "W": "Eliso Griffith",
+      "D": "Elisa Griffith",
+      "C": "Elisa Griffith",
+      "B": "Elisa Griffith",
+      "N": "Elisa Griffith",
+      "Ms": "Elisa Griffith",
+      "W": "Elisa Griffith",
       "gender": "FEMALE"
     },
     "Claris Cleveland": {
@@ -540,11 +1212,11 @@
     },
     "Evi Armstrong": {
       "M": "Evi Armstrong",
-      "D": "Eviego Armstronga",
-      "C": "Eviemu Armstrongowi",
-      "B": "Eviego Armstronga",
-      "N": "Evim Armstrongiem",
-      "Ms": "Evim Armstrongu",
+      "D": "Evi Armstronga",
+      "C": "Evi Armstrongowi",
+      "B": "Evi Armstronga",
+      "N": "Evi Armstrongiem",
+      "Ms": "Evi Armstrongu",
       "W": "Evi Armstrongu",
       "gender": "MALE"
     },
@@ -565,17 +1237,16 @@
       "B": "Carol Caroline",
       "N": "Carol Caroline",
       "Ms": "Carol Caroline",
-      "W": "Carol Caroline",
-      "gender": "FEMALE"
+      "W": "Carol Caroline"
     },
     "Albert Alium": {
       "M": "Albert Alium",
-      "D": "Alberta Aliuma",
-      "C": "Albertowi Aliumowi",
-      "B": "Alberta Aliuma",
-      "N": "Albertem Aliumem",
-      "Ms": "Albercie Aliumie",
-      "W": "Albercie Aliumie",
+      "D": "Alberta Alium",
+      "C": "Albertowi Alium",
+      "B": "Alberta Alium",
+      "N": "Albertem Alium",
+      "Ms": "Albercie Alium",
+      "W": "Albercie Alium",
       "gender": "MALE"
     },
     "Helena Grady": {
@@ -585,8 +1256,7 @@
       "B": "Helenę Grady",
       "N": "Heleną Grady",
       "Ms": "Helenie Grady",
-      "W": "Heleno Grady",
-      "gender": "FEMALE"
+      "W": "Heleno Grady"
     },
     "Lucas Bradley": {
       "M": "Lucas Bradley",
@@ -600,12 +1270,12 @@
     },
     "Wanda Wykes": {
       "M": "Wanda Wykes",
-      "D": "Wandy Wykes",
-      "C": "Wandzie Wykes",
-      "B": "Wandę Wykes",
-      "N": "Wandą Wykes",
-      "Ms": "Wandzie Wykes",
-      "W": "Wando Wykes",
+      "D": "Wanda Wykes",
+      "C": "Wanda Wykes",
+      "B": "Wanda Wykes",
+      "N": "Wanda Wykes",
+      "Ms": "Wanda Wykes",
+      "W": "Wanda Wykes",
       "gender": "FEMALE"
     },
     "Stella White": {
@@ -636,7 +1306,7 @@
       "N": "Diną",
       "Ms": "Dinie",
       "W": "Dino",
-      "gender": "FEMALE"
+      "gender": "MALE"
     },
     "Lily": {
       "M": "Lily",
@@ -666,7 +1336,7 @@
       "N": "Zuiną",
       "Ms": "Zuinie",
       "W": "Zuino",
-      "gender": "FEMALE"
+      "gender": "MALE"
     },
     "Cusuechs": {
       "M": "Cusuechs",
@@ -698,16 +1368,6 @@
       "W": "Francoise",
       "gender": "FEMALE"
     },
-    "Olivia": {
-      "M": "Olivia",
-      "D": "Olivii",
-      "C": "Olivii",
-      "B": "Olivię",
-      "N": "Olivią",
-      "Ms": "Olivii",
-      "W": "Olivio",
-      "gender": "FEMALE"
-    },
     "Maria": {
       "M": "Maria",
       "D": "Marii",
@@ -727,33 +1387,25 @@
       "Ms": "Kinoko",
       "W": "Kinoko"
     },
-    "Bianca": {
-      "M": "Bianca",
-      "D": "Biancy",
-      "C": "Biancy",
-      "B": "Biancę",
-      "N": "Biancą",
-      "Ms": "Biancy",
-      "W": "Bianco",
-      "gender": "FEMALE"
-    },
     "Jeryl": {
       "M": "Jeryl",
-      "D": "Jeryla",
-      "C": "Jerylowi",
-      "B": "Jeryla",
-      "N": "Jerylem",
-      "Ms": "Jerylu",
-      "W": "Jerylu"
+      "D": "Jeryl",
+      "C": "Jeryl",
+      "B": "Jeryl",
+      "N": "Jeryl",
+      "Ms": "Jeryl",
+      "W": "Jeryl",
+      "gender": "FEMALE"
     },
     "Laquis": {
       "M": "Laquis",
-      "D": "Laquisa",
-      "C": "Laquisowi",
-      "B": "Laquisa",
-      "N": "Laquisem",
-      "Ms": "Laquisie",
-      "W": "Laquisie"
+      "D": "Laquis",
+      "C": "Laquis",
+      "B": "Laquis",
+      "N": "Laquis",
+      "Ms": "Laquis",
+      "W": "Laquis",
+      "gender": "FEMALE"
     },
     "Pukkapuka": {
       "M": "Pukkapuka",
@@ -780,22 +1432,763 @@
       "C": "Lucasowi Forstowi",
       "B": "Lucasa Forsta",
       "N": "Lucasem Forstem",
-      "Ms": "Lucasie Forście",
-      "W": "Lucasie Forście",
+      "Ms": "Lucasie Forscie",
+      "W": "Lucasie Forscie",
       "gender": "MALE"
+    },
+    "Rose": {
+      "M": "Rose",
+      "D": "Rose",
+      "C": "Rose",
+      "B": "Rose",
+      "N": "Rose",
+      "Ms": "Rose",
+      "W": "Rose"
+    },
+    "Olgren": {
+      "M": "Olgren",
+      "D": "Olgren",
+      "C": "Olgren",
+      "B": "Olgren",
+      "N": "Olgren",
+      "Ms": "Olgren",
+      "W": "Olgren"
+    },
+    "Ainsworth": {
+      "M": "Ainsworth",
+      "D": "Ainsworth",
+      "C": "Ainsworth",
+      "B": "Ainsworth",
+      "N": "Ainsworth",
+      "Ms": "Ainsworth",
+      "W": "Ainsworth"
+    },
+    "Caroline": {
+      "M": "Caroline",
+      "D": "Caroline",
+      "C": "Caroline",
+      "B": "Caroline",
+      "N": "Caroline",
+      "Ms": "Caroline",
+      "W": "Caroline"
+    },
+    "Olivia Arnold": {
+      "M": "Olivia Arnold",
+      "D": "Olivii Arnold",
+      "C": "Olivii Arnold",
+      "B": "Olivię Arnold",
+      "N": "Olivią Arnold",
+      "Ms": "Olivii Arnold",
+      "W": "Olivio Arnold"
+    },
+    "Nate Hoskins": {
+      "M": "Nate Hoskins",
+      "D": "Nate Hoskinsa",
+      "C": "Nate Hoskinsowi",
+      "B": "Nate Hoskinsa",
+      "N": "Nate Hoskinsem",
+      "Ms": "Nate Hoskinsie",
+      "W": "Nate Hoskinsie",
+      "gender": "MALE"
+    },
+    "Bianca Miller": {
+      "M": "Bianca Miller",
+      "D": "Biancy Miller",
+      "C": "Biancy Miller",
+      "B": "Biancę Miller",
+      "N": "Biancą Miller",
+      "Ms": "Biancy Miller",
+      "W": "Bianco Miller",
+      "gender": "FEMALE"
+    },
+    "Garnet": {
+      "M": "Garnet",
+      "D": "Garnet",
+      "C": "Garnet",
+      "B": "Garnet",
+      "N": "Garnet",
+      "Ms": "Garnet",
+      "W": "Garnet"
+    },
+    "Grady": {
+      "M": "Grady",
+      "D": "Grady",
+      "C": "Grady",
+      "B": "Grady",
+      "N": "Grady",
+      "Ms": "Grady",
+      "W": "Grady"
+    },
+    "Hoskins": {
+      "M": "Hoskins",
+      "D": "Hoskinsa",
+      "C": "Hoskinsowi",
+      "B": "Hoskinsa",
+      "N": "Hoskinsem",
+      "Ms": "Hoskinsie",
+      "W": "Hoskinsie"
+    },
+    "Miller": {
+      "M": "Miller",
+      "D": "Miller",
+      "C": "Miller",
+      "B": "Miller",
+      "N": "Miller",
+      "Ms": "Miller",
+      "W": "Miller"
+    },
+    "BiancaMom": {
+      "M": "BiancaMom",
+      "D": "BiancaMom",
+      "C": "BiancaMom",
+      "B": "BiancaMom",
+      "N": "BiancaMom",
+      "Ms": "BiancaMom",
+      "W": "BiancaMom",
+      "gender": "FEMALE"
+    },
+    "Glorious": {
+      "M": "Glorious",
+      "D": "Gloriousa",
+      "C": "Gloriousowi",
+      "B": "Gloriousa",
+      "N": "Gloriousem",
+      "Ms": "Gloriousie",
+      "W": "Gloriousie"
+    },
+    "Claude": {
+      "M": "Claude",
+      "D": "Claude'a",
+      "C": "Claude'owi",
+      "B": "Claude'a",
+      "N": "Claude'em",
+      "Ms": "Claudzie",
+      "W": "Claude",
+      "gender": "MALE"
+    },
+    "Elenora": {
+      "M": "Elenora",
+      "D": "Elenory",
+      "C": "Elenorze",
+      "B": "Elenorę",
+      "N": "Elenorą",
+      "Ms": "Elenorze",
+      "W": "Elenoro",
+      "gender": "FEMALE"
+    },
+    "Grey": {
+      "M": "Grey",
+      "D": "Greya",
+      "C": "Greyowi",
+      "B": "Greya",
+      "N": "Greyem",
+      "Ms": "Greyu",
+      "W": "Greyu"
+    },
+    "Emma": {
+      "M": "Emma",
+      "D": "Emmy",
+      "C": "Emmie",
+      "B": "Emmę",
+      "N": "Emmą",
+      "Ms": "Emmie",
+      "W": "Emmo",
+      "gender": "FEMALE"
+    },
+    "Julius": {
+      "M": "Julius",
+      "D": "Juliusa",
+      "C": "Juliusowi",
+      "B": "Juliusa",
+      "N": "Juliusem",
+      "Ms": "Juliusie",
+      "W": "Juliusie"
+    },
+    "Eins": {
+      "M": "Eins",
+      "D": "Einsa",
+      "C": "Einsowi",
+      "B": "Einsa",
+      "N": "Einsem",
+      "Ms": "Einsie",
+      "W": "Einsie"
+    },
+    "Umakki": {
+      "M": "Umakki",
+      "D": "Umakki",
+      "C": "Umakki",
+      "B": "Umakki",
+      "N": "Umakki",
+      "Ms": "Umakki",
+      "W": "Umakki"
+    },
+    "Sanshita": {
+      "M": "Sanshita",
+      "D": "Sanshity",
+      "C": "Sanshicie",
+      "B": "Sanshitę",
+      "N": "Sanshitą",
+      "Ms": "Sanshicie",
+      "W": "Sanshito"
+    },
+    "Ninoggi": {
+      "M": "Ninoggi",
+      "D": "Ninoggi",
+      "C": "Ninoggi",
+      "B": "Ninoggi",
+      "N": "Ninoggi",
+      "Ms": "Ninoggi",
+      "W": "Ninoggi",
+      "gender": "FEMALE"
+    },
+    "Ichimi": {
+      "M": "Ichimi",
+      "D": "Ichimi",
+      "C": "Ichimi",
+      "B": "Ichimi",
+      "N": "Ichimi",
+      "Ms": "Ichimi",
+      "W": "Ichimi",
+      "gender": "MALE"
+    },
+    "Deena": {
+      "M": "Deena",
+      "D": "Deeny",
+      "C": "Deenie",
+      "B": "Deenę",
+      "N": "Deeną",
+      "Ms": "Deenie",
+      "W": "Deeno",
+      "gender": "MALE"
+    },
+    "Ray kid": {
+      "M": "Ray kid",
+      "D": "Raya kida",
+      "C": "Rayowi kidowi",
+      "B": "Raya kida",
+      "N": "Rayem kidem",
+      "Ms": "Rayu kidzie",
+      "W": "Rayu kidzie",
+      "gender": "MALE"
+    },
+    "Freesia Rosenkreuz": {
+      "M": "Freesia Rosenkreuz",
+      "D": "Freesii Rosenkreuz",
+      "C": "Freesii Rosenkreuz",
+      "B": "Freesię Rosenkreuz",
+      "N": "Freesią Rosenkreuz",
+      "Ms": "Freesii Rosenkreuz",
+      "W": "Freesio Rosenkreuz",
+      "gender": "FEMALE"
+    },
+    "Rosenkreuz": {
+      "M": "Rosenkreuz",
+      "D": "Rosenkreuz",
+      "C": "Rosenkreuz",
+      "B": "Rosenkreuz",
+      "N": "Rosenkreuz",
+      "Ms": "Rosenkreuz",
+      "W": "Rosenkreuz"
+    },
+    "Vier": {
+      "M": "Vier",
+      "D": "Vier",
+      "C": "Vier",
+      "B": "Vier",
+      "N": "Vier",
+      "Ms": "Vier",
+      "W": "Vier",
+      "gender": "FEMALE"
+    },
+    "Faulkhart": {
+      "M": "Faulkhart",
+      "D": "Faulkharta",
+      "C": "Faulkhartowi",
+      "B": "Faulkharta",
+      "N": "Faulkhartem",
+      "Ms": "Faulkharcie",
+      "W": "Faulkharcie"
+    },
+    "Tiana": {
+      "M": "Tiana",
+      "D": "Tiany",
+      "C": "Tianie",
+      "B": "Tianę",
+      "N": "Tianą",
+      "Ms": "Tianie",
+      "W": "Tiano"
+    },
+    "Henrick": {
+      "M": "Henrick",
+      "D": "Henricka",
+      "C": "Henrickowi",
+      "B": "Henricka",
+      "N": "Henrickiem",
+      "Ms": "Henricku",
+      "W": "Henricku"
+    },
+    "Derek": {
+      "M": "Derek",
+      "D": "Derek",
+      "C": "Derek",
+      "B": "Derek",
+      "N": "Derek",
+      "Ms": "Derek",
+      "W": "Derek",
+      "gender": "FEMALE"
+    },
+    "Flore": {
+      "M": "Flore",
+      "D": "Flore'a",
+      "C": "Flore'owi",
+      "B": "Flore'a",
+      "N": "Flore'em",
+      "Ms": "Flore'u",
+      "W": "Flore"
+    },
+    "Lex": {
+      "M": "Lex",
+      "D": "Lexa",
+      "C": "Lexowi",
+      "B": "Lexa",
+      "N": "Lexem",
+      "Ms": "Lexie",
+      "W": "Lexie",
+      "gender": "MALE"
+    },
+    "Lulu": {
+      "M": "Lulu",
+      "D": "Lulu",
+      "C": "Lulu",
+      "B": "Lulu",
+      "N": "Lulu",
+      "Ms": "Lulu",
+      "W": "Lulu",
+      "gender": "MALE"
+    },
+    "SoldierB": {
+      "M": "SoldierB",
+      "D": "SoldierBa",
+      "C": "SoldierBowi",
+      "B": "SoldierBa",
+      "N": "SoldierBem",
+      "Ms": "SoldierBie",
+      "W": "SoldierBie"
+    },
+    "SoldierC": {
+      "M": "SoldierC",
+      "D": "SoldierCa",
+      "C": "SoldierCowi",
+      "B": "SoldierCa",
+      "N": "SoldierCem",
+      "Ms": "SoldierCu",
+      "W": "SoldierCu"
+    },
+    "SoliderD": {
+      "M": "SoliderD",
+      "D": "SoliderDa",
+      "C": "SoliderDowi",
+      "B": "SoliderDa",
+      "N": "SoliderDem",
+      "Ms": "Soliderdzie",
+      "W": "Soliderdzie"
+    },
+    "Drei": {
+      "M": "Drei",
+      "D": "Drei",
+      "C": "Drei",
+      "B": "Drei",
+      "N": "Drei",
+      "Ms": "Drei",
+      "W": "Drei",
+      "gender": "FEMALE"
+    },
+    "Sechs": {
+      "M": "Sechs",
+      "D": "Sechs",
+      "C": "Sechs",
+      "B": "Sechs",
+      "N": "Sechs",
+      "Ms": "Sechs",
+      "W": "Sechs",
+      "gender": "FEMALE"
+    },
+    "Zwei": {
+      "M": "Zwei",
+      "D": "Zwei",
+      "C": "Zwei",
+      "B": "Zwei",
+      "N": "Zwei",
+      "Ms": "Zwei",
+      "W": "Zwei",
+      "gender": "MALE"
+    },
+    "Guard1": {
+      "M": "Guard1",
+      "D": "Guard1a",
+      "C": "Guard1owi",
+      "B": "Guard1a",
+      "N": "Guard1em",
+      "Ms": "Guard1ie",
+      "W": "Guard1ie"
+    },
+    "Guard2": {
+      "M": "Guard2",
+      "D": "Guard2a",
+      "C": "Guard2owi",
+      "B": "Guard2a",
+      "N": "Guard2em",
+      "Ms": "Guard2ie",
+      "W": "Guard2ie"
+    },
+    "Paratrogo": {
+      "M": "Paratrogo",
+      "D": "Paratrogo",
+      "C": "Paratrogo",
+      "B": "Paratrogo",
+      "N": "Paratrogo",
+      "Ms": "Paratrogo",
+      "W": "Paratrogo"
+    },
+    "Linus Rosenkreuz": {
+      "M": "Linus Rosenkreuz",
+      "D": "Linusa Rosenkreuza",
+      "C": "Linusowi Rosenkreuzowi",
+      "B": "Linusa Rosenkreuza",
+      "N": "Linusem Rosenkreuzem",
+      "Ms": "Linusie Rosenkreuzie",
+      "W": "Linusie Rosenkreuzie",
+      "gender": "MALE"
+    },
+    "Griffith": {
+      "M": "Griffith",
+      "D": "Griffith",
+      "C": "Griffith",
+      "B": "Griffith",
+      "N": "Griffith",
+      "Ms": "Griffith",
+      "W": "Griffith"
+    },
+    "Marius": {
+      "M": "Marius",
+      "D": "Mariusa",
+      "C": "Mariusowi",
+      "B": "Mariusa",
+      "N": "Mariusem",
+      "Ms": "Mariusie",
+      "W": "Mariusie"
+    },
+    "Miriana": {
+      "M": "Miriana",
+      "D": "Miriany",
+      "C": "Mirianie",
+      "B": "Mirianę",
+      "N": "Mirianą",
+      "Ms": "Mirianie",
+      "W": "Miriano"
+    },
+    "Cathy": {
+      "M": "Cathy",
+      "D": "Cathy",
+      "C": "Cathy",
+      "B": "Cathy",
+      "N": "Cathy",
+      "Ms": "Cathy",
+      "W": "Cathy"
+    },
+    "Abel": {
+      "M": "Abel",
+      "D": "Abela",
+      "C": "Abelowi",
+      "B": "Abela",
+      "N": "Abelem",
+      "Ms": "Abelu",
+      "W": "Abelu"
+    },
+    "Torimaki": {
+      "M": "Torimaki",
+      "D": "Torimaki",
+      "C": "Torimaki",
+      "B": "Torimaki",
+      "N": "Torimaki",
+      "Ms": "Torimaki",
+      "W": "Torimaki",
+      "gender": "MALE"
+    },
+    "GardeningClub": {
+      "M": "GardeningClub",
+      "D": "GardeningCluba",
+      "C": "GardeningClubowi",
+      "B": "GardeningCluba",
+      "N": "GardeningClubem",
+      "Ms": "GardeningClubie",
+      "W": "GardeningClubie"
+    },
+    "Ev": {
+      "M": "Ev",
+      "D": "Eva",
+      "C": "Evowi",
+      "B": "Eva",
+      "N": "Evem",
+      "Ms": "Evie",
+      "W": "Evie"
+    },
+    "Sasha": {
+      "M": "Sasha",
+      "D": "Sashy",
+      "C": "Sashy",
+      "B": "Sashę",
+      "N": "Sashą",
+      "Ms": "Sashy",
+      "W": "Sasho",
+      "gender": "MALE"
+    },
+    "Luther": {
+      "M": "Luther",
+      "D": "Luthera",
+      "C": "Lutherowi",
+      "B": "Luthera",
+      "N": "Lutherem",
+      "Ms": "Lutherze",
+      "W": "Lutherze"
+    },
+    "Father": {
+      "M": "Father",
+      "D": "Fathera",
+      "C": "Fatherowi",
+      "B": "Fathera",
+      "N": "Fatherem",
+      "Ms": "Fatherze",
+      "W": "Fatherze",
+      "gender": "MALE"
+    },
+    "Sound": {
+      "M": "Sound",
+      "D": "Sounda",
+      "C": "Soundowi",
+      "B": "Sounda",
+      "N": "Soundem",
+      "Ms": "Soundzie",
+      "W": "Soundzie"
+    },
+    "Ray": {
+      "M": "Ray",
+      "D": "Raya",
+      "C": "Rayowi",
+      "B": "Raya",
+      "N": "Rayem",
+      "Ms": "Rayu",
+      "W": "Rayu"
+    },
+    "Amelia": {
+      "M": "Amelia",
+      "D": "Amelii",
+      "C": "Amelii",
+      "B": "Amelię",
+      "N": "Amelią",
+      "Ms": "Amelii",
+      "W": "Amelio"
+    },
+    "Ariane": {
+      "M": "Ariane",
+      "D": "Ariane",
+      "C": "Ariane",
+      "B": "Ariane",
+      "N": "Ariane",
+      "Ms": "Ariane",
+      "W": "Ariane"
+    },
+    "Rebecca": {
+      "M": "Rebecca",
+      "D": "Rebeccy",
+      "C": "Rebeccy",
+      "B": "Rebeccę",
+      "N": "Rebeccą",
+      "Ms": "Rebeccy",
+      "W": "Rebecco"
+    },
+    "Lydia": {
+      "M": "Lydia",
+      "D": "Lydii",
+      "C": "Lydii",
+      "B": "Lydię",
+      "N": "Lydią",
+      "Ms": "Lydii",
+      "W": "Lydio"
+    },
+    "Carol": {
+      "M": "Carol",
+      "D": "Carol",
+      "C": "Carol",
+      "B": "Carol",
+      "N": "Carol",
+      "Ms": "Carol",
+      "W": "Carol"
+    },
+    "Olivia": {
+      "M": "Olivia",
+      "D": "Olivii",
+      "C": "Olivii",
+      "B": "Olivię",
+      "N": "Olivią",
+      "Ms": "Olivii",
+      "W": "Olivio"
+    },
+    "Linus": {
+      "M": "Linus",
+      "D": "Linusa",
+      "C": "Linusowi",
+      "B": "Linusa",
+      "N": "Linusem",
+      "Ms": "Linusie",
+      "W": "Linusie"
+    },
+    "Arnold": {
+      "M": "Arnold",
+      "D": "Arnold",
+      "C": "Arnold",
+      "B": "Arnold",
+      "N": "Arnold",
+      "Ms": "Arnold",
+      "W": "Arnold"
+    },
+    "Kid Ray": {
+      "M": "Kid Ray",
+      "D": "Kid Ray",
+      "C": "Kid Ray",
+      "B": "Kid Ray",
+      "N": "Kid Ray",
+      "Ms": "Kid Ray",
+      "W": "Kid Ray"
+    },
+    "Laran": {
+      "M": "Laran",
+      "D": "Laran",
+      "C": "Laran",
+      "B": "Laran",
+      "N": "Laran",
+      "Ms": "Laran",
+      "W": "Laran"
+    },
+    "Helena": {
+      "M": "Helena",
+      "D": "Heleny",
+      "C": "Helenie",
+      "B": "Helenę",
+      "N": "Heleną",
+      "Ms": "Helenie",
+      "W": "Heleno"
+    },
+    "Abbie": {
+      "M": "Abbie",
+      "D": "Abbie",
+      "C": "Abbie",
+      "B": "Abbie",
+      "N": "Abbie",
+      "Ms": "Abbie",
+      "W": "Abbie"
+    },
+    "Bianca": {
+      "M": "Bianca",
+      "D": "Biancy",
+      "C": "Biancy",
+      "B": "Biancę",
+      "N": "Biancą",
+      "Ms": "Biancy",
+      "W": "Bianco"
+    },
+    "Evi": {
+      "M": "Evi",
+      "D": "Evi",
+      "C": "Evi",
+      "B": "Evi",
+      "N": "Evi",
+      "Ms": "Evi",
+      "W": "Evi"
+    },
+    "Albert": {
+      "M": "Albert",
+      "D": "Alberta",
+      "C": "Albertowi",
+      "B": "Alberta",
+      "N": "Albertem",
+      "Ms": "Albercie",
+      "W": "Albercie"
+    },
+    "Claris": {
+      "M": "Claris",
+      "D": "Claris",
+      "C": "Claris",
+      "B": "Claris",
+      "N": "Claris",
+      "Ms": "Claris",
+      "W": "Claris"
+    },
+    "Stella": {
+      "M": "Stella",
+      "D": "Stelli",
+      "C": "Stelli",
+      "B": "Stellę",
+      "N": "Stellą",
+      "Ms": "Stelli",
+      "W": "Stello"
+    },
+    "Wanda": {
+      "M": "Wanda",
+      "D": "Wandy",
+      "C": "Wandzie",
+      "B": "Wandę",
+      "N": "Wandą",
+      "Ms": "Wandzie",
+      "W": "Wando"
+    },
+    "Elisa": {
+      "M": "Elisa",
+      "D": "Elisy",
+      "C": "Elisie",
+      "B": "Elisę",
+      "N": "Elisą",
+      "Ms": "Elisie",
+      "W": "Eliso"
+    },
+    "Freesia": {
+      "M": "Freesia",
+      "D": "Freesii",
+      "C": "Freesii",
+      "B": "Freesię",
+      "N": "Freesią",
+      "Ms": "Freesii",
+      "W": "Freesio"
     }
   },
   "hypocorisms": {},
   "plot_anchors": {
     "Magic Chevalier": "Utrzymać nazwę turnieju jako 'Magic Chevalier' (zachowaj ten wariant zamiast 'Magiczny Rycerz'). Amelia jest jego aktualną mistrzynią.",
     "Overheating (Przegrzanie rdzenia)": "Termin medyczno-magiczny oznaczający przeciążenie obwodu magii Raya po Wojnie na Dalekim Wschodzie. Tłumaczyć konsekwentnie jako 'przegrzanie'.",
-    "Seven Grand Sorcerers": "Siedmiu Wielkich Magów – elitarna grupa najpotężniejszych czarodziejów królestwa, do której w tajemnicy należy Ray (Mag Lodowego Ostrza).",
+    "Seven Grand Sorcerers": "Siedmiu Wielkich Magów.",
     "Magicks War": "Wojna Magii / Turniej Magii – prestiżowy turniej drużynowy akademii, w którym stawką jest mistrzostwo.",
-    "Eugenics": "Eugenika – wroga, zbrodnicza organizacja czarnoksięska badająca nielegalne mutacje i kody magiczne."
+    "Eugenics": "Eugenika.",
+    "Iceblade Sorcerer": "Zawsze tłumaczyć jako Mag Lodowego Miecza.",
+    "Far East War": "Wojna na Dalekim Wschodzie.",
+    "Alphelia": "Alphelia.",
+    "U-S-A": "Odnosi się do wcześniejszej wpadki Rebeki w stroju króliczka.",
+    "Freesia Rosenkreuz i Wojna na Dalekim Wschodzie": "Zachować pełną zgodność z terminem Wojna na Dalekim Wschodzie z glosariusza.",
+    "Akashic materia": "Zawsze jako materia Akashy.",
+    "Butterfly Effect": "Efekt Motyla.",
+    "Seven Grand Sorcerers / Seven Sages": "Siedmiu Wielkich Magów oraz Siedmiu Mędrców.",
+    "Mag Lodowego Miecza (Iceblade Sorcerer)": "Zawsze używać ustalonego terminu 'Mag Lodowego Miecza'.",
+    "materia Akashy (Akashic materia)": "Zachować pełną zgodność z glosariuszem sezonu: 'materia Akashy'.",
+    "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "Ściśle rozróżniać 'Siedmiu Wielkich Magów' (frakcja Akademii/sojusznicy) od 'Siedmiu Mędrców' (przeciwnicy).",
+    "Efekt Motyla (Butterfly Effect)": "Zachować nazwę własną 'Efekt Motyla'."
   },
   "episodes_translated": [
     "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 01 [1080p HEVC][84D39E5E]",
-    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 04 [1080p HEVC][8C1AB84B]"
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 04 [1080p HEVC][8C1AB84B]",
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 08 [1080p HEVC][F0C7D24F]",
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 09 [1080p HEVC][63A5FBA6]",
+    "[Erai-raws] Hyouken no Majutsushi ga Sekai o Suberu II - 10 [1080p CR WEB-DL AVC AAC][MultiSub][78E539E6]",
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 11 [1080p HEVC][B1B82F35]",
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 12 [1080p HEVC][D2CB4BAA]"
   ],
   "batch_stats": {
     "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 01 [1080p HEVC][84D39E5E]": {
@@ -809,6 +2202,36 @@
       "batches": 20,
       "avg_batch_size": 22.7,
       "cost_pln": 4.5
+    },
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 08 [1080p HEVC][F0C7D24F]": {
+      "dialogues": 489,
+      "batches": 9,
+      "avg_batch_size": 54.3,
+      "cost_pln": 5.35
+    },
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 09 [1080p HEVC][63A5FBA6]": {
+      "dialogues": 404,
+      "batches": 9,
+      "avg_batch_size": 44.9,
+      "cost_pln": 4.45
+    },
+    "[Erai-raws] Hyouken no Majutsushi ga Sekai o Suberu II - 10 [1080p CR WEB-DL AVC AAC][MultiSub][78E539E6]": {
+      "dialogues": 401,
+      "batches": 8,
+      "avg_batch_size": 50.1,
+      "cost_pln": 4.6
+    },
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 11 [1080p HEVC][B1B82F35]": {
+      "dialogues": 444,
+      "batches": 9,
+      "avg_batch_size": 49.3,
+      "cost_pln": 5.04
+    },
+    "[ASW] Hyouken no Majutsushi ga Sekai wo Suberu S2 - 12 [1080p HEVC][D2CB4BAA]": {
+      "dialogues": 424,
+      "batches": 9,
+      "avg_batch_size": 47.1,
+      "cost_pln": 2.27
     }
   },
   "entity_categories": {
@@ -835,31 +2258,107 @@
     "Cusuechs": "ANTHROPONYM",
     "Takenoko": "ANTHROPONYM",
     "Francoise": "ANTHROPONYM",
-    "Olivia": "ANTHROPONYM",
     "Maria": "ANTHROPONYM",
     "Kinoko": "ANTHROPONYM",
-    "Bianca": "ANTHROPONYM",
     "Jeryl": "ANTHROPONYM",
     "Laquis": "ANTHROPONYM",
     "Pukkapuka": "ANTHROPONYM",
     "Mia": "ANTHROPONYM",
     "Lucas Forst": "ANTHROPONYM",
-    "Iceblade Sorcerer": "TOPONYM",
+    "Olivia Arnold": "ANTHROPONYM",
+    "Nate Hoskins": "ANTHROPONYM",
+    "Bianca Miller": "ANTHROPONYM",
+    "BiancaMom": "ANTHROPONYM",
+    "Rabbit": "ANTHROPONYM",
+    "Glorious": "ANTHROPONYM",
+    "Claude": "ANTHROPONYM",
+    "Elenora": "ANTHROPONYM",
+    "Grey": "ANTHROPONYM",
+    "Emma": "ANTHROPONYM",
+    "Julius": "ANTHROPONYM",
+    "Eins": "ANTHROPONYM",
+    "Mob1": "ANTHROPONYM",
+    "Mob2": "ANTHROPONYM",
+    "Mob3": "ANTHROPONYM",
+    "Umakki": "ANTHROPONYM",
+    "Guys": "ANTHROPONYM",
+    "Sanshita": "ANTHROPONYM",
+    "Ninoggi": "ANTHROPONYM",
+    "Ichimi": "ANTHROPONYM",
+    "Deena": "ANTHROPONYM",
+    "Ray kid": "ANTHROPONYM",
+    "Freesia Rosenkreuz": "ANTHROPONYM",
+    "U-S-A": "ANTHROPONYM",
+    "Vier": "ANTHROPONYM",
+    "Fünf": "ANTHROPONYM",
+    "Faulkhart": "ANTHROPONYM",
+    "Tiana": "ANTHROPONYM",
+    "Henrick": "ANTHROPONYM",
+    "Derek": "ANTHROPONYM",
+    "Flore": "ANTHROPONYM",
+    "Lex": "ANTHROPONYM",
+    "Lulu": "ANTHROPONYM",
+    "SoldierB": "ANTHROPONYM",
+    "SoldierC": "ANTHROPONYM",
+    "SoliderD": "ANTHROPONYM",
+    "Drei": "ANTHROPONYM",
+    "Sechs": "ANTHROPONYM",
+    "Zwei": "ANTHROPONYM",
+    "Guard1": "ANTHROPONYM",
+    "Guard2": "ANTHROPONYM",
+    "Paratrogo": "ANTHROPONYM",
+    "Linus Rosenkreuz": "ANTHROPONYM",
+    "Marius": "ANTHROPONYM",
+    "Miriana": "ANTHROPONYM",
+    "Cathy": "ANTHROPONYM",
+    "Abel": "ANTHROPONYM",
+    "Torimaki": "ANTHROPONYM",
+    "GardeningClub": "ANTHROPONYM",
+    "Ev": "ANTHROPONYM",
+    "Sasha": "ANTHROPONYM",
+    "Luther": "ANTHROPONYM",
+    "Father": "ANTHROPONYM",
+    "Sound": "ANTHROPONYM",
+    "Three": "CHREMATONYM",
+    "Arnold": "TOPONYM",
+    "Arnolda": "TOPONYM",
     "Grand Sorcerers": "TOPONYM",
-    "Far East War": "TOPONYM",
     "Ainsworth-style bootcamp": "TOPONYM",
     "Overheating": "TOPONYM",
-    "Butterfly Effect": "TOPONYM",
     "Aurum Reverse": "TOPONYM",
     "inside code": "TOPONYM",
     "outside code": "TOPONYM",
     "Hymn Festival": "TOPONYM",
-    "Alphelia": "TOPONYM",
+    "Ordinary": "TOPONYM",
+    "Seven Sages": "TOPONYM",
     "Magic Chevalier": "TOPONYM",
     "Overheating (Przegrzanie rdzenia)": "TOPONYM",
     "Seven Grand Sorcerers": "TOPONYM",
     "Magicks War": "TOPONYM",
-    "Eugenics": "TOPONYM"
+    "Eugenics": "TOPONYM",
+    "Iceblade Sorcerer": "TOPONYM",
+    "Far East War": "TOPONYM",
+    "Alphelia": "TOPONYM",
+    "Freesia Rosenkreuz i Wojna na Dalekim Wschodzie": "TOPONYM",
+    "Akashic materia": "TOPONYM",
+    "Butterfly Effect": "TOPONYM",
+    "Seven Grand Sorcerers / Seven Sages": "TOPONYM",
+    "Mag Lodowego Miecza (Iceblade Sorcerer)": "CHREMATONYM",
+    "materia Akashy (Akashic materia)": "CHREMATONYM",
+    "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "CHREMATONYM",
+    "Efekt Motyla (Butterfly Effect)": "CHREMATONYM"
   },
-  "fansub_canon": {}
+  "fansub_canon": {},
+  "continuity_bridge_alerts": {
+    "Mag Lodowego Miecza (Iceblade Sorcerer)": "Zawsze używać ustalonego terminu 'Mag Lodowego Miecza'.",
+    "materia Akashy (Akashic materia)": "Zachować pełną zgodność z glosariuszem sezonu: 'materia Akashy'.",
+    "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "Ściśle rozróżniać 'Siedmiu Wielkich Magów' (frakcja Akademii/sojusznicy) od 'Siedmiu Mędrców' (przeciwnicy).",
+    "Efekt Motyla (Butterfly Effect)": "Zachować nazwę własną 'Efekt Motyla'."
+  },
+  "institutional_toponyms": [
+    "Arnolda"
+  ],
+  "recurring_signs": {
+    "the iceblade sorcerer shall rule the world": "Mag Lodowego Miecza"
+  }
 }

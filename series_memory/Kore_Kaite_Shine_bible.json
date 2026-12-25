@@ -169,11 +169,11 @@
     },
     "SFX": {
       "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "has_verified_gender": false,
+      "confidence": 0.5,
+      "priority": "P2",
       "aliases": [
         "SFX"
       ],
@@ -181,11 +181,11 @@
     },
     "Alien": {
       "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
-      "gender": "MALE",
-      "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "has_verified_gender": false,
+      "confidence": 0.5,
+      "priority": "P2",
       "aliases": [
         "Alien"
       ],
@@ -195,16 +195,17 @@
       "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "Band",
         "Band Leader Cat",
         "Cat",
         "Leader"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "Hebichika-sensei": {
       "gender": "FEMALE",

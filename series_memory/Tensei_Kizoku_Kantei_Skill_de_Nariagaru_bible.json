@@ -16,22 +16,21 @@
       "entity_category": "ANTHROPONYM"
     },
     "Rietz Muses": {
-      "name": "Rietz Muses",
+      "description": "mężczyzna (Główny wasal i prawa ręka Arsa)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
       "aliases": [
         "Muses",
         "Rietz",
         "Rietz Muses"
       ],
-      "description": "mężczyzna (postać)",
       "entity_category": "ANTHROPONYM"
     },
     "Charlotte Wraith": {
-      "description": "postać (Postać)",
+      "description": "kobieta (Młoda czarodziejka i przyjaciółka Arsa)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "has_verified_gender": true,
@@ -45,7 +44,7 @@
       "entity_category": "ANTHROPONYM"
     },
     "Rosell Kischa": {
-      "description": "postać (Postać)",
+      "description": "mężczyzna (Młody strateg i uczony)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
@@ -85,7 +84,7 @@
       "entity_category": "ANTHROPONYM"
     },
     "Mireille Grangeon": {
-      "description": "postać (Postać)",
+      "description": "kobieta (Była doradczyni, mentorka Rosella)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
       "has_verified_gender": true,
@@ -258,45 +257,42 @@
       "entity_category": "ANTHROPONYM"
     },
     "Shin Seymarrow": {
-      "name": "Shin Seymarrow",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
       "aliases": [
         "Seymarrow",
         "Shin",
         "Shin Seymarrow"
       ],
-      "description": "mężczyzna (postać)",
       "entity_category": "ANTHROPONYM"
     },
     "Guard Captain": {
-      "description": "postać (Postać) [MĘŻCZYZNA]",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Guard",
         "Guard Captain"
       ],
       "entity_category": "ANTHROPONYM"
     },
     "Licia Plaid": {
-      "name": "Licia Plaid",
+      "description": "kobieta (Narzeczona Arsa)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
       "aliases": [
         "Licia",
         "Licia Plaid"
       ],
-      "description": "kobieta (postać)",
       "entity_category": "ANTHROPONYM"
     },
     "Hammond Pleide": {
@@ -387,7 +383,6 @@
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "New",
         "New Recruit A",
         "Recruit"
       ],
@@ -401,8 +396,6 @@
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Mother",
-        "Musia's",
         "Musia's Mother"
       ],
       "entity_category": "ANTHROPONYM"
@@ -411,28 +404,29 @@
       "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "New Recruit E",
         "Recruit"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "New Recruit D": {
       "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
-        "New",
         "New Recruit D",
         "Recruit"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "Long-Range Captain": {
       "description": "postać (Postać)",
@@ -467,7 +461,6 @@
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Braham",
         "Braham Joe",
         "Joe"
       ],
@@ -489,14 +482,15 @@
       "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "Canarre",
         "Canarre D"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "Clamant": {
       "description": "postać (Postać)",
@@ -540,16 +534,18 @@
       "description": "MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
+        "Mercenary",
         "Mercenary B"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     },
     "Braham's Bro": {
-      "description": "postać (Postać) [MĘŻCZYZNA]",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
@@ -575,21 +571,19 @@
       "entity_category": "ANTHROPONYM"
     },
     "Young Braham": {
-      "description": "postać (Postać) [MĘŻCZYZNA]",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Braham",
-        "Young",
         "Young Braham"
       ],
       "entity_category": "ANTHROPONYM"
     },
     "Verzud Captain": {
-      "description": "postać (Postać) [MĘŻCZYZNA]",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
@@ -602,7 +596,7 @@
       "entity_category": "ANTHROPONYM"
     },
     "Seitz Captain": {
-      "description": "postać (Postać) [MĘŻCZYZNA]",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
@@ -615,59 +609,379 @@
       "entity_category": "ANTHROPONYM"
     },
     "Zaht's Kid": {
-      "description": "postać (Postać) [MĘŻCZYZNA]",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
       "aliases": [
-        "Kid",
         "Zaht's",
         "Zaht's Kid"
       ],
       "entity_category": "ANTHROPONYM"
     },
     "Maika Fujimiya": {
-      "name": "Maika Fujimiya",
+      "description": "postać (Postać)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
       "aliases": [
         "Maika",
         "Maika Fujimiya"
       ],
-      "description": "KOBIETA (wyodrębniono z relacji serii)",
       "entity_category": "ANTHROPONYM"
     },
     "Rikuya Fujimiya": {
-      "name": "Rikuya Fujimiya",
+      "description": "postać (Postać)",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
-      "has_verified_gender": true,
       "aliases": [
         "Rikuya",
         "Rikuya Fujimiya"
       ],
-      "description": "MĘŻCZYZNA (wyodrębniono z relacji serii)",
       "entity_category": "ANTHROPONYM"
     },
     "Takao Fujimiya": {
-      "name": "Takao Fujimiya",
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Takao",
+        "Takao Fujimiya"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Maria": {
+      "description": "postać (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Maria"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Samkh Soldier A": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Samkh",
+        "Samkh Soldier A"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Samkh Butler": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Butler",
+        "Samkh Butler"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Samkh Soldier B": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Samkh",
+        "Samkh Soldier B"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Noble A": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Noble",
+        "Noble A"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Noble B": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Noble",
+        "Noble B"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Noble D": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Noble",
+        "Noble D"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Nobles": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Nobles"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Butler": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Butler"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Lupa Luzton": {
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Lupa",
+        "Lupa Luzton",
+        "Luzton"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Varge Summard": {
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Summard",
+        "Varge",
+        "Varge Summard"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Kief Venzi": {
+      "description": "postać (Postać)",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Kief",
+        "Kief Venzi",
+        "Venzi"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Canarre Guard": {
+      "description": "Postać epizodyczna / tło",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Canarre Guard"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Assassin Leader": {
+      "description": "postać (Postać)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P1",
+      "has_verified_gender": false,
+      "aliases": [
+        "Assassin Leader"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Natasha Valhan": {
+      "description": "postać (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Natasha",
+        "Natasha Valhan",
+        "Valhan"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Zetz": {
+      "name": "Zetz",
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
       "confidence": 0.95,
       "priority": "P0",
       "has_verified_gender": true,
       "aliases": [
-        "Takao",
-        "Takao Fujimiya"
+        "Zetz"
       ],
       "description": "mężczyzna (postać)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Enan": {
+      "name": "Enan",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Enan"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Thomas": {
+      "name": "Thomas",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Thomas"
+      ],
+      "description": "Postać epizodyczna / tło; MĘŻCZYZNA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Owner": {
+      "name": "Owner",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Owner"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Son": {
+      "name": "Son",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.95,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Son"
+      ],
+      "description": "Postać drugoplanowa",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Lantork": {
+      "name": "Lantork",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Lantork"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Liemas": {
+      "name": "Liemas",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Liemas"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Laq": {
+      "name": "Laq",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Laq"
+      ],
+      "description": "Postać epizodyczna / tło; KOBIETA (zweryfikowano z audio seiyū Whisper)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Doctor": {
+      "name": "Doctor",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Doctor"
+      ],
+      "description": "Postać epizodyczna / tło",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Guard": {
+      "name": "Guard",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Guard"
+      ],
+      "description": "Postać epizodyczna / tło",
       "entity_category": "ANTHROPONYM"
     }
   },
@@ -691,14 +1005,24 @@
     "Dragonslayer Blade": "Smokobójca",
     "Kingdom of Yoh": "Królestwo Yoh",
     "airship": "sterowiec",
-    "magistones": "kamienie magiczne"
+    "magistones": "kamienie magiczne",
+    "Pulreide Fortress": "twierdza Pulreide",
+    "Castle Samkh": "zamek Samkh",
+    "Arcantez": "Arcantez",
+    "Leadership / Prowess / Ingenuity / Diplomacy": "Dowodzenie",
+    "shade magic": "magia cienia",
+    "Eye of Appraisal": "Oko Oceny",
+    "Eye of Tactics": "Oko Taktyki",
+    "Eye of Foresight": "Oko Przewidywania",
+    "poison aqua magia": "trująca magia wody",
+    "senott disease": "choroba senott"
   },
   "relationships": {
-    "Rietz -> Ars": "Zwrot: 'panie Arsie / Lordzie Arsie' (wierny wasal -> pan lenny) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Charlotte -> Ars": "Zwrot: 'na ty / Arsie' (bliska towarzyszka / przyjaciółka -> suweren) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
+    "Rietz -> Ars": "Zwrot: 'panie Arsie' (Wasal i oddany dowódca wobec swojego seniora) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Charlotte -> Ars": "Zwrot: 'Arsie (po imieniu, na ty)' (Bliska przyjaciółka z dzieciństwa) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
     "Mireille -> Ars": "Zwrot: 'młody / panie Arsie' (zastępczyni lorda -> młody senior) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Ars -> Mireille": "Zwrot: 'pani Mireille / na ty' (suweren -> zaufana doradczyni) [OCHRONA PRZESKOKÓW SCEN (Filar CLXV): w rozmowach na osobności po przejściu w otwarciu dialogu stosuj bezpośrednio: 'Więc o co chodzi?'\\NKOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna (zamiast 'Jasne, o co chodzi?' )]",
-    "Licia -> Ars": "Zwrot: 'panie Arsie / Lordzie Arsie' (narzeczona -> narzeczony) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Licia -> Ars": "Zwrot: 'panie Arsie' (Narzeczona o wysokim szacunku dworskim) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Zaht -> Braham": "Zwrot: 'Kapitanie / Braham' (zastępca -> dowódca oddziału) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Ars -> Rietz": "Zwrot: 'na ty / Rietz' (pan lenny -> prawa ręka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Charlotte -> Musia": "Zwrot: 'na ty / Musia' (starsza czarodziejka -> nowa rekrutka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
@@ -707,17 +1031,28 @@
     "Rietz -> Braham": "Zwrot: 'Brahamie / po imieniu na ty' (dowódca / mistrz -> uczeń) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Braham -> Zaht": "Zwrot: 'Zaht / po imieniu na ty' (dowódca -> zastępca / towarzysz broni) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Lantorque -> Borotz": "Zwrot: 'Dowódco Borotzu / Panie dowódco' (podwładny -> głównodowodzący) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Rietz Muses -> Ars Louvent": "Zwrot: 'panie Arsie' (Oddany rycerz i doradca wobec swego suwerena) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Rietz Muses -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Lojalny wasal do swojego pana) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Ars Louvent -> Shin Seymarrow": "Zwrot: 'Shinie / ty' (Młody feudał i wspierany przezeń inżynier-geniusz) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Licia Plaid -> Braham": "Zwrot: 'Brahamie / ty' (Zwierzchniczka wydająca twarde rozkazy generałowi) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Maika Fujimiya -> Rikuya Fujimiya": "Zwrot: 'bracie' (Młodsza siostra wobec starszego brata i suwerena klanu) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+    "Maika Fujimiya -> Rikuya Fujimiya": "Zwrot: 'bracie' (Młodsza siostra wobec starszego brata i suwerena klanu) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars Louvent -> Lupa Luzton": "Zwrot: 'panie Lupa (na pan)' (Sojusznicy i namiestnicy) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Lupa Luzton -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Sojusznicy i namiestnicy) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Varge Summard -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Nowo przyjęty wasal do swojego pana) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars Louvent -> Varge Summard": "Zwrot: 'Varge (na ty)' (Pan do swojego wasala) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Kief Venzi -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Mieszczanin/artysta do szlachcica) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars Louvent -> Kief Venzi": "Zwrot: 'Kief (na ty)' (Szlachcic do młodszego artysty) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Licia Plaid -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Narzeczona do narzeczonego w rejestrze dworskim) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Varge -> Ars": "Zwrot: 'Panie Ars' (Nowy wasal do seniora) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Kief -> Ars": "Zwrot: 'Panie Ars' (Młody artysta do lorda (fałszywa pokora)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Natasha -> Ars": "Zwrot: 'Ars Louvent / ty' (Zabójczyni do celu) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars -> Raven": "Zwrot: 'Ojcze' (Syn i zmarły ojciec) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
   },
   "relations": {
-    "Rietz -> Ars": "Zwrot: 'panie Arsie / Lordzie Arsie' (wierny wasal -> pan lenny) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Charlotte -> Ars": "Zwrot: 'na ty / Arsie' (bliska towarzyszka / przyjaciółka -> suweren) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
+    "Rietz -> Ars": "Zwrot: 'panie Arsie' (Wasal i oddany dowódca wobec swojego seniora) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Charlotte -> Ars": "Zwrot: 'Arsie (po imieniu, na ty)' (Bliska przyjaciółka z dzieciństwa) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
     "Mireille -> Ars": "Zwrot: 'młody / panie Arsie' (zastępczyni lorda -> młody senior) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Ars -> Mireille": "Zwrot: 'pani Mireille / na ty' (suweren -> zaufana doradczyni) [OCHRONA PRZESKOKÓW SCEN (Filar CLXV): w rozmowach na osobności po przejściu w otwarciu dialogu stosuj bezpośrednio: 'Więc o co chodzi?'\\NKOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna (zamiast 'Jasne, o co chodzi?' )]",
-    "Licia -> Ars": "Zwrot: 'panie Arsie / Lordzie Arsie' (narzeczona -> narzeczony) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Licia -> Ars": "Zwrot: 'panie Arsie' (Narzeczona o wysokim szacunku dworskim) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Zaht -> Braham": "Zwrot: 'Kapitanie / Braham' (zastępca -> dowódca oddziału) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Ars -> Rietz": "Zwrot: 'na ty / Rietz' (pan lenny -> prawa ręka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Charlotte -> Musia": "Zwrot: 'na ty / Musia' (starsza czarodziejka -> nowa rekrutka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
@@ -726,10 +1061,21 @@
     "Rietz -> Braham": "Zwrot: 'Brahamie / po imieniu na ty' (dowódca / mistrz -> uczeń) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Braham -> Zaht": "Zwrot: 'Zaht / po imieniu na ty' (dowódca -> zastępca / towarzysz broni) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Lantorque -> Borotz": "Zwrot: 'Dowódco Borotzu / Panie dowódco' (podwładny -> głównodowodzący) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Rietz Muses -> Ars Louvent": "Zwrot: 'panie Arsie' (Oddany rycerz i doradca wobec swego suwerena) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Rietz Muses -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Lojalny wasal do swojego pana) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Ars Louvent -> Shin Seymarrow": "Zwrot: 'Shinie / ty' (Młody feudał i wspierany przezeń inżynier-geniusz) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Licia Plaid -> Braham": "Zwrot: 'Brahamie / ty' (Zwierzchniczka wydająca twarde rozkazy generałowi) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Maika Fujimiya -> Rikuya Fujimiya": "Zwrot: 'bracie' (Młodsza siostra wobec starszego brata i suwerena klanu) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
+    "Maika Fujimiya -> Rikuya Fujimiya": "Zwrot: 'bracie' (Młodsza siostra wobec starszego brata i suwerena klanu) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars Louvent -> Lupa Luzton": "Zwrot: 'panie Lupa (na pan)' (Sojusznicy i namiestnicy) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Lupa Luzton -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Sojusznicy i namiestnicy) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Varge Summard -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Nowo przyjęty wasal do swojego pana) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars Louvent -> Varge Summard": "Zwrot: 'Varge (na ty)' (Pan do swojego wasala) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Kief Venzi -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Mieszczanin/artysta do szlachcica) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars Louvent -> Kief Venzi": "Zwrot: 'Kief (na ty)' (Szlachcic do młodszego artysty) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Licia Plaid -> Ars Louvent": "Zwrot: 'panie Ars (na pan)' (Narzeczona do narzeczonego w rejestrze dworskim) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Varge -> Ars": "Zwrot: 'Panie Ars' (Nowy wasal do seniora) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Kief -> Ars": "Zwrot: 'Panie Ars' (Młody artysta do lorda (fałszywa pokora)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Natasha -> Ars": "Zwrot: 'Ars Louvent / ty' (Zabójczyni do celu) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ars -> Raven": "Zwrot: 'Ojcze' (Syn i zmarły ojciec) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]"
   },
   "declensions": {
     "Ars Louvent": {
@@ -739,8 +1085,7 @@
       "B": "Arsa Louventa",
       "N": "Arsem Louventem",
       "Ms": "Arsie Louvencie",
-      "W": "Arsie Louvencie",
-      "gender": "MALE"
+      "W": "Arsie Louvencie"
     },
     "Rietz Muses": {
       "M": "Rietz Muses",
@@ -748,9 +1093,8 @@
       "C": "Rietzowi Musesowi",
       "B": "Rietza Musesa",
       "N": "Rietzem Musesem",
-      "Ms": "Rietzie Musesie",
-      "W": "Rietzie Musesie",
-      "gender": "MALE"
+      "Ms": "Rietzu Musesie",
+      "W": "Rietzu Musesie"
     },
     "Charlotte Wraith": {
       "M": "Charlotte Wraith",
@@ -759,8 +1103,7 @@
       "B": "Charlotte Wraith",
       "N": "Charlotte Wraith",
       "Ms": "Charlotte Wraith",
-      "W": "Charlotte Wraith",
-      "gender": "FEMALE"
+      "W": "Charlotte Wraith"
     },
     "Rosell Kischa": {
       "M": "Rosell Kischa",
@@ -789,8 +1132,7 @@
       "B": "Ravena Louventa",
       "N": "Ravenem Louventem",
       "Ms": "Ravenie Louvencie",
-      "W": "Ravenie Louvencie",
-      "gender": "MALE"
+      "W": "Ravenie Louvencie"
     },
     "Mireille Grangeon": {
       "M": "Mireille Grangeon",
@@ -799,8 +1141,7 @@
       "B": "Mireille Grangeon",
       "N": "Mireille Grangeon",
       "Ms": "Mireille Grangeon",
-      "W": "Mireille Grangeon",
-      "gender": "FEMALE"
+      "W": "Mireille Grangeon"
     },
     "Fam": {
       "M": "Fam",
@@ -899,8 +1240,7 @@
       "B": "Zahta Brozuda",
       "N": "Zahtem Brozudem",
       "Ms": "Zahcie Brozudzie",
-      "W": "Zahcie Brozudzie",
-      "gender": "MALE"
+      "W": "Zahcie Brozudzie"
     },
     "Musia Trick": {
       "M": "Musia Trick",
@@ -909,8 +1249,7 @@
       "B": "Musię Trick",
       "N": "Musią Trick",
       "Ms": "Musii Trick",
-      "W": "Musio Trick",
-      "gender": "FEMALE"
+      "W": "Musio Trick"
     },
     "Krantz": {
       "M": "Krantz",
@@ -924,13 +1263,12 @@
     },
     "Shin Seymarrow": {
       "M": "Shin Seymarrow",
-      "D": "Shina Seymarrowa",
-      "C": "Shinowi Seymarrowi",
-      "B": "Shina Seymarrowa",
-      "N": "Shinem Seymarrowem",
-      "Ms": "Shinie Seymarrowie",
-      "W": "Shinie Seymarrowie",
-      "gender": "MALE"
+      "D": "Shina Seymarrow",
+      "C": "Shinowi Seymarrow",
+      "B": "Shina Seymarrow",
+      "N": "Shinem Seymarrow",
+      "Ms": "Shinie Seymarrow",
+      "W": "Shinie Seymarrow"
     },
     "Guard Captain": {
       "M": "Guard Captain",
@@ -989,8 +1327,7 @@
       "B": "Borotza Heyganda",
       "N": "Borotzem Heygandem",
       "Ms": "Borotzu Heygandzie",
-      "W": "Borotzu Heygandzie",
-      "gender": "MALE"
+      "W": "Borotzu Heygandzie"
     },
     "Lantark Lodder": {
       "M": "Lantark Lodder",
@@ -1159,8 +1496,7 @@
       "B": "Brahama Bro",
       "N": "Brahamem Bro",
       "Ms": "Brahamie Bro",
-      "W": "Brahamie Bro",
-      "gender": "MALE"
+      "W": "Brahamie Bro"
     },
     "Young Braham": {
       "M": "Young Braham",
@@ -1219,18 +1555,498 @@
       "B": "Rikuyę Fujimiyę",
       "N": "Rikuyą Fujimiyą",
       "Ms": "Rikuyi Fujimiyi",
-      "W": "Rikuyo Fujimiyo",
-      "gender": "MALE"
+      "W": "Rikuyo Fujimiyo"
     },
     "Takao Fujimiya": {
       "M": "Takao Fujimiya",
-      "D": "Takao Fujimiyi",
-      "C": "Takao Fujimiyi",
-      "B": "Takao Fujimiyę",
-      "N": "Takao Fujimiyą",
-      "Ms": "Takao Fujimiyi",
-      "W": "Takao Fujimiyo",
+      "D": "Takao Fujimiya",
+      "C": "Takao Fujimiya",
+      "B": "Takao Fujimiya",
+      "N": "Takao Fujimiya",
+      "Ms": "Takao Fujimiya",
+      "W": "Takao Fujimiya",
       "gender": "MALE"
+    },
+    "Muses": {
+      "M": "Muses",
+      "D": "Musesa",
+      "C": "Musesowi",
+      "B": "Musesa",
+      "N": "Musesem",
+      "Ms": "Musesie",
+      "W": "Musesie"
+    },
+    "Wraith": {
+      "M": "Wraith",
+      "D": "Wraith",
+      "C": "Wraith",
+      "B": "Wraith",
+      "N": "Wraith",
+      "Ms": "Wraith",
+      "W": "Wraith"
+    },
+    "Grangeon": {
+      "M": "Grangeon",
+      "D": "Grangeon",
+      "C": "Grangeon",
+      "B": "Grangeon",
+      "N": "Grangeon",
+      "Ms": "Grangeon",
+      "W": "Grangeon"
+    },
+    "Brozud": {
+      "M": "Brozud",
+      "D": "Brozuda",
+      "C": "Brozudowi",
+      "B": "Brozuda",
+      "N": "Brozudem",
+      "Ms": "Brozudzie",
+      "W": "Brozudzie"
+    },
+    "Trick": {
+      "M": "Trick",
+      "D": "Trick",
+      "C": "Trick",
+      "B": "Trick",
+      "N": "Trick",
+      "Ms": "Trick",
+      "W": "Trick"
+    },
+    "Seymarrow": {
+      "M": "Seymarrow",
+      "D": "Seymarrow",
+      "C": "Seymarrow",
+      "B": "Seymarrow",
+      "N": "Seymarrow",
+      "Ms": "Seymarrow",
+      "W": "Seymarrow"
+    },
+    "Heygand": {
+      "M": "Heygand",
+      "D": "Heyganda",
+      "C": "Heygandowi",
+      "B": "Heyganda",
+      "N": "Heygandem",
+      "Ms": "Heygandzie",
+      "W": "Heygandzie"
+    },
+    "Joe": {
+      "M": "Joe",
+      "D": "Joe",
+      "C": "Joe",
+      "B": "Joe",
+      "N": "Joe",
+      "Ms": "Joe",
+      "W": "Joe"
+    },
+    "Young": {
+      "M": "Young",
+      "D": "Younga",
+      "C": "Youngowi",
+      "B": "Younga",
+      "N": "Youngiem",
+      "Ms": "Youngu",
+      "W": "Youngu"
+    },
+    "Maria": {
+      "M": "Maria",
+      "D": "Marii",
+      "C": "Marii",
+      "B": "Marię",
+      "N": "Marią",
+      "Ms": "Marii",
+      "W": "Mario",
+      "gender": "FEMALE"
+    },
+    "Samkh Soldier A": {
+      "M": "Samkh Soldier A",
+      "D": "Samkha Soldiera A",
+      "C": "Samkhowi Soldierowi A",
+      "B": "Samkha Soldiera A",
+      "N": "Samkhem Soldierem A",
+      "Ms": "Samkhie Soldierze A",
+      "W": "Samkhie Soldierze A"
+    },
+    "Samkh Butler": {
+      "M": "Samkh Butler",
+      "D": "Samkha Butlera",
+      "C": "Samkhowi Butlerowi",
+      "B": "Samkha Butlera",
+      "N": "Samkhem Butlerem",
+      "Ms": "Samkhie Butlerze",
+      "W": "Samkhie Butlerze"
+    },
+    "Samkh Soldier B": {
+      "M": "Samkh Soldier B",
+      "D": "Samkha Soldiera B",
+      "C": "Samkhowi Soldierowi B",
+      "B": "Samkha Soldiera B",
+      "N": "Samkhem Soldierem B",
+      "Ms": "Samkhie Soldierze B",
+      "W": "Samkhie Soldierze B"
+    },
+    "Noble A": {
+      "M": "Noble A",
+      "D": "Noble'a A",
+      "C": "Noble'owi A",
+      "B": "Noble'a A",
+      "N": "Noble'em A",
+      "Ms": "Noble'u A",
+      "W": "Noble A"
+    },
+    "Noble B": {
+      "M": "Noble B",
+      "D": "Noble'a B",
+      "C": "Noble'owi B",
+      "B": "Noble'a B",
+      "N": "Noble'em B",
+      "Ms": "Noble'u B",
+      "W": "Noble B"
+    },
+    "Noble D": {
+      "M": "Noble D",
+      "D": "Noble'a D",
+      "C": "Noble'owi D",
+      "B": "Noble'a D",
+      "N": "Noble'em D",
+      "Ms": "Noble'u D",
+      "W": "Noble D"
+    },
+    "Nobles": {
+      "M": "Nobles",
+      "D": "Noblesa",
+      "C": "Noblesowi",
+      "B": "Noblesa",
+      "N": "Noblesem",
+      "Ms": "Noblesie",
+      "W": "Noblesie"
+    },
+    "Butler": {
+      "M": "Butler",
+      "D": "Butlera",
+      "C": "Butlerowi",
+      "B": "Butlera",
+      "N": "Butlerem",
+      "Ms": "Butlerze",
+      "W": "Butlerze"
+    },
+    "Lupa Luzton": {
+      "M": "Lupa Luzton",
+      "D": "Lupy Luztona",
+      "C": "Lupie Luztonowi",
+      "B": "Lupę Luztona",
+      "N": "Lupą Luztonem",
+      "Ms": "Lupie Luztonie",
+      "W": "Lupo Luztonie"
+    },
+    "Varge Summard": {
+      "M": "Varge Summard",
+      "D": "Varge'a Summarda",
+      "C": "Varge'owi Summardowi",
+      "B": "Varge'a Summarda",
+      "N": "Varge'em Summardem",
+      "Ms": "Varge'u Summardzie",
+      "W": "Varge Summardzie"
+    },
+    "Kief Venzi": {
+      "M": "Kief Venzi",
+      "D": "Kiefa Venzi",
+      "C": "Kiefowi Venzi",
+      "B": "Kiefa Venzi",
+      "N": "Kiefem Venzi",
+      "Ms": "Kiefie Venzi",
+      "W": "Kiefie Venzi"
+    },
+    "Lupa": {
+      "M": "Lupa",
+      "D": "Lupy",
+      "C": "Lupie",
+      "B": "Lupę",
+      "N": "Lupą",
+      "Ms": "Lupie",
+      "W": "Lupo"
+    },
+    "Summard": {
+      "M": "Summard",
+      "D": "Summarda",
+      "C": "Summardowi",
+      "B": "Summarda",
+      "N": "Summardem",
+      "Ms": "Summardzie",
+      "W": "Summardzie"
+    },
+    "Venzi": {
+      "M": "Venzi",
+      "D": "Venzi",
+      "C": "Venzi",
+      "B": "Venzi",
+      "N": "Venzi",
+      "Ms": "Venzi",
+      "W": "Venzi"
+    },
+    "Canarre Guard": {
+      "M": "Canarre Guard",
+      "D": "Canarre'a Guarda",
+      "C": "Canarre'owi Guardowi",
+      "B": "Canarre'a Guarda",
+      "N": "Canarre'em Guardem",
+      "Ms": "Canarre'u Guardzie",
+      "W": "Canarre Guardzie"
+    },
+    "Assassin Leader": {
+      "M": "Assassin Leader",
+      "D": "Assassina Leadera",
+      "C": "Assassinowi Leaderowi",
+      "B": "Assassina Leadera",
+      "N": "Assassinem Leaderem",
+      "Ms": "Assassinie Leaderze",
+      "W": "Assassinie Leaderze"
+    },
+    "Natasha Valhan": {
+      "M": "Natasha Valhan",
+      "D": "Natashy Valhan",
+      "C": "Natashe Valhan",
+      "B": "Natashę Valhan",
+      "N": "Natashą Valhan",
+      "Ms": "Natashe Valhan",
+      "W": "Natasho Valhan",
+      "gender": "FEMALE"
+    },
+    "Natasha": {
+      "M": "Natasha",
+      "D": "Natashy",
+      "C": "Natashe",
+      "B": "Natashę",
+      "N": "Natashą",
+      "Ms": "Natashe",
+      "W": "Natasho"
+    },
+    "Braham": {
+      "M": "Braham",
+      "D": "Brahama",
+      "C": "Brahamowi",
+      "B": "Brahama",
+      "N": "Brahamem",
+      "Ms": "Brahamie",
+      "W": "Brahamie"
+    },
+    "Luzton": {
+      "M": "Luzton",
+      "D": "Luztona",
+      "C": "Luztonowi",
+      "B": "Luztona",
+      "N": "Luztonem",
+      "Ms": "Luztonie",
+      "W": "Luztonie"
+    },
+    "Zetz": {
+      "M": "Zetz",
+      "D": "Zetza",
+      "C": "Zetzowi",
+      "B": "Zetza",
+      "N": "Zetzem",
+      "Ms": "Zetzu",
+      "W": "Zetzu",
+      "gender": "MALE"
+    },
+    "Enan": {
+      "M": "Enan",
+      "D": "Enana",
+      "C": "Enanowi",
+      "B": "Enana",
+      "N": "Enanem",
+      "Ms": "Enanie",
+      "W": "Enanie"
+    },
+    "Thomas": {
+      "M": "Thomas",
+      "D": "Thomasa",
+      "C": "Thomasowi",
+      "B": "Thomasa",
+      "N": "Thomasem",
+      "Ms": "Thomasie",
+      "W": "Thomasie"
+    },
+    "Owner": {
+      "M": "Owner",
+      "D": "Ownera",
+      "C": "Ownerowi",
+      "B": "Ownera",
+      "N": "Ownerem",
+      "Ms": "Ownerze",
+      "W": "Ownerze"
+    },
+    "Son": {
+      "M": "Son",
+      "D": "Sona",
+      "C": "Sonowi",
+      "B": "Sona",
+      "N": "Sonem",
+      "Ms": "Sonie",
+      "W": "Sonie",
+      "gender": "MALE"
+    },
+    "Lantork": {
+      "M": "Lantork",
+      "D": "Lantorka",
+      "C": "Lantorkowi",
+      "B": "Lantorka",
+      "N": "Lantorkiem",
+      "Ms": "Lantorku",
+      "W": "Lantorku"
+    },
+    "Liemas": {
+      "M": "Liemas",
+      "D": "Liemasa",
+      "C": "Liemasowi",
+      "B": "Liemasa",
+      "N": "Liemasem",
+      "Ms": "Liemasie",
+      "W": "Liemasie"
+    },
+    "Laq": {
+      "M": "Laq",
+      "D": "Laq",
+      "C": "Laq",
+      "B": "Laq",
+      "N": "Laq",
+      "Ms": "Laq",
+      "W": "Laq"
+    },
+    "Ars": {
+      "M": "Ars",
+      "D": "Arsa",
+      "C": "Arsowi",
+      "B": "Arsa",
+      "N": "Arsem",
+      "Ms": "Arsie",
+      "W": "Arsie"
+    },
+    "Rietz": {
+      "M": "Rietz",
+      "D": "Rietza",
+      "C": "Rietzowi",
+      "B": "Rietza",
+      "N": "Rietzem",
+      "Ms": "Rietzu",
+      "W": "Rietzu"
+    },
+    "Charlotte": {
+      "M": "Charlotte",
+      "D": "Charlotte",
+      "C": "Charlotte",
+      "B": "Charlotte",
+      "N": "Charlotte",
+      "Ms": "Charlotte",
+      "W": "Charlotte"
+    },
+    "Raven": {
+      "M": "Raven",
+      "D": "Ravena",
+      "C": "Ravenowi",
+      "B": "Ravena",
+      "N": "Ravenem",
+      "Ms": "Ravenie",
+      "W": "Ravenie"
+    },
+    "Mireille": {
+      "M": "Mireille",
+      "D": "Mireille",
+      "C": "Mireille",
+      "B": "Mireille",
+      "N": "Mireille",
+      "Ms": "Mireille",
+      "W": "Mireille"
+    },
+    "Zaht": {
+      "M": "Zaht",
+      "D": "Zahta",
+      "C": "Zahtowi",
+      "B": "Zahta",
+      "N": "Zahtem",
+      "Ms": "Zahcie",
+      "W": "Zahcie"
+    },
+    "Shin": {
+      "M": "Shin",
+      "D": "Shina",
+      "C": "Shinowi",
+      "B": "Shina",
+      "N": "Shinem",
+      "Ms": "Shinie",
+      "W": "Shinie"
+    },
+    "Kief": {
+      "M": "Kief",
+      "D": "Kiefa",
+      "C": "Kiefowi",
+      "B": "Kiefa",
+      "N": "Kiefem",
+      "Ms": "Kiefie",
+      "W": "Kiefie"
+    },
+    "Kischa": {
+      "M": "Kischa",
+      "D": "Kischy",
+      "C": "Kische",
+      "B": "Kischę",
+      "N": "Kischą",
+      "Ms": "Kische",
+      "W": "Kischo"
+    },
+    "Rosell": {
+      "M": "Rosell",
+      "D": "Rosella",
+      "C": "Rosellowi",
+      "B": "Rosella",
+      "N": "Rosellem",
+      "Ms": "Rosellu",
+      "W": "Rosellu"
+    },
+    "Licia": {
+      "M": "Licia",
+      "D": "Licii",
+      "C": "Licii",
+      "B": "Licię",
+      "N": "Licią",
+      "Ms": "Licii",
+      "W": "Licio"
+    },
+    "Musia": {
+      "M": "Musia",
+      "D": "Musii",
+      "C": "Musii",
+      "B": "Musię",
+      "N": "Musią",
+      "Ms": "Musii",
+      "W": "Musio"
+    },
+    "Borotz": {
+      "M": "Borotz",
+      "D": "Borotza",
+      "C": "Borotzowi",
+      "B": "Borotza",
+      "N": "Borotzem",
+      "Ms": "Borotzu",
+      "W": "Borotzu"
+    },
+    "Rikuya": {
+      "M": "Rikuya",
+      "D": "Rikuyi",
+      "C": "Rikuyi",
+      "B": "Rikuyę",
+      "N": "Rikuyą",
+      "Ms": "Rikuyi",
+      "W": "Rikuyo"
+    },
+    "Varge": {
+      "M": "Varge",
+      "D": "Varge'a",
+      "C": "Varge'owi",
+      "B": "Varge'a",
+      "N": "Varge'em",
+      "Ms": "Varge'u",
+      "W": "Varge"
     }
   },
   "hypocorisms": {},
@@ -1242,13 +2058,21 @@
     "Katalizatory magii (catalyzers)": "Utrzymać termin 'katalizator magii' dla dużych urządzeń wzmacniających zaklęcia Charlotte i czarodziejów.",
     "Żniwiarz z Louvent (Reaper of Louvent)": "Przydomek bojowy Rietza Musesa. zachowaj ten wariant zamiast 'Kosiarz' ani inne warianty.",
     "Wojna domowa w Missianie": "Egzekucja młodszego brata Vasmarque'a przez Courana i rozstrzygnięcie walk o władzę w prowincji.",
-    "Magiczne sterowce Shina": "Innowacje Seymarrowa oparte na technologii napędu kamieniami magicznymi, które przechyliły szalę w bitwie z Seitz."
+    "Magiczne sterowce Shina": "Innowacje Seymarrowa oparte na technologii napędu kamieniami magicznymi, które przechyliły szalę w bitwie z Seitz.",
+    "Appraisal Skill / Appraisal": "Konsekwentnie stosować kanoniczne odpowiedniki: 'umiejętność oceny' oraz 'Ocena'.",
+    "Headman of Canarre": "Konsekwentnie stosować 'namiestnik Canarre'.",
+    "Province of Missian / Summerforth Empire / Seitz": "Zachować kanoniczne nazwy: prowincja Missian, Cesarstwo Summerforth, Seitz.",
+    "Reaper of Louvent": "Przydomek Arsa tłumaczyć konsekwentnie jako 'Żniwiarz z Louvent'.",
+    "Eye of Appraisal / Eye of Tactics / Eye of Foresight": "Zachować spójność z 'umiejętność oceny' / 'Oko Oceny', 'Oko Taktyki', 'Oko Przewidywania'.",
+    "aqua magia": "Zgodnie z glosariuszem sezonu tłumaczyć jako 'magia wody' (np. 'trująca magia wody' lub 'magia wody trucizny')."
   },
   "episodes_translated": [
     "[DKB] Tensei Kizoku, Kantei Skill de Nariagaru - S03E01 [1080p][HEVC x265 10bit][Multi-Subs][30E39E34]",
     "[DKB] Tensei Kizoku, Kantei Skill de Nariagaru - S03E02 [1080p][HEVC x265 10bit][Multi-Subs][6FFAB792]",
     "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru - 27 [1080p HEVC][619E51AE]",
-    "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru - 30 [1080p HEVC][95CBE6D5]"
+    "[ASW] Tensei Kizoku, Kantei Skill de Nariagaru - 30 [1080p HEVC][95CBE6D5]",
+    "[SubsPlease] Tensei Kizoku, Kantei Skill de Nariagaru - 35 (1080p) [7405F2C0]",
+    "[SubsPlease] Tensei Kizoku, Kantei Skill de Nariagaru - 36 (1080p) [42BFADEB]"
   ],
   "batch_stats": {
     "[DKB] Tensei Kizoku, Kantei Skill de Nariagaru - S03E01 [1080p][HEVC x265 10bit][Multi-Subs][30E39E34]": {
@@ -1274,6 +2098,18 @@
       "batches": 17,
       "avg_batch_size": 19.5,
       "cost_pln": 3.72
+    },
+    "[SubsPlease] Tensei Kizoku, Kantei Skill de Nariagaru - 35 (1080p) [7405F2C0]": {
+      "dialogues": 359,
+      "batches": 7,
+      "avg_batch_size": 51.3,
+      "cost_pln": 2.65
+    },
+    "[SubsPlease] Tensei Kizoku, Kantei Skill de Nariagaru - 36 (1080p) [42BFADEB]": {
+      "dialogues": 427,
+      "batches": 9,
+      "avg_batch_size": 47.4,
+      "cost_pln": 2.77
     }
   },
   "entity_categories": {
@@ -1327,6 +2163,24 @@
     "Maika Fujimiya": "ANTHROPONYM",
     "Rikuya Fujimiya": "ANTHROPONYM",
     "Takao Fujimiya": "ANTHROPONYM",
+    "Maria": "ANTHROPONYM",
+    "Samkh Soldier A": "ANTHROPONYM",
+    "Samkh Butler": "ANTHROPONYM",
+    "Samkh Soldier B": "ANTHROPONYM",
+    "Noble A": "ANTHROPONYM",
+    "Noble B": "ANTHROPONYM",
+    "Noble D": "ANTHROPONYM",
+    "Nobles": "ANTHROPONYM",
+    "Butler": "ANTHROPONYM",
+    "Lupa Luzton": "ANTHROPONYM",
+    "Varge Summard": "ANTHROPONYM",
+    "Kief Venzi": "ANTHROPONYM",
+    "Canarre Guard": "ANTHROPONYM",
+    "Assassin Leader": "ANTHROPONYM",
+    "Natasha Valhan": "ANTHROPONYM",
+    "Summerforth": "TOPONYM",
+    "Yoh": "TOPONYM",
+    "Luzton": "TOPONYM",
     "Appraisal Skill": "TOPONYM",
     "Headman": "TOPONYM",
     "Province of Missian": "TOPONYM",
@@ -1339,14 +2193,22 @@
     "Coumeire Domain": "TOPONYM",
     "Torbequista": "TOPONYM",
     "Rulla leaves": "TOPONYM",
-    "Reaper of Louvent": "TOPONYM",
-    "aqua magia": "TOPONYM",
     "rear guard": "TOPONYM",
     "catalyzer": "TOPONYM",
     "Dragonslayer Blade": "TOPONYM",
     "Kingdom of Yoh": "TOPONYM",
     "airship": "TOPONYM",
     "magistones": "TOPONYM",
+    "Pulreide Fortress": "TOPONYM",
+    "Castle Samkh": "TOPONYM",
+    "Arcantez": "TOPONYM",
+    "Leadership / Prowess / Ingenuity / Diplomacy": "TOPONYM",
+    "shade magic": "TOPONYM",
+    "Eye of Appraisal": "CHREMATONYM",
+    "Eye of Tactics": "CHREMATONYM",
+    "Eye of Foresight": "CHREMATONYM",
+    "poison aqua magia": "CHREMATONYM",
+    "senott disease": "CHREMATONYM",
     "Headman of Canarre District": "TOPONYM",
     "Missian Succession War": "TOPONYM",
     "Ocena (Appraisal)": "TOPONYM",
@@ -1354,7 +2216,21 @@
     "Katalizatory magii (catalyzers)": "TOPONYM",
     "Żniwiarz z Louvent (Reaper of Louvent)": "TOPONYM",
     "Wojna domowa w Missianie": "TOPONYM",
-    "Magiczne sterowce Shina": "TOPONYM"
+    "Magiczne sterowce Shina": "TOPONYM",
+    "Appraisal Skill / Appraisal": "TOPONYM",
+    "Headman of Canarre": "TOPONYM",
+    "Province of Missian / Summerforth Empire / Seitz": "TOPONYM",
+    "Reaper of Louvent": "TOPONYM",
+    "Eye of Appraisal / Eye of Tactics / Eye of Foresight": "CHREMATONYM",
+    "aqua magia": "TOPONYM"
   },
-  "fansub_canon": {}
+  "institutional_toponyms": [
+    "Summerforth",
+    "Yoh"
+  ],
+  "fansub_canon": {},
+  "continuity_bridge_alerts": {
+    "Eye of Appraisal / Eye of Tactics / Eye of Foresight": "Zachować spójność z 'umiejętność oceny' / 'Oko Oceny', 'Oko Taktyki', 'Oko Przewidywania'.",
+    "aqua magia": "Zgodnie z glosariuszem sezonu tłumaczyć jako 'magia wody' (np. 'trująca magia wody' lub 'magia wody trucizny')."
+  }
 }

@@ -210,13 +210,14 @@
       "description": "KOBIETA (zweryfikowano z audio seiyū Whisper)",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
-      "confidence": 0.95,
-      "priority": "P0",
+      "has_verified_gender": false,
+      "confidence": 0.8,
+      "priority": "P1",
       "aliases": [
         "Muller"
       ],
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "whisper_audio"
     }
   },
   "glossary": {
