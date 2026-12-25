@@ -500,8 +500,9 @@ class EpisodeFlightRecorder:
         scene_snapper: Optional[Dict[str, Any]] = None,
         contact_sheets: Optional[Dict[str, Any]] = None,
         recurring_signs: Optional[Dict[str, Any]] = None,
+        gender_ssot: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Standard 15.5b: Rejestruje zbiorczy stan zdrowia podsystemów raz na odcinek przed quality_gate_pricing."""
+        """Standard 15.5b + 16.0b: Rejestruje zbiorczy stan zdrowia podsystemów raz na odcinek przed quality_gate_pricing."""
         payload: Dict[str, Any] = {
             "whisper": dict(whisper or {}),
             "f0_diarizer": dict(f0_diarizer or {}),
@@ -509,6 +510,8 @@ class EpisodeFlightRecorder:
             "contact_sheets": dict(contact_sheets or {}),
             "recurring_signs": dict(recurring_signs or {}),
         }
+        if gender_ssot is not None:
+            payload["gender_ssot"] = dict(gender_ssot)
         text_lines = [
             f"Whisper ASR: {json.dumps(payload['whisper'], default=_safe_json_default, ensure_ascii=False)}",
             f"F0 Diarizer: {json.dumps(payload['f0_diarizer'], default=_safe_json_default, ensure_ascii=False)}",
@@ -516,6 +519,10 @@ class EpisodeFlightRecorder:
             f"Contact Sheets: {json.dumps(payload['contact_sheets'], default=_safe_json_default, ensure_ascii=False)}",
             f"Recurring Signs: {json.dumps(payload['recurring_signs'], default=_safe_json_default, ensure_ascii=False)}",
         ]
+        if gender_ssot is not None:
+            text_lines.append(
+                f"Gender SSOT: {json.dumps(payload['gender_ssot'], default=_safe_json_default, ensure_ascii=False)}"
+            )
         self.record_event("subsystem_health", payload)
         self.write_log_section("[ZDROWIE PODSYSTEMÓW WEJŚCIOWYCH (SUBSYSTEM HEALTH)]", "\n".join(text_lines))
 

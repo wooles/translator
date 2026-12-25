@@ -18,7 +18,7 @@ import logging
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
-from typing import Dict, List, Any, Optional, Set, Tuple, Union, Literal, FrozenSet
+from typing import Dict, List, Any, Optional, Set, Tuple, Union, Literal, FrozenSet, Sequence, Mapping
 
 
 def _write_json_atomic(target_path: Path, payload: Any) -> None:
@@ -43,6 +43,8 @@ def _write_json_atomic(target_path: Path, payload: Any) -> None:
             pass
         raise
 from collections import Counter, defaultdict
+from dataclasses import dataclass
+from types import MappingProxyType
 from pydantic import BaseModel, Field, ConfigDict
 from enum import Enum
 from metadata import normalize_ascii_diacritics, normalize_actor_tag
@@ -51,6 +53,231 @@ class EntityCategory(str, Enum):
     ANTHROPONYM = "ANTHROPONYM"
     TOPONYM = "TOPONYM"
     CHREMATONYM = "CHREMATONYM"
+
+
+# Standard 16.0b: Provenance guards & Immutable Episode CharacterGenderSSOT
+_AUDIO_OR_WHISPER_DESC_RE = re.compile(
+    r"(?:zweryfikowano\s+z\s+audio|audio\s+seiy[uū]|whisper|f0_audio)",
+    re.IGNORECASE,
+)
+_NON_P0_PROVENANCE_SOURCES: FrozenSet[str] = frozenset({
+    "whisper_audio",
+    "f0_audio",
+    "profiler_inference",
+    "whisper",
+    "lexical_role",
+})
+_ORDINAL_EXTRA_ACTOR_RE = re.compile(
+    r"^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+(?:\s+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+){0,3}(?:\s+(?:[A-Z]|\d+)|\d+)$"
+)
+_EXPLICIT_TECHNICAL_NOISE_LABELS: FrozenSet[str] = frozenset({
+    "sfx", "bgm", "sound", "sounds", "sign", "signs", "title", "titles",
+    "caption", "captions", "subtitle", "subtitles", "typeset", "typesetting",
+    "screen", "text", "txt", "alien", "aliens", "monster", "monsters",
+    "creature", "creatures", "beast", "beasts", "noise", "ambient", "audio",
+    "radio", "tv", "phone", "narrator", "narration", "announcer", "voiceover",
+})
+_EN_3P_MALE_PRON_RE = re.compile(r"\b(?:he|him|his|himself|he's|he'd|he'll)\b", re.IGNORECASE)
+_EN_3P_FEMALE_PRON_RE = re.compile(r"\b(?:she|her|hers|herself|she's|she'd|she'll)\b", re.IGNORECASE)
+_EN_POSSESSIVE_KINSHIP_RE = re.compile(
+    r"^(?:'s|’s)\s+(?:father|mother|dad|mom|brother|sister|son|daughter|husband|wife|"
+    r"boyfriend|girlfriend|king|queen|prince|princess|uncle|aunt|grandfather|grandmother|"
+    r"master|mentor|boss|friend|teacher|senpai|captain|commander|lord|lady)\b",
+    re.IGNORECASE,
+)
+_EN_AUDIT_STOPWORD_TOKENS: FrozenSet[str] = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "they", "them", "their",
+    "she", "her", "hers", "him", "his", "you", "your", "our", "out", "all", "one",
+    "two", "man", "men", "boy", "girl", "woman", "women", "who", "what", "when",
+    "where", "why", "how", "not", "but", "are", "was", "were", "has", "had", "have",
+    "will", "can", "may", "now", "here", "there", "then", "just", "very", "well",
+    "yes", "hey", "wait", "stop", "look", "come", "don", "won", "isn", "aren",
+})
+
+
+def _is_non_p0_provenance_record(rec: Any) -> bool:
+    """Returns True if a SeriesBible character record originates from non-P0 audio/Whisper/profiler heuristics."""
+    if not isinstance(rec, dict):
+        return bool(_AUDIO_OR_WHISPER_DESC_RE.search(str(rec or "")))
+    g_src = str(rec.get("gender_source") or "").strip().lower()
+    src = str(rec.get("source") or "").strip().lower()
+    if g_src in _NON_P0_PROVENANCE_SOURCES or src in _NON_P0_PROVENANCE_SOURCES:
+        return True
+    desc = str(rec.get("description") or "")
+    notes = str(rec.get("notes") or "")
+    if _AUDIO_OR_WHISPER_DESC_RE.search(f"{desc} {notes}"):
+        return True
+    return False
+
+
+def _infer_non_p0_source_label(rec: Any) -> str:
+    """Infers canonical non-P0 provenance tag ('f0_audio', 'whisper_audio', 'profiler_inference', 'lexical_role')."""
+    if isinstance(rec, dict):
+        g_src = str(rec.get("gender_source") or "").strip().lower()
+        if g_src in _NON_P0_PROVENANCE_SOURCES:
+            return "whisper_audio" if g_src == "whisper" else g_src
+        src = str(rec.get("source") or "").strip().lower()
+        if src in _NON_P0_PROVENANCE_SOURCES:
+            return "whisper_audio" if src == "whisper" else src
+        combined = f"{rec.get('description', '')} {rec.get('notes', '')}".lower()
+    else:
+        combined = str(rec or "").lower()
+    if "f0_audio" in combined:
+        return "f0_audio"
+    if _AUDIO_OR_WHISPER_DESC_RE.search(combined):
+        return "whisper_audio"
+    return "profiler_inference"
+
+
+def _is_audio_or_extra_noise_label(name: str) -> bool:
+    """Returns True for technical/SFX/generic/numbered/lettered extra labels barred from audio gender binding."""
+    raw = str(name or "").strip()
+    if not raw:
+        return True
+    clean = extract_clean_speaker_name(raw).strip() if "extract_clean_speaker_name" in globals() else raw
+    if not clean:
+        return True
+    low = clean.lower()
+    if low in _EXPLICIT_TECHNICAL_NOISE_LABELS or raw.lower() in _EXPLICIT_TECHNICAL_NOISE_LABELS:
+        return True
+    if "is_technical_non_person_label" in globals() and (
+        is_technical_non_person_label(raw) or is_technical_non_person_label(clean)
+    ):
+        return True
+    if "is_sign_entity" in globals() and (is_sign_entity(raw) or is_sign_entity(clean)):
+        return True
+    if "is_generic_actor_or_category" in globals() and (
+        is_generic_actor_or_category(raw) or is_generic_actor_or_category(clean)
+    ):
+        return True
+    if _ORDINAL_EXTRA_ACTOR_RE.match(clean):
+        return True
+    return False
+
+
+@dataclass(frozen=True)
+class CharacterGenderRecord:
+    """Immutable single-source-of-truth gender record for one character within an episode (Standard 16.0b)."""
+    canonical_name: str
+    gender: str  # "MALE", "FEMALE", "UNKNOWN"
+    grammatical_gender: str  # "MASCULINE", "FEMININE", "UNKNOWN"
+    priority: str  # "P0", "P1", "P2"
+    has_verified_gender: bool
+    confidence: float
+    source: str
+    aliases: Tuple[str, ...] = ()
+
+
+class CharacterGenderSSOT:
+    """
+    Immutable episode-wide Single Source of Truth for character genders (Standard 16.0b).
+    Built once per episode before SceneDiscourseGraph and shared identically across Discourse, F1, F2, and EQG.
+    """
+
+    def __init__(
+        self,
+        records: Mapping[str, CharacterGenderRecord],
+        contradictions: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> None:
+        self._records: Mapping[str, CharacterGenderRecord] = MappingProxyType(dict(records))
+        self._contradictions: Tuple[Dict[str, Any], ...] = tuple(dict(c) for c in (contradictions or ()))
+
+        alias_index: Dict[str, str] = {}
+        # Pass 1: exact canonical names take precedence
+        for canon_name, rec in self._records.items():
+            for key_cand in (
+                canon_name.strip().lower(),
+                extract_clean_speaker_name(canon_name).strip().lower(),
+                normalize_ascii_diacritics(extract_clean_speaker_name(canon_name).strip().lower()),
+            ):
+                if key_cand:
+                    alias_index[key_cand] = canon_name
+        # Pass 2: aliases (avoid overwriting exact canonical keys; track collisions)
+        alias_owners: Dict[str, Set[str]] = defaultdict(set)
+        for canon_name, rec in self._records.items():
+            for al in rec.aliases:
+                al_s = str(al or "").strip()
+                if not al_s:
+                    continue
+                for key_cand in (
+                    al_s.lower(),
+                    extract_clean_speaker_name(al_s).strip().lower(),
+                    normalize_ascii_diacritics(extract_clean_speaker_name(al_s).strip().lower()),
+                ):
+                    if key_cand and key_cand not in alias_index:
+                        alias_owners[key_cand].add(canon_name)
+        for key_cand, owners in alias_owners.items():
+            if len(owners) == 1:
+                alias_index[key_cand] = next(iter(owners))
+
+        self._alias_index: Mapping[str, str] = MappingProxyType(alias_index)
+
+    @property
+    def records(self) -> Mapping[str, CharacterGenderRecord]:
+        return self._records
+
+    @property
+    def contradictions(self) -> Tuple[Dict[str, Any], ...]:
+        return self._contradictions
+
+    def resolve(self, name: Optional[str]) -> Optional[CharacterGenderRecord]:
+        """O(1) lookup by canonical name or unique alias."""
+        if not name or not isinstance(name, str):
+            return None
+        raw_l = name.strip().lower()
+        if not raw_l:
+            return None
+        canon = self._alias_index.get(raw_l)
+        if canon is None:
+            clean_l = extract_clean_speaker_name(name).strip().lower()
+            canon = self._alias_index.get(clean_l)
+            if canon is None and clean_l:
+                canon = self._alias_index.get(normalize_ascii_diacritics(clean_l))
+        return self._records.get(canon) if canon is not None else None
+
+    def get_gender(self, name: Optional[str]) -> str:
+        rec = self.resolve(name)
+        return rec.gender if rec is not None else "UNKNOWN"
+
+    def is_verified_p0(self, name: Optional[str]) -> bool:
+        """Returns True ONLY for genuine verified P0 records (never Whisper/F0/profiler/contradicted)."""
+        rec = self.resolve(name)
+        if rec is None:
+            return False
+        return (
+            rec.gender in ("MALE", "FEMALE")
+            and rec.priority == "P0"
+            and rec.has_verified_gender is True
+            and rec.source not in _NON_P0_PROVENANCE_SOURCES
+            and rec.source != "contradicted_by_en_script"
+        )
+
+    def summary_stats(self) -> Dict[str, Any]:
+        p0_count = sum(
+            1
+            for r in self._records.values()
+            if r.gender in ("MALE", "FEMALE")
+            and r.priority == "P0"
+            and r.has_verified_gender is True
+            and r.source not in _NON_P0_PROVENANCE_SOURCES
+            and r.source != "contradicted_by_en_script"
+        )
+        p1_count = sum(
+            1
+            for r in self._records.values()
+            if r.gender in ("MALE", "FEMALE")
+            and not (
+                r.priority == "P0"
+                and r.has_verified_gender is True
+                and r.source not in _NON_P0_PROVENANCE_SOURCES
+            )
+        )
+        return {
+            "total_characters": len(self._records),
+            "p0_count": p0_count,
+            "p1_count": p1_count,
+            "contradictions": [dict(c) for c in self._contradictions],
+        }
 
 
 # Sylabiczny profil japoński i fonotaktyka końcowego -e (Filar IV / Zasada 15 AGENTS.md)
@@ -6683,18 +6910,29 @@ class SeriesBible:
                 final_desc = description or existing_desc or f"Postać ({norm_gender.lower()})"
 
             speech_reg = speech_register or kwargs.get("speech_style_pl") or kwargs.get("speech_register") or (existing_char.get("speech_register") if isinstance(existing_char, dict) else None)
+            explicit_conf = kwargs.get("confidence")
+            if explicit_conf is not None:
+                try:
+                    final_conf = float(explicit_conf)
+                except (TypeError, ValueError):
+                    final_conf = 0.95 if has_verified_gender else 0.80
+            else:
+                final_conf = 0.95 if has_verified_gender else (0.80 if norm_gender in ("MALE", "FEMALE") else 0.50)
 
             record = {
                 "name": clean_name,
                 "gender": norm_gender,
                 "grammatical_gender": gram_gender,
-                "confidence": 0.95,
+                "confidence": final_conf,
                 "priority": priority,
                 "has_verified_gender": has_verified_gender,
                 "aliases": combined_aliases,
                 "description": final_desc,
                 "entity_category": "ANTHROPONYM"
             }
+            explicit_g_src = kwargs.get("gender_source")
+            if explicit_g_src:
+                record["gender_source"] = str(explicit_g_src).strip()
             if speech_reg:
                 record["speech_register"] = str(speech_reg).strip()
             self.data["characters"][clean_name] = record
@@ -6837,7 +7075,7 @@ class SeriesBible:
                                 existing["source"] = "anilist"
                                 existing["description"] = c_desc or f"postać ({c_role})"
 
-            # 2. Postacie z EpisodeProfile.character_dossiers
+            # 2. Postacie z EpisodeProfile.character_dossiers (Standard 16.0b: max P1 / has_verified_gender=False)
             if episode_profile and getattr(episode_profile, "character_dossiers", None):
                 for cd in episode_profile.character_dossiers:
                     cd_name = getattr(cd, "name", None)
@@ -6850,15 +7088,17 @@ class SeriesBible:
                     cd_is_female = ("FEMALE" in cd_gen_raw or "FEMININE" in cd_gen_raw)
                     cd_gen = "MALE" if cd_is_male else ("FEMALE" if cd_is_female else None)
                     cd_role = getattr(cd, "age_and_role", "postać") or "postać"
-                    
+
                     curr = self.data["characters"].get(cd_name)
                     if not curr or not isinstance(curr, dict):
                         self.sync_verified_profile_entity(
                             name=cd_name,
                             gender=cd_gen or "UNKNOWN",
-                            has_verified_gender=bool(cd_gen),
+                            has_verified_gender=False,
                             description=cd_role,
-                            priority="P0" if cd_gen else "P1"
+                            priority="P1",
+                            confidence=0.80 if cd_gen else 0.50,
+                            gender_source="profiler_inference",
                         )
                     else:
                         if cd_gen:
@@ -6866,21 +7106,24 @@ class SeriesBible:
                             curr_ent_cat = str(curr.get("entity_category") or "").strip().upper()
                             curr_g = str(curr.get("gender") or "").strip().upper()
                             curr_prio = str(curr.get("priority") or "").strip().upper()
-                            curr_verified = bool(curr.get("has_verified_gender")) or curr_prio == "P0"
+                            curr_verified = (
+                                (bool(curr.get("has_verified_gender")) or curr_prio == "P0")
+                                and not _is_non_p0_provenance_record(curr)
+                            )
                             is_curr_coll_or_nonhuman = (
                                 "rola zbiorowa" in curr_desc_low
                                 or (bool(curr_ent_cat) and curr_ent_cat != EntityCategory.ANTHROPONYM.value)
                             )
-                            is_verified_conflict = curr_verified and curr_g in ("MALE", "FEMALE") and curr_g != cd_gen
-                            if not is_curr_coll_or_nonhuman and not is_verified_conflict:
+                            if not is_curr_coll_or_nonhuman and not curr_verified:
                                 curr["gender"] = cd_gen
                                 curr["grammatical_gender"] = "MASCULINE" if cd_gen == "MALE" else "FEMININE"
-                                curr["has_verified_gender"] = True
-                                curr["confidence"] = 0.95
-                                curr["priority"] = "P0"
+                                curr["has_verified_gender"] = False
+                                curr["confidence"] = 0.80
+                                curr["priority"] = "P1"
+                                curr["gender_source"] = "profiler_inference"
                                 self.data.setdefault("declensions", {})[cd_name] = generate_polish_name_declension(cd_name, cd_gen)
 
-            # 3. Deklinacje i autoreferencja z EpisodeProfile.name_declensions
+            # 3. Deklinacje i autoreferencja z EpisodeProfile.name_declensions (Standard 16.0b: max P1 / has_verified_gender=False)
             if episode_profile and getattr(episode_profile, "name_declensions", None):
                 for nd in episode_profile.name_declensions:
                     nd_name = getattr(nd, "character_name", None)
@@ -6896,7 +7139,7 @@ class SeriesBible:
                         "W": getattr(nd, "wolacz", None) or nd_name,
                     }
                     self.data.setdefault("declensions", {})[nd_name] = paradigm
-                    
+
                     # Weryfikacja męskiego paradygmatu / zaimka autoreferencyjnego
                     nd_gen_raw = str(getattr(nd, "gender", "") or getattr(nd, "grammatical_gender", "") or "").upper()
                     is_masc_decl = (
@@ -6904,7 +7147,7 @@ class SeriesBible:
                         bool(paradigm["N"] and (paradigm["N"].endswith("em") or paradigm["N"].endswith("im") or paradigm["N"].endswith("ym"))) or
                         bool(paradigm["D"] and (paradigm["D"].endswith("a") or paradigm["D"].endswith("u") or paradigm["D"].endswith("ego") or paradigm["D"].endswith("emu")))
                     )
-                    
+
                     char_entry = self.data["characters"].get(nd_name)
                     if not char_entry or not isinstance(char_entry, dict):
                         c_gen = "MALE" if is_masc_decl else ("FEMALE" if "FEMALE" in nd_gen_raw else None)
@@ -6914,20 +7157,26 @@ class SeriesBible:
                             "grammatical_gender": "MASCULINE" if c_gen == "MALE" else ("FEMININE" if c_gen == "FEMALE" else None),
                             "role": "postać",
                             "description": "postać",
-                            "confidence": 0.95 if c_gen else 0.5,
-                            "priority": "P0" if c_gen else "P1",
-                            "has_verified_gender": bool(c_gen),
+                            "confidence": 0.80 if c_gen else 0.50,
+                            "priority": "P1",
+                            "has_verified_gender": False,
+                            "gender_source": "profiler_inference",
                             "aliases": []
                         }
                     else:
-                        if is_masc_decl and (not char_entry.get("has_verified_gender") or not char_entry.get("gender")):
+                        is_entry_p0 = (
+                            (bool(char_entry.get("has_verified_gender")) or str(char_entry.get("priority") or "").upper() == "P0")
+                            and not _is_non_p0_provenance_record(char_entry)
+                        )
+                        if is_masc_decl and not is_entry_p0 and not char_entry.get("gender"):
                             char_entry["gender"] = "MALE"
                             char_entry["grammatical_gender"] = "MASCULINE"
-                            char_entry["confidence"] = 0.95
-                            char_entry["priority"] = "P0"
-                            char_entry["has_verified_gender"] = True
+                            char_entry["confidence"] = 0.80
+                            char_entry["priority"] = "P1"
+                            char_entry["has_verified_gender"] = False
+                            char_entry["gender_source"] = "profiler_inference"
 
-            # 4. Synchronizacja EpisodeProfile.continuity_bridge_alerts i rejestracja postaci wspominanych
+            # 4. Synchronizacja EpisodeProfile.continuity_bridge_alerts i rejestracja postaci wspominanych (Standard 16.0b: max P1)
             if episode_profile and getattr(episode_profile, "continuity_bridge_alerts", None):
                 self.data.setdefault("continuity_bridge_alerts", {})
                 for cba in episode_profile.continuity_bridge_alerts:
@@ -6948,9 +7197,10 @@ class SeriesBible:
                                         "grammatical_gender": "FEMININE" if gen == "FEMALE" else ("MASCULINE" if gen == "MALE" else None),
                                         "role": "postać wspominana",
                                         "description": guide,
-                                        "confidence": 0.95 if gen else 0.5,
-                                        "priority": "P0" if gen else "P1",
-                                        "has_verified_gender": bool(gen),
+                                        "confidence": 0.80 if gen else 0.50,
+                                        "priority": "P1",
+                                        "has_verified_gender": False,
+                                        "gender_source": "profiler_inference",
                                         "aliases": []
                                     }
 
@@ -7391,6 +7641,10 @@ class SeriesBible:
                                             self.data[k].append(item)
                                 elif k == "recurring_signs" and isinstance(v, dict) and v:
                                     self.data.setdefault("recurring_signs", {}).update(v)
+                                elif k in ("genres", "tags", "setting_tags", "detected_domains") and isinstance(v, list) and v:
+                                    self.data[k] = list(dict.fromkeys(v))
+                                elif k == "title_native" and isinstance(v, str) and v.strip():
+                                    self.data[k] = v.strip()
                     self._apply_local_overrides_in_ram()
                     self._sanitize_bible_integrity()
                     self._sanitize_loaded_bible_in_ram()
@@ -8383,13 +8637,18 @@ class SeriesBible:
                                     }
 
             # -------------------------------------------------------------
-            # 0b. Promocja płci strukturalnej z description/declensions do pól P0 (Standard 7.1)
+            # 0b. Promocja płci strukturalnej z description/declensions do pól P0 (Standard 7.1 + 16.0b Provenance Guard)
             # -------------------------------------------------------------
             for char_k in list(self.data["characters"].keys()):
                 if "->" in char_k:
                     continue
                 c_val = self.data["characters"][char_k]
                 if isinstance(c_val, dict):
+                    if _is_non_p0_provenance_record(c_val):
+                        continue
+                    _ck_clean_0b = extract_clean_speaker_name(char_k).strip().lower()
+                    if _ck_clean_0b in _EXPLICIT_TECHNICAL_NOISE_LABELS or is_technical_non_person_label(char_k):
+                        continue
                     curr_g = str(c_val.get("gender") or "").strip().upper()
                     desc = str(c_val.get("description", ""))
 
@@ -8487,7 +8746,10 @@ class SeriesBible:
                 if len(tokens_c) >= 2 and tokens_c[0].lower() in _AGE_STATE_PREFIXES:
                     continue
                 c_gen = str(c_v.get("gender") or "").upper()
-                is_p0 = (c_v.get("priority") == "P0" or c_v.get("has_verified_gender") or c_v.get("confidence", 0) >= 0.90)
+                is_p0 = (
+                    not _is_non_p0_provenance_record(c_v)
+                    and (c_v.get("priority") == "P0" or c_v.get("has_verified_gender") or c_v.get("confidence", 0) >= 0.90)
+                )
                 if is_p0 and c_gen in ("MALE", "FEMALE"):
                     if len(tokens_c) >= 2:
                         first_name = tokens_c[0]
@@ -9126,10 +9388,14 @@ class SeriesBible:
                 clean_c = extract_clean_speaker_name(char_name).strip()
                 c_tokens = clean_c.lower().split()
 
+                _is_non_p0_src_c = _is_non_p0_provenance_record(c_val)
                 is_verified_p0 = (
-                    (isinstance(c_val, dict) and bool(c_val.get("has_verified_gender")) and c_val.get("priority") == "P0")
-                    or "zweryfikowan" in d_lower
-                    or (isinstance(c_val, dict) and c_val.get("source") in ("anilist", "quality_gate"))
+                    not _is_non_p0_src_c
+                    and (
+                        (isinstance(c_val, dict) and bool(c_val.get("has_verified_gender")) and c_val.get("priority") == "P0")
+                        or ("zweryfikowan" in d_lower and not _AUDIO_OR_WHISPER_DESC_RE.search(desc))
+                        or (isinstance(c_val, dict) and c_val.get("source") in ("anilist", "quality_gate"))
+                    )
                 )
 
                 # 1. Zachodnie imiona żeńskie wg fonotaktyki (-tte, -ette, -otte, -elle, -anne, -inne, -ise, -ice)
@@ -9225,10 +9491,13 @@ class SeriesBible:
 
                 # 3. Standardowa weryfikacja etykiet FEMALE (watakushi, retrospekcje, wysokie F0)
                 is_verified = (
-                    (isinstance(c_val, dict) and bool(c_val.get("has_verified_gender")))
-                    or "zweryfikowan" in d_lower
-                    or "anilist" in d_lower
-                    or (isinstance(c_val, dict) and c_val.get("source") in ("anilist", "quality_gate"))
+                    not _is_non_p0_src_c
+                    and (
+                        (isinstance(c_val, dict) and bool(c_val.get("has_verified_gender")))
+                        or ("zweryfikowan" in d_lower and not _AUDIO_OR_WHISPER_DESC_RE.search(desc))
+                        or "anilist" in d_lower
+                        or (isinstance(c_val, dict) and c_val.get("source") in ("anilist", "quality_gate"))
+                    )
                 )
                 if is_verified:
                     continue
@@ -9361,7 +9630,25 @@ class SeriesBible:
                 clean_c = extract_clean_speaker_name(char_name).strip()
                 c_tokens = clean_c.split()
 
-                # 1. Promocja informacji o płci do pól strukturalnych (P0 / confidence >= 0.95)
+                # Standard 16.0b: Technical/noise labels remaining in characters must NEVER carry a gender in RAM
+                if (
+                    clean_c.lower() in _EXPLICIT_TECHNICAL_NOISE_LABELS
+                    or char_name.strip().lower() in _EXPLICIT_TECHNICAL_NOISE_LABELS
+                    or is_technical_non_person_label(char_name)
+                ):
+                    c_val["name"] = char_name
+                    c_val["gender"] = "UNKNOWN"
+                    c_val["grammatical_gender"] = "UNKNOWN"
+                    c_val["confidence"] = 0.50
+                    c_val["priority"] = "P2"
+                    c_val["has_verified_gender"] = False
+                    c_val.setdefault("aliases", [char_name])
+                    continue
+
+                # Standard 16.0b: Provenance guard in RAM — degrade stale audio/Whisper/profiler P0 to P1
+                _is_non_p0_prov = _is_non_p0_provenance_record(c_val)
+
+                # 1. Promocja informacji o płci do pól strukturalnych (P0 / confidence >= 0.95 — ONLY for non-audio/non-profiler sources)
                 curr_g = str(c_val.get("gender") or "").strip().upper()
                 if curr_g not in ("MALE", "FEMALE"):
                     extracted_g = self.get_character_gender(char_name, allow_generic_nouns=False)
@@ -9377,14 +9664,24 @@ class SeriesBible:
                 if curr_g in ("MALE", "FEMALE"):
                     c_val["gender"] = curr_g
                     c_val["grammatical_gender"] = "MASCULINE" if curr_g == "MALE" else "FEMININE"
-                    _is_explicit_p1_unverified = (
-                        str(c_val.get("priority") or "").strip().upper() == "P1"
-                        and c_val.get("has_verified_gender") is False
-                    )
-                    if not _is_explicit_p1_unverified:
-                        c_val["has_verified_gender"] = True
-                        c_val["confidence"] = max(float(c_val.get("confidence", 0.0)), 0.95)
-                        c_val["priority"] = "P0"
+                    if _is_non_p0_prov:
+                        try:
+                            _cur_c_f = float(c_val.get("confidence") or 0.80)
+                        except (TypeError, ValueError):
+                            _cur_c_f = 0.80
+                        c_val["priority"] = "P1"
+                        c_val["has_verified_gender"] = False
+                        c_val["confidence"] = min(_cur_c_f, 0.80)
+                        c_val["gender_source"] = _infer_non_p0_source_label(c_val)
+                    else:
+                        _is_explicit_p1_unverified = (
+                            str(c_val.get("priority") or "").strip().upper() == "P1"
+                            and c_val.get("has_verified_gender") is False
+                        )
+                        if not _is_explicit_p1_unverified:
+                            c_val["has_verified_gender"] = True
+                            c_val["confidence"] = max(float(c_val.get("confidence", 0.0)), 0.95)
+                            c_val["priority"] = "P0"
                     # Sanitacja description pod kątem zgodności z gender (Operacja 2C.5)
                     if curr_g == "FEMALE" and "description" in c_val:
                         desc = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", str(c_val["description"]), flags=re.IGNORECASE)
@@ -10241,6 +10538,7 @@ class SeriesBible:
                         break
 
                 resolved_gender = None
+                resolved_from_profiler_only = False
                 if is_canonical_anilist:
                     canon_g = char_val.get("gender")
                     if rel_indicated_gender and rel_indicated_gender != canon_g:
@@ -10271,6 +10569,9 @@ class SeriesBible:
                 elif target_gender and not rel_indicated_gender:
                     if target_gender in ("FEMALE", "MALE"):
                         resolved_gender = target_gender
+                        # Standard 16.0b: Profiler dossiers/name_declensions alone NEVER promote to P0
+                        if any(cand in explicit_dossier_genders for cand in candidate_keys) or str(char_val.get("gender_source") or "").strip().lower() == "profiler_inference":
+                            resolved_from_profiler_only = True
                 elif variant_inherited_gender:
                     resolved_gender = variant_inherited_gender
 
@@ -10300,9 +10601,15 @@ class SeriesBible:
                 if resolved_gender:
                     char_val["gender"] = resolved_gender
                     char_val["grammatical_gender"] = "FEMININE" if resolved_gender == "FEMALE" else "MASCULINE"
-                    char_val["has_verified_gender"] = True
-                    char_val["confidence"] = 0.95
-                    char_val["priority"] = "P0"
+                    if resolved_from_profiler_only:
+                        char_val["has_verified_gender"] = False
+                        char_val["confidence"] = 0.80
+                        char_val["priority"] = "P1"
+                        char_val["gender_source"] = "profiler_inference"
+                    else:
+                        char_val["has_verified_gender"] = True
+                        char_val["confidence"] = 0.95
+                        char_val["priority"] = "P0"
                     if "declensions" in self.data and isinstance(self.data["declensions"], dict):
                         keys_to_update = [char_name] + char_val.get("aliases", [])
                         for k_to_up in keys_to_update:
@@ -10563,25 +10870,29 @@ class SeriesBible:
                         "entity_category": "ANTHROPONYM"
                     }
                 elif tag_words & masculine_lexicon:
+                    _is_direct_inh_m = clean_tag.lower() in INHERENT_MALE_NOUNS
                     chars[clean_tag] = {
                         "name": clean_tag,
                         "gender": "MALE",
                         "grammatical_gender": "MASCULINE",
-                        "confidence": 0.95,
+                        "confidence": 0.95 if _is_direct_inh_m else 0.85,
                         "priority": "P1",
-                        "has_verified_gender": True,
+                        "has_verified_gender": _is_direct_inh_m,
+                        "gender_source": "inherent_noun" if _is_direct_inh_m else "lexical_role",
                         "aliases": existing_aliases,
                         "description": "Postać drugoplanowa",
                         "entity_category": "ANTHROPONYM"
                     }
                 elif tag_words & feminine_lexicon:
+                    _is_direct_inh_f = clean_tag.lower() in INHERENT_FEMALE_NOUNS
                     chars[clean_tag] = {
                         "name": clean_tag,
                         "gender": "FEMALE",
                         "grammatical_gender": "FEMININE",
-                        "confidence": 0.95,
+                        "confidence": 0.95 if _is_direct_inh_f else 0.85,
                         "priority": "P1",
-                        "has_verified_gender": True,
+                        "has_verified_gender": _is_direct_inh_f,
+                        "gender_source": "inherent_noun" if _is_direct_inh_f else "lexical_role",
                         "aliases": existing_aliases,
                         "description": "Postać drugoplanowa",
                         "entity_category": "ANTHROPONYM"
@@ -11872,28 +12183,66 @@ class SeriesBible:
             return False
         return all(self.get_character_gender(c, allow_generic_nouns=False) == "MALE" for c in named)
 
-    def get_dual_pair_gender_type(self, names: Any) -> str:
+    def get_dual_pair_gender_type(
+        self,
+        names_or_name1: Union[List[str], Set[str], Tuple[str, ...], str],
+        name2: Optional[str] = None,
+    ) -> str:
         """
-        Returns 'DUAL_FEMALE', 'DUAL_MALE', 'DUAL_MIXED', or 'UNKNOWN' for a pair of characters.
+        Canonical single definition (Standard 16.0b).
+        Determines the gender type of a strictly two-person group (dual pair):
+        - 'DUAL_FEMALE': both members are confirmed female
+        - 'DUAL_MALE': both members are confirmed male
+        - 'DUAL_MIXED': 1 female + 1 male
+        - 'UNKNOWN': fewer or more than 2 distinct valid characters, generic/sign labels, or unknown genders
+        Supports both `get_dual_pair_gender_type(["A", "B"])` and `get_dual_pair_gender_type("A", "B")`.
         """
-        if not names:
+        if name2 is not None:
+            raw_names = [names_or_name1, name2]
+        elif isinstance(names_or_name1, (list, set, tuple)):
+            raw_names = list(names_or_name1)
+        elif names_or_name1:
+            raw_names = [names_or_name1]
+        else:
             return "UNKNOWN"
-        named = [str(c).strip() for c in names if c and not is_generic_actor_or_category(str(c).strip())]
-        clean_names = [extract_clean_speaker_name(n).strip() for n in named]
-        # Deduplicate while preserving unique named characters
-        unique_names = []
-        for n in clean_names:
-            if n and n.lower() not in [u.lower() for u in unique_names]:
-                unique_names.append(n)
+
+        unique_names: List[str] = []
+        seen_low: Set[str] = set()
+        for raw_item in raw_names:
+            if not raw_item:
+                continue
+            item_str = str(raw_item).strip()
+            if not item_str:
+                continue
+            if (
+                is_generic_actor_or_category(item_str)
+                or is_sign_entity(item_str)
+                or is_technical_non_person_label(item_str)
+            ):
+                continue
+            clean_n = extract_clean_speaker_name(item_str).strip()
+            if (
+                not clean_n
+                or is_generic_actor_or_category(clean_n)
+                or is_sign_entity(clean_n)
+                or is_technical_non_person_label(clean_n)
+            ):
+                continue
+            low_n = clean_n.lower()
+            if low_n not in seen_low:
+                seen_low.add(low_n)
+                unique_names.append(clean_n)
+
         if len(unique_names) != 2:
             return "UNKNOWN"
+
         g1 = self.get_character_gender(unique_names[0], allow_generic_nouns=False)
         g2 = self.get_character_gender(unique_names[1], allow_generic_nouns=False)
         if g1 == "FEMALE" and g2 == "FEMALE":
             return "DUAL_FEMALE"
-        elif g1 == "MALE" and g2 == "MALE":
+        if g1 == "MALE" and g2 == "MALE":
             return "DUAL_MALE"
-        elif (g1 == "FEMALE" and g2 == "MALE") or (g1 == "MALE" and g2 == "FEMALE"):
+        if (g1 == "FEMALE" and g2 == "MALE") or (g1 == "MALE" and g2 == "FEMALE"):
             return "DUAL_MIXED"
         return "UNKNOWN"
 
@@ -12307,7 +12656,7 @@ class SeriesBible:
             return False
         with self._lock:
             clean_name = name.strip()
-            if not clean_name or is_technical_non_person_label(clean_name):
+            if not clean_name or _is_audio_or_extra_noise_label(clean_name):
                 return False
             chars_map = self.data.setdefault("characters", {})
             target_key = clean_name
@@ -12336,7 +12685,10 @@ class SeriesBible:
                     return False
 
             # Symmetrical lock: already confirmed definitively by audio, quality gate, verified P0, or explicit gender field
-            has_confirmed_audio = "zweryfikowano z audio" in desc_v
+            has_confirmed_audio = "zweryfikowano z audio" in desc_v or (
+                isinstance(existing_entry, dict)
+                and str(existing_entry.get("gender_source") or "").strip().lower() in ("whisper_audio", "f0_audio")
+            )
             has_confirmed_qg = "zweryfikowano przez EpisodeQualityGate" in desc_v
             has_canonical_tag = bool(re.search(r"\[(KOBIETA|MĘŻCZYZNA)\s+\(Adresat(?:ka|ce|ki|ek|om|ami|ach|em|owi)?\)", desc_v, re.IGNORECASE))
             has_explicit_gender = isinstance(existing_entry, dict) and str(existing_entry.get("gender") or "").upper() in ("MALE", "FEMALE")
@@ -12365,8 +12717,10 @@ class SeriesBible:
                 if is_boy_or_male_role:
                     return False
 
+            # Standard 16.0b: NEVER promote ANY audio/Whisper/F0 evidence to P0 or has_verified_gender=True
             src_lbl = str(source_label or "audio seiyū Whisper").strip() or "audio seiyū Whisper"
             is_f0_only = "f0_audio" in src_lbl.lower()
+            gender_src_tag = "f0_audio" if is_f0_only else "whisper_audio"
             desc = (
                 f"{'MĘŻCZYZNA' if gender == 'MALE' else 'KOBIETA'} ({src_lbl})"
                 if is_f0_only
@@ -12381,7 +12735,8 @@ class SeriesBible:
                     "grammatical_gender": grammatical_g,
                     "confidence": 0.80,
                     "priority": "P1",
-                    "has_verified_gender": False if is_f0_only else True,
+                    "has_verified_gender": False,
+                    "gender_source": gender_src_tag,
                     "aliases": [target_key],
                     "entity_category": EntityCategory.ANTHROPONYM.value,
                 }
@@ -12401,14 +12756,10 @@ class SeriesBible:
                 entry["name"] = target_key
                 entry["gender"] = gender
                 entry["grammatical_gender"] = grammatical_g
-                try:
-                    prev_conf = float(entry.get("confidence") or 0.0)
-                except (TypeError, ValueError):
-                    prev_conf = 0.0
-                entry["confidence"] = max(prev_conf, 0.80)
-                prev_prio = str(entry.get("priority") or "").strip().upper()
-                entry["priority"] = "P0" if prev_prio == "P0" else "P1"
-                entry["has_verified_gender"] = False if is_f0_only else True
+                entry["confidence"] = 0.80
+                entry["priority"] = "P1"
+                entry["has_verified_gender"] = False
+                entry["gender_source"] = gender_src_tag
                 if not entry.get("aliases"):
                     entry["aliases"] = [target_key]
                 if not entry.get("entity_category"):
@@ -12458,44 +12809,280 @@ class SeriesBible:
         g2 = self.get_character_gender(name2)
         return (g1 == "FEMALE" and g2 == "FEMALE")
 
-    def get_dual_pair_gender_type(self, names_or_name1: Union[List[str], Set[str], Tuple[str, ...], str], name2: Optional[str] = None) -> str:
+    def audit_bible_gender_against_en_script(
+        self,
+        events: Optional[Sequence[Any]],
+        records: Mapping[str, CharacterGenderRecord],
+    ) -> List[Dict[str, Any]]:
         """
-        Determines the gender type of a two-person group (dual pair):
-        - 'DUAL_FEMALE': both members are confirmed female (requires 'obie / was obu / z wami obiema')
-        - 'DUAL_MALE': both members are confirmed male (requires 'obaj / was obu / z wami oboma')
-        - 'DUAL_MIXED': 1 female + 1 male (requires collective 'oboje / was obojga / wam obojgu / z wami obojgiem')
-        - 'UNKNOWN': fewer than 2 valid characters or unknown genders
+        Standard 16.0b: Deterministic audit of SeriesBible character genders against
+        unambiguous 3rd-person EN pronoun references (he/him/his vs she/her/hers) in the episode script.
+        Returns a list of detected contradictions with vote counts and recommended action.
         """
-        if name2 is not None:
-            names = [str(names_or_name1), str(name2)]
-        elif isinstance(names_or_name1, (list, set, tuple)):
-            names = list(names_or_name1)
-        else:
-            names = [str(names_or_name1)]
+        if not events or not records:
+            return []
 
-        clean_names = [n.strip() for n in names if n and str(n).strip()]
-        if len(clean_names) < 2:
-            return "UNKNOWN"
+        # Build unique mention patterns -> canonical character name
+        token_owners: Dict[str, Set[str]] = defaultdict(set)
+        speaker_alias_map: Dict[str, str] = {}
+        for canon_name, rec in records.items():
+            if rec.gender not in ("MALE", "FEMALE"):
+                continue
+            cand_names = [canon_name] + list(rec.aliases)
+            for cand in cand_names:
+                c_clean = extract_clean_speaker_name(str(cand or "")).strip()
+                if not c_clean:
+                    continue
+                speaker_alias_map[c_clean.lower()] = canon_name
+                speaker_alias_map[normalize_ascii_diacritics(c_clean.lower())] = canon_name
+                if len(c_clean) < 3 or _is_audio_or_extra_noise_label(c_clean):
+                    continue
+                if c_clean.lower() in _EN_AUDIT_STOPWORD_TOKENS:
+                    continue
+                token_owners[c_clean].add(canon_name)
+                # Also index unique first token of multi-word names (>= 3 chars)
+                parts = c_clean.split()
+                if len(parts) >= 2 and len(parts[0]) >= 3 and parts[0].lower() not in _EN_AUDIT_STOPWORD_TOKENS:
+                    if not _is_audio_or_extra_noise_label(parts[0]):
+                        token_owners[parts[0]].add(canon_name)
 
-        distinct = []
-        for cn in clean_names:
-            if cn not in distinct:
-                distinct.append(cn)
-            if len(distinct) == 2:
-                break
-        if len(distinct) < 2:
-            return "UNKNOWN"
+        unique_patterns: List[Tuple[str, str, re.Pattern]] = []
+        # Sort longest mention first so full names match before single tokens
+        for tok, owners in sorted(token_owners.items(), key=lambda kv: -len(kv[0])):
+            if len(owners) != 1:
+                continue
+            canon_owner = next(iter(owners))
+            pat = re.compile(rf"(?<![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]){re.escape(tok)}(?![A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])")
+            unique_patterns.append((tok, canon_owner, pat))
 
-        g1 = self.get_character_gender(distinct[0])
-        g2 = self.get_character_gender(distinct[1])
+        if not unique_patterns:
+            return []
 
-        if g1 == "FEMALE" and g2 == "FEMALE":
-            return "DUAL_FEMALE"
-        if g1 == "MALE" and g2 == "MALE":
-            return "DUAL_MALE"
-        if (g1 == "FEMALE" and g2 == "MALE") or (g1 == "MALE" and g2 == "FEMALE"):
-            return "DUAL_MIXED"
-        return "UNKNOWN"
+        male_votes: Dict[str, int] = Counter()
+        female_votes: Dict[str, int] = Counter()
+
+        prev_sole_mention: Optional[str] = None
+        prev_end_ms: int = -100000
+
+        for ev in events:
+            raw_text = str(getattr(ev, "text", "") or "")
+            style_l = str(getattr(ev, "style", "") or "").lower()
+            raw_spk = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "").strip()
+            if not raw_text.strip() or is_sign_entity(raw_spk) or any(
+                k in style_l for k in ("sign", "title", "caption", "typeset", "song", "karaoke", "lyrics")
+            ):
+                continue
+            clean_txt = re.sub(r"\{[^}]*\}", "", raw_text)
+            clean_txt = clean_txt.replace("\\N", " ").replace("\\n", " ")
+            clean_txt = re.sub(r"\s+", " ", clean_txt).strip()
+            if not clean_txt:
+                continue
+
+            start_ms = int(getattr(ev, "start", 0) or 0)
+            end_ms = int(getattr(ev, "end", start_ms) or start_ms)
+            spk_clean_l = extract_clean_speaker_name(raw_spk).strip().lower()
+            spk_canon = speaker_alias_map.get(spk_clean_l) or speaker_alias_map.get(normalize_ascii_diacritics(spk_clean_l))
+
+            # Collect non-vocative, non-possessive-kinship mentions of known characters in this line
+            mentioned_canons: Set[str] = set()
+            all_mentioned_canons: Set[str] = set()
+            for tok, canon_owner, pat in unique_patterns:
+                m = pat.search(clean_txt)
+                if not m:
+                    continue
+                all_mentioned_canons.add(canon_owner)
+                if canon_owner == spk_canon:
+                    continue
+                # Guard 1: skip possessive kinship anchor preceding a third-person kinship noun
+                tail_after = clean_txt[m.end():]
+                if _EN_POSSESSIVE_KINSHIP_RE.match(tail_after):
+                    continue
+                # Guard 2: skip direct leading or trailing comma vocatives
+                prefix_before = clean_txt[:m.start()].strip()
+                is_leading_voc = (not prefix_before) and bool(re.match(r"^\s*,", tail_after))
+                is_trailing_voc = bool(re.search(r",\s*$", prefix_before)) and bool(re.match(r"^\s*[.!?]*$", tail_after))
+                if is_leading_voc or is_trailing_voc:
+                    continue
+                mentioned_canons.add(canon_owner)
+
+            m_cnt = len(_EN_3P_MALE_PRON_RE.findall(clean_txt))
+            f_cnt = len(_EN_3P_FEMALE_PRON_RE.findall(clean_txt))
+            is_unidir_m = m_cnt > 0 and f_cnt == 0
+            is_unidir_f = f_cnt > 0 and m_cnt == 0
+
+            # Case A: Same-line sole non-vocative mention with unidirectional 3P pronoun
+            if len(mentioned_canons) == 1 and len(all_mentioned_canons - ({spk_canon} if spk_canon else set())) == 1:
+                target_canon = next(iter(mentioned_canons))
+                if is_unidir_m:
+                    male_votes[target_canon] += 1
+                    prev_sole_mention = target_canon
+                    prev_end_ms = end_ms
+                    continue
+                if is_unidir_f:
+                    female_votes[target_canon] += 1
+                    prev_sole_mention = target_canon
+                    prev_end_ms = end_ms
+                    continue
+                # Sole mention without 3P pronouns -> prime for next-line continuation
+                prev_sole_mention = target_canon
+                prev_end_ms = end_ms
+                continue
+
+            # Case B: Immediate next-line continuation (<= 4000 ms, 0 new character mentions, speaker != target)
+            if (
+                not all_mentioned_canons
+                and prev_sole_mention is not None
+                and prev_sole_mention != spk_canon
+                and (start_ms - prev_end_ms) <= 4000
+                and (is_unidir_m or is_unidir_f)
+            ):
+                if is_unidir_m:
+                    male_votes[prev_sole_mention] += 1
+                elif is_unidir_f:
+                    female_votes[prev_sole_mention] += 1
+                prev_end_ms = end_ms
+                continue
+
+            if all_mentioned_canons or (start_ms - prev_end_ms) > 4000:
+                prev_sole_mention = None
+                prev_end_ms = end_ms
+
+        contradictions: List[Dict[str, Any]] = []
+        for canon_name, rec in records.items():
+            if rec.gender not in ("MALE", "FEMALE"):
+                continue
+            mv = int(male_votes.get(canon_name, 0))
+            fv = int(female_votes.get(canon_name, 0))
+            en_gender: Optional[str] = None
+            if (mv >= 2 and fv == 0) or (mv >= 3 and mv >= 4 * fv):
+                en_gender = "MALE"
+            elif (fv >= 2 and mv == 0) or (fv >= 3 and fv >= 4 * mv):
+                en_gender = "FEMALE"
+            if en_gender and en_gender != rec.gender:
+                is_degradable = (
+                    rec.priority != "P0"
+                    or not rec.has_verified_gender
+                    or rec.source in _NON_P0_PROVENANCE_SOURCES
+                )
+                contradictions.append({
+                    "character": canon_name,
+                    "bible_gender": rec.gender,
+                    "en_script_gender": en_gender,
+                    "bible_priority": rec.priority,
+                    "bible_source": rec.source,
+                    "male_votes": mv,
+                    "female_votes": fv,
+                    "action": "degraded_to_unknown" if is_degradable else "warning_only_p0_preserved",
+                })
+        return contradictions
+
+    def build_episode_gender_ssot(
+        self,
+        events: Optional[Sequence[Any]] = None,
+        anilist_meta: Optional[Dict[str, Any]] = None,
+        episode_profile: Optional[Any] = None,
+    ) -> CharacterGenderSSOT:
+        """
+        Standard 16.0b: Builds the single immutable episode-wide CharacterGenderSSOT snapshot
+        directly from SeriesBible (after RAM provenance enforcement) and audits it against
+        3rd-person EN pronouns in `events`.
+        """
+        with self._lock:
+            chars_snap = copy.deepcopy(self.data.get("characters", {})) if isinstance(self.data, dict) else {}
+
+        records: Dict[str, CharacterGenderRecord] = {}
+        for char_k, c_val in chars_snap.items():
+            if not char_k or "->" in str(char_k):
+                continue
+            clean_k = extract_clean_speaker_name(str(char_k)).strip()
+            if not clean_k:
+                continue
+            if isinstance(c_val, dict):
+                raw_g = str(c_val.get("gender") or "").strip().upper()
+                norm_g = raw_g if raw_g in ("MALE", "FEMALE") else "UNKNOWN"
+                gram_g = "MASCULINE" if norm_g == "MALE" else ("FEMININE" if norm_g == "FEMALE" else "UNKNOWN")
+                is_non_p0 = _is_non_p0_provenance_record(c_val)
+                is_noise_lbl = (
+                    clean_k.lower() in _EXPLICIT_TECHNICAL_NOISE_LABELS
+                    or str(char_k).strip().lower() in _EXPLICIT_TECHNICAL_NOISE_LABELS
+                    or is_technical_non_person_label(str(char_k))
+                )
+                if is_noise_lbl:
+                    norm_g = "UNKNOWN"
+                    gram_g = "UNKNOWN"
+                    prio = "P2"
+                    has_ver = False
+                    conf = 0.50
+                    src_tag = "technical_noise"
+                elif is_non_p0:
+                    src_tag = _infer_non_p0_source_label(c_val)
+                    prio = "P1" if norm_g in ("MALE", "FEMALE") else "P2"
+                    has_ver = False
+                    try:
+                        conf = min(float(c_val.get("confidence") or 0.80), 0.80)
+                    except (TypeError, ValueError):
+                        conf = 0.80
+                else:
+                    raw_prio = str(c_val.get("priority") or "").strip().upper()
+                    has_ver = bool(c_val.get("has_verified_gender", False)) and norm_g in ("MALE", "FEMALE")
+                    prio = raw_prio if raw_prio in ("P0", "P1", "P2") else ("P0" if has_ver else ("P1" if norm_g in ("MALE", "FEMALE") else "P2"))
+                    if prio == "P0" and not has_ver:
+                        prio = "P1" if norm_g in ("MALE", "FEMALE") else "P2"
+                    try:
+                        conf = float(c_val.get("confidence") if c_val.get("confidence") is not None else (0.95 if has_ver else 0.50))
+                    except (TypeError, ValueError):
+                        conf = 0.95 if has_ver else 0.50
+                    src_tag = str(c_val.get("gender_source") or c_val.get("source") or "").strip().lower()
+                    if not src_tag:
+                        desc_l = str(c_val.get("description") or "").lower()
+                        if "anilist" in desc_l:
+                            src_tag = "anilist"
+                        elif prio == "P0" and has_ver:
+                            src_tag = "series_bible_p0"
+                        elif norm_g in ("MALE", "FEMALE"):
+                            src_tag = "series_bible_p1"
+                        else:
+                            src_tag = "unknown"
+                raw_aliases = c_val.get("aliases") if isinstance(c_val.get("aliases"), (list, tuple, set)) else []
+                alias_tuple = tuple(dict.fromkeys([str(char_k), clean_k] + [str(a).strip() for a in raw_aliases if a and str(a).strip()]))
+            else:
+                norm_g = "UNKNOWN"
+                gram_g = "UNKNOWN"
+                prio = "P2"
+                has_ver = False
+                conf = 0.50
+                src_tag = "unknown"
+                alias_tuple = (str(char_k), clean_k)
+
+            records[str(char_k)] = CharacterGenderRecord(
+                canonical_name=str(char_k),
+                gender=norm_g,
+                grammatical_gender=gram_g,
+                priority=prio,
+                has_verified_gender=has_ver,
+                confidence=conf,
+                source=src_tag,
+                aliases=alias_tuple,
+            )
+
+        contradictions = self.audit_bible_gender_against_en_script(events, records)
+        for contr in contradictions:
+            if contr.get("action") == "degraded_to_unknown":
+                c_name = contr["character"]
+                old_rec = records.get(c_name)
+                if old_rec is not None:
+                    records[c_name] = CharacterGenderRecord(
+                        canonical_name=old_rec.canonical_name,
+                        gender="UNKNOWN",
+                        grammatical_gender="UNKNOWN",
+                        priority="P2",
+                        has_verified_gender=False,
+                        confidence=0.50,
+                        source="contradicted_by_en_script",
+                        aliases=old_rec.aliases,
+                    )
+
+        return CharacterGenderSSOT(records=records, contradictions=contradictions)
 
     @staticmethod
     def is_generic_actor_or_category(name: str) -> bool:

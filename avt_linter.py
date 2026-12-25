@@ -6807,7 +6807,8 @@ class EpisodeQualityGate:
         enforce_line_split: bool = False,
         report_cps_fixes: bool = False,
         is_production: Optional[bool] = None,
-        strict_positive_domain: bool = True
+        strict_positive_domain: bool = True,
+        gender_ssot: Optional[Any] = None,
     ) -> Tuple[Any, List[str]]:
         if not subs or not hasattr(subs, "events") or not subs.events:
             return subs, []
@@ -6921,9 +6922,40 @@ class EpisodeQualityGate:
                             target_ev.text = r"{\an8}" + target_ev.text
                             fixes.append(f"[Episode Quality Gate - Filar LVII Kolizja Czasowa] Linia #{target_idx+1}: podniesiono nakładającą się kwestię dialogową na górę kadru (\\an8)")
 
-        # Step 0: Episode-Wide Character Gender Knowledge Base (Filar CLXII)
+        # Step 0: Episode-Wide Character Gender Knowledge Base (Filar CLXII + Standard 16.0b CharacterGenderSSOT)
         from series_memory import CANONICAL_MALE_NAMES, CANONICAL_MALE_NAMES_ON_A
         char_gender_map: Dict[str, str] = {}  # char_name_lower -> "MALE" or "FEMALE"
+        ssot_locked_keys: Set[str] = set()
+
+        # 0-SSOT. Authoritative Episode CharacterGenderSSOT (populated first & immune to loose regex overwrites)
+        if gender_ssot is not None and hasattr(gender_ssot, "records"):
+            for _ssot_k, _ssot_rec in gender_ssot.records.items():
+                _ssot_g = str(getattr(_ssot_rec, "gender", "") or "").upper()
+                _ssot_src = str(getattr(_ssot_rec, "source", "") or "").strip().lower()
+                _ssot_is_contradicted = (_ssot_src == "contradicted_by_en_script")
+                _cand_keys: Set[str] = set()
+                _raw_k_l = str(_ssot_k or "").strip().lower()
+                if _raw_k_l:
+                    _cand_keys.add(_raw_k_l)
+                _clean_k_l = extract_clean_speaker_name(str(_ssot_k or "")).strip().lower()
+                if _clean_k_l:
+                    _cand_keys.add(_clean_k_l)
+                for _al in (getattr(_ssot_rec, "aliases", ()) or ()):
+                    _al_l = str(_al or "").strip().lower()
+                    if _al_l:
+                        _cand_keys.add(_al_l)
+                    _al_cl = extract_clean_speaker_name(str(_al or "")).strip().lower()
+                    if _al_cl:
+                        _cand_keys.add(_al_cl)
+                if _ssot_g in ("MALE", "FEMALE"):
+                    for _ck in _cand_keys:
+                        if _ck and not is_generic_actor_or_category(_ck):
+                            char_gender_map[_ck] = _ssot_g
+                            ssot_locked_keys.add(_ck)
+                elif _ssot_is_contradicted:
+                    for _ck in _cand_keys:
+                        if _ck:
+                            ssot_locked_keys.add(_ck)
 
         # 0. Inherent Lexical Gender Pre-pass from Event Names (Filar CLXIX)
         for i_ev, ev in enumerate(events):
@@ -6936,6 +6968,8 @@ class EpisodeQualityGate:
                 continue
             clean_spk = extract_clean_speaker_name(ev_spk).lower()
             spk_norm = str(ev_spk).strip().lower()
+            if clean_spk in ssot_locked_keys or spk_norm in ssot_locked_keys:
+                continue
             tokens = set(re.findall(r"\b[a-ząćęłńóśźżA-ZĄĆĘŁŃÓŚŹŻ]+\b", clean_spk))
             if is_plural_actor(clean_spk) or is_plural_actor(spk_norm):
                 char_gender_map[clean_spk] = "PLURAL"
@@ -6971,15 +7005,15 @@ class EpisodeQualityGate:
                         gen = "MALE"
                 if gen:
                     clean_c = extract_clean_speaker_name(cname).lower()
-                    if clean_c:
+                    if clean_c and clean_c not in ssot_locked_keys:
                         char_gender_map[clean_c] = gen
                     for p in re.split(r"[/,]", cname):
                         clean_p = extract_clean_speaker_name(p).strip()
-                        if len(clean_p) >= 3:
+                        if len(clean_p) >= 3 and clean_p.lower() not in ssot_locked_keys:
                             char_gender_map[clean_p.lower()] = gen
                     for n in re.findall(r"\b[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}\b", cname):
                         nl = n.lower()
-                        if not is_generic_actor_or_category(nl) and nl not in char_gender_map:
+                        if not is_generic_actor_or_category(nl) and nl not in char_gender_map and nl not in ssot_locked_keys:
                             char_gender_map[nl] = gen
 
         # 0b. From Series Bible
@@ -6989,6 +7023,9 @@ class EpisodeQualityGate:
             for c_key, c_val in bible_chars.items():
                 if "->" in c_key or "/" in c_key or "," in c_key:
                     continue  # Relationships handled separately, avoid poisoning listener gender
+                clean_ckey = extract_clean_speaker_name(c_key).strip().lower()
+                if clean_ckey in ssot_locked_keys or c_key.strip().lower() in ssot_locked_keys:
+                    continue
                 gen = series_bible.get_character_gender(c_key, allow_generic_nouns=False) if hasattr(series_bible, "get_character_gender") else None
                 if gen not in ("MALE", "FEMALE", "NEUTRAL"):
                     desc_str = c_val.get("description", "") if isinstance(c_val, dict) else str(c_val)
@@ -7000,7 +7037,6 @@ class EpisodeQualityGate:
                     elif RE_MALE_ROLE.search(desc_sanitized):
                         gen = "MALE"
                 if gen in ("MALE", "FEMALE", "NEUTRAL"):
-                    clean_ckey = extract_clean_speaker_name(c_key).strip().lower()
                     if clean_ckey and len(clean_ckey) >= 3:
                         char_gender_map[clean_ckey] = gen
 
@@ -7008,6 +7044,8 @@ class EpisodeQualityGate:
             token_gender_candidates: Dict[str, Set[str]] = {}
             for c_key, c_val in bible_chars.items():
                 if "->" in c_key or "/" in c_key or "," in c_key:
+                    continue
+                if extract_clean_speaker_name(c_key).strip().lower() in ssot_locked_keys:
                     continue
                 gen = series_bible.get_character_gender(c_key, allow_generic_nouns=False) if hasattr(series_bible, "get_character_gender") else None
                 if gen not in ("MALE", "FEMALE"):
@@ -7022,12 +7060,14 @@ class EpisodeQualityGate:
                 if gen in ("MALE", "FEMALE"):
                     for n in re.findall(r"\b[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,}\b", c_key):
                         nl = n.lower()
+                        if nl in ssot_locked_keys:
+                            continue
                         if nl not in token_gender_candidates:
                             token_gender_candidates[nl] = set()
                         token_gender_candidates[nl].add(gen)
 
             for token, gens in token_gender_candidates.items():
-                if token not in char_gender_map:
+                if token not in char_gender_map and token not in ssot_locked_keys:
                     if len(gens) == 1:
                         char_gender_map[token] = next(iter(gens))
                     elif series_bible and hasattr(series_bible, "get_character_gender"):
@@ -7038,7 +7078,7 @@ class EpisodeQualityGate:
 
         # 0c. Canonical Male Names on '-a'
         for m_name in CANONICAL_MALE_NAMES_ON_A:
-            if m_name not in char_gender_map:
+            if m_name not in char_gender_map and m_name not in ssot_locked_keys:
                 char_gender_map[m_name] = "MALE"
 
         # 0d. Empirical self-reference extraction across entire episode script
@@ -7054,6 +7094,8 @@ class EpisodeQualityGate:
             spk_clean = extract_clean_speaker_name(ev.name).lower()
             if not spk_clean or len(spk_clean) < 3 or is_generic_actor_or_category(spk_clean) or is_plural_actor(spk_clean):
                 continue
+            if spk_clean in ssot_locked_keys or spk_norm in ssot_locked_keys:
+                continue
             clean_t = re.sub(r"\{[^\}]*\}", "", ev.text).lower()
 
             if re.search(r"\b(powinienem|mógłbym|chciałbym|wolałbym|poszedłem|zrobiłem|byłem|widziałem|wiedziałem|pomyślałem|mówiłem|czekałem|wróciłem|znalazłem|przyszedłem|odszedłem|wyszedłem|wszedłem|zrozumiałem|myślałem|słyszałem|czułem|obiecałem|postanowiłem|zraniłem|skrzywdziłem)\b", clean_t):
@@ -7066,11 +7108,11 @@ class EpisodeQualityGate:
 
         for spk, m_count in speaker_male_votes.items():
             f_count = speaker_female_votes.get(spk, 0)
-            if m_count > f_count and spk not in char_gender_map:
+            if m_count > f_count and spk not in char_gender_map and spk not in ssot_locked_keys:
                 char_gender_map[spk] = "MALE"
         for spk, f_count in speaker_female_votes.items():
             m_count = speaker_male_votes.get(spk, 0)
-            if f_count > m_count and spk not in char_gender_map:
+            if f_count > m_count and spk not in char_gender_map and spk not in ssot_locked_keys:
                 char_gender_map[spk] = "FEMALE"
 
         # 0e. Pre-pass for Foreign Name Declension & Vocative Uniformity (Case-Segregated)

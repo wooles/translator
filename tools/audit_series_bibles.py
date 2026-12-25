@@ -31,6 +31,7 @@ AUDIT_CLASSES: Tuple[Tuple[str, str], ...] = (
     ("P0_REL_ADDRESSEE_GENDER_CONFLICT", "P0"),
     ("P0_CHAR_DESC_GENDER_CONFLICT", "P0"),
     ("P0_WHISPER_SUSPICIOUS_GENDER", "P0"),
+    ("P0_WHISPER_PROMOTED", "P0"),
     ("P1_DECL_PALATAL_APOSTROPHE", "P1"),
     ("P1_DECL_PAREN_SUFFIX", "P1"),
     ("P1_DECL_CORRUPT_MORPH", "P1"),
@@ -49,6 +50,7 @@ _CORRUPT_MORPH_RE = re.compile(
 _ROMAJI_E_APO_RE = re.compile(r"\b([A-Za-z]+e)'(?:a|owi|em)\b")
 
 _WHISPER_SOURCE_RE = re.compile(r"(?:zweryfikowano\s+z\s+audio\s+seiy[uū]|whisper)", re.IGNORECASE)
+_WHISPER_OR_F0_SOURCE_RE = re.compile(r"(?:zweryfikowano\s+z\s+audio|audio\s+seiy[uū]|whisper|f0_audio)", re.IGNORECASE)
 _NON_CHAR_DESC_RE = re.compile(
     r"(?:nie-?posta[ćc]|toponim|toponym|\bloka(?:cja|lizacja)\b|nazwa\s+(?:miejsca|krainy|miasta|organizacji)|"
     r"obiekt\s+geograficzny|pojęcie\s+geograficzne|nie\s+jest\s+postacią)",
@@ -245,6 +247,33 @@ def _check_whisper_suspicious(name: str, rec: Dict[str, Any]) -> Optional[str]:
     elif g in ("", "UNKNOWN", "AMBIGUOUS"):
         return f"whisper_unresolved_gender(gender={g or 'EMPTY'})"
 
+    return None
+
+
+def _is_audio_whisper_or_f0_record(rec: Any) -> bool:
+    """Returns True if record originates from Whisper or F0 audio heuristics."""
+    if not isinstance(rec, dict):
+        return bool(_WHISPER_OR_F0_SOURCE_RE.search(str(rec or "")))
+    g_src = str(rec.get("gender_source") or "").strip().lower()
+    src = str(rec.get("source") or "").strip().lower()
+    if g_src in ("whisper_audio", "f0_audio", "whisper") or src in ("whisper_audio", "f0_audio", "whisper"):
+        return True
+    combined = f"{rec.get('description', '')} {src} {rec.get('notes', '')}"
+    return bool(_WHISPER_OR_F0_SOURCE_RE.search(combined))
+
+
+def _check_whisper_p0_promoted(rec: Dict[str, Any]) -> Optional[str]:
+    """Standard 16.0b: Flags ANY audio/Whisper/f0_audio character entry marked as P0 or has_verified_gender=True."""
+    if not _is_audio_whisper_or_f0_record(rec):
+        return None
+    prio = str(rec.get("priority") or "").strip().upper()
+    has_ver = bool(rec.get("has_verified_gender", False))
+    if prio == "P0" or has_ver:
+        return (
+            f"audio_source_promoted_p0(priority={prio or 'NONE'}, "
+            f"has_verified_gender={has_ver}, confidence={rec.get('confidence')}, "
+            f"gender={rec.get('gender') or 'EMPTY'})"
+        )
     return None
 
 
@@ -488,6 +517,27 @@ def audit_single_bible(bible_path: Path) -> Dict[str, Any]:
                 f"{whisper_reason} | desc='{desc[:120]}'",
                 auto_healed=healed,
                 ram_state=f"ram_gender={ram_g}" if ram_rec is not None else "removed_in_ram",
+            )
+
+        # 3b. P0_WHISPER_PROMOTED (Standard 16.0b: ANY Whisper/F0 entry promoted to P0 or has_verified_gender=True)
+        whisper_p0_reason = _check_whisper_p0_promoted(rec)
+        if whisper_p0_reason:
+            ram_is_healed = (ram_rec is None) or (
+                str(ram_rec.get("priority") or "").strip().upper() != "P0"
+                and not bool(ram_rec.get("has_verified_gender", False))
+            )
+            ram_p0_st = (
+                f"ram_prio={ram_rec.get('priority')}, ram_ver={ram_rec.get('has_verified_gender')}, ram_conf={ram_rec.get('confidence')}"
+                if isinstance(ram_rec, dict)
+                else "removed_in_ram"
+            )
+            _add_finding(
+                "P0_WHISPER_PROMOTED",
+                "characters",
+                ck,
+                f"{whisper_p0_reason} | desc='{desc[:120]}'",
+                auto_healed=ram_is_healed,
+                ram_state=ram_p0_st,
             )
 
         # 7. P2_NON_CHAR_OR_NOISE_IN_CHARACTERS
@@ -752,15 +802,148 @@ def run_bible_audit(bibles_dir: Path, out_dir: Path) -> Dict[str, Any]:
     return result
 
 
+def plan_whisper_p0_fixes(bibles_dir: Path, apply: bool = False) -> Dict[str, Any]:
+    """
+    Standard 16.0b: Inspects all `*_bible.json` in `bibles_dir` and plans remediation for:
+    1. Technical/noise labels carrying a gender/P0 tag (e.g. SFX, Alien, Sound, Sign, title) -> UNKNOWN / P2 / has_verified_gender=False.
+    2. Audio/Whisper/f0_audio records falsely promoted to P0 or has_verified_gender=True -> P1 / has_verified_gender=False / confidence <= 0.80.
+
+    Strictly read-only unless `apply=True`, in which case modified bibles are persisted atomically via `sm._write_json_atomic`.
+    """
+    bible_files = sorted(bibles_dir.glob("*_bible.json"))
+    actions: List[Dict[str, Any]] = []
+    affected_bibles: Set[str] = set()
+    files_written = 0
+    degraded_cnt = 0
+    cleared_cnt = 0
+
+    tech_labels = getattr(sm, "_EXPLICIT_TECHNICAL_NOISE_LABELS", frozenset())
+
+    for bp in bible_files:
+        raw_data = json.loads(bp.read_text(encoding="utf-8"))
+        raw_chars = raw_data.get("characters", {})
+        if not isinstance(raw_chars, dict):
+            continue
+        file_dirty = False
+
+        for ck, cv in list(raw_chars.items()):
+            if "->" in str(ck) or not isinstance(cv, dict):
+                continue
+            clean_ck = sm.extract_clean_speaker_name(str(ck)).strip()
+            low_ck = clean_ck.lower()
+            cur_g = str(cv.get("gender") or "").strip().upper()
+            cur_prio = str(cv.get("priority") or "").strip().upper()
+            cur_ver = bool(cv.get("has_verified_gender", False))
+            try:
+                cur_conf = float(cv.get("confidence") if cv.get("confidence") is not None else 0.0)
+            except (TypeError, ValueError):
+                cur_conf = 0.0
+            is_audio_rec = _is_audio_whisper_or_f0_record(cv)
+
+            is_tech_noise = (
+                low_ck in tech_labels
+                or str(ck).strip().lower() in tech_labels
+                or sm.is_technical_non_person_label(str(ck))
+            )
+
+            if is_tech_noise and (cur_g in ("MALE", "FEMALE") or cur_ver or cur_prio == "P0"):
+                before_str = f"gender={cur_g or 'EMPTY'}, prio={cur_prio or 'NONE'}, ver={cur_ver}, conf={cur_conf:.2f}"
+                after_str = "gender=UNKNOWN, prio=P2, ver=False, conf=0.50"
+                actions.append({
+                    "bible": bp.name,
+                    "key": str(ck),
+                    "action": "CLEAR_TECHNICAL_NOISE_GENDER",
+                    "whisper_origin": is_audio_rec,
+                    "before": before_str,
+                    "after": after_str,
+                    "description": str(cv.get("description") or "")[:120],
+                })
+                affected_bibles.add(bp.name)
+                cleared_cnt += 1
+                if apply:
+                    cv["gender"] = "UNKNOWN"
+                    cv["grammatical_gender"] = "UNKNOWN"
+                    cv["priority"] = "P2"
+                    cv["has_verified_gender"] = False
+                    cv["confidence"] = 0.50
+                    file_dirty = True
+                continue
+
+            if is_audio_rec and (cur_prio == "P0" or cur_ver or cur_conf > 0.80):
+                combined_src = f"{cv.get('gender_source', '')} {cv.get('source', '')} {cv.get('description', '')}".lower()
+                new_src = "f0_audio" if "f0_audio" in combined_src else "whisper_audio"
+                new_conf = min(cur_conf if cur_conf > 0.0 else 0.80, 0.80)
+                before_str = f"gender={cur_g or 'EMPTY'}, prio={cur_prio or 'NONE'}, ver={cur_ver}, conf={cur_conf:.2f}"
+                after_str = f"gender={cur_g or 'EMPTY'}, prio=P1, ver=False, conf={new_conf:.2f}, src={new_src}"
+                actions.append({
+                    "bible": bp.name,
+                    "key": str(ck),
+                    "action": "DEGRADE_WHISPER_P0_TO_P1",
+                    "whisper_origin": True,
+                    "before": before_str,
+                    "after": after_str,
+                    "description": str(cv.get("description") or "")[:120],
+                })
+                affected_bibles.add(bp.name)
+                degraded_cnt += 1
+                if apply:
+                    cv["priority"] = "P1"
+                    cv["has_verified_gender"] = False
+                    cv["confidence"] = new_conf
+                    cv["gender_source"] = new_src
+                    file_dirty = True
+
+        if apply and file_dirty:
+            sm._write_json_atomic(bp, raw_data)
+            files_written += 1
+
+    return {
+        "bibles_dir": str(bibles_dir),
+        "mode": "apply" if apply else "dry-run",
+        "bibles_scanned": len(bible_files),
+        "bibles_affected": len(affected_bibles),
+        "files_written": files_written,
+        "total_actions": len(actions),
+        "degraded_whisper_p0": degraded_cnt,
+        "cleared_technical_noise": cleared_cnt,
+        "actions": actions,
+    }
+
+
+def render_whisper_p0_fix_table(plan: Dict[str, Any]) -> str:
+    """Renders Markdown table of planned or applied Whisper-P0 / technical-noise fixes."""
+    lines: List[str] = [
+        f"[WHISPER-P0 REMEDIATION | mode={plan['mode']}] "
+        f"bibles_scanned={plan['bibles_scanned']} | affected={plan['bibles_affected']} | "
+        f"total_actions={plan['total_actions']} "
+        f"(degrade_p0_to_p1={plan['degraded_whisper_p0']}, clear_tech_noise={plan['cleared_technical_noise']}) | "
+        f"files_written={plan['files_written']}",
+        "",
+    ]
+    if not plan["actions"]:
+        lines.append("*(brak rekordów wymagających degradacji lub czyszczenia)*")
+        return "\n".join(lines)
+
+    lines.append("| Biblia | Klucz | Akcja | Stan przed | Stan po |")
+    lines.append("|---|---|---|---|---|")
+    for act in plan["actions"]:
+        b_esc = act["bible"].replace("|", "\\|")
+        k_esc = act["key"].replace("|", "\\|")
+        lines.append(
+            f"| `{b_esc}` | `{k_esc}` | `{act['action']}` | `{act['before']}` | `{act['after']}` |"
+        )
+    return "\n".join(lines)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Read-only deterministic auditor for SeriesBible JSON files (Standard 14.x-0m F4)."
+        description="Read-only deterministic auditor & optional Whisper-P0 remediation planner for SeriesBible JSON files."
     )
     parser.add_argument(
         "--bibles-dir",
         type=Path,
         default=Path("series_memory"),
-        help="Directory containing *_bible.json files (read-only).",
+        help="Directory containing *_bible.json files (read-only by default).",
     )
     parser.add_argument(
         "--out-dir",
@@ -768,7 +951,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=Path(r"E:\corpus_analysis"),
         help="Output directory for raport_biblii_zatruc.md and bible_audit_findings.json.",
     )
+    parser.add_argument(
+        "--fix-whisper-p0",
+        action="store_true",
+        help="Plan remediation of false Whisper/audio P0 promotions and technical-noise genders (dry-run by default).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Force read-only preview without modifying any JSON files on disk.",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Persist planned --fix-whisper-p0 changes atomically on disk (ignored when --dry-run is set).",
+    )
     args = parser.parse_args(argv)
+    if args.fix_whisper_p0:
+        do_apply = bool(args.apply and not args.dry_run)
+        plan = plan_whisper_p0_fixes(args.bibles_dir, apply=do_apply)
+        print(render_whisper_p0_fix_table(plan))
+        return 0
+
     res = run_bible_audit(args.bibles_dir, args.out_dir)
     s = res["summary"]
     print(

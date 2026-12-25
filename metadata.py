@@ -565,6 +565,7 @@ def get_anime_context(filename_or_path: str, client: Any = None) -> Optional[Dic
     Prioritizes local Series Bible (Offline-First / Zero Cost), then AniList GraphQL API,
     and finally Gemini parametric knowledge fallback using the highest Flash model.
     """
+    _manual_anilist_disabled = bool(_ANILIST_DISABLED and _ANILIST_CONSECUTIVE_FAILURES == 0)
     reset_anilist_circuit_breaker()
     clean_title = clean_anime_filename(filename_or_path)
     if not clean_title or len(clean_title) < 2:
@@ -629,17 +630,82 @@ def get_anime_context(filename_or_path: str, client: Any = None) -> Optional[Dic
                     "description": c_desc,
                 })
             if characters_list:
-                return {
+                local_genres = list(bible.data.get("genres", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "genres", []) or [])
+                local_tags = list(bible.data.get("tags", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "tags", []) or [])
+                local_setting_tags = list(bible.data.get("setting_tags", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "setting_tags", []) or [])
+                local_detected_domains = list(bible.data.get("detected_domains", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "detected_domains", []) or [])
+                local_title_native = (
+                    bible.data.get("title_native")
+                    if hasattr(bible, "data") and isinstance(bible.data, dict)
+                    else getattr(bible, "title_native", None)
+                )
+                local_ctx: Dict[str, Any] = {
                     "title_romaji": bible.anime_title,
                     "title_english": bible.anime_title,
-                    "genres": bible.data.get("genres", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "genres", []),
-                    "tags": bible.data.get("tags", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "tags", []),
-                    "setting_tags": bible.data.get("setting_tags", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "setting_tags", []),
-                    "detected_domains": bible.data.get("detected_domains", []) if hasattr(bible, "data") and isinstance(bible.data, dict) else getattr(bible, "detected_domains", []),
+                    "genres": local_genres,
+                    "tags": local_tags,
+                    "setting_tags": local_setting_tags,
+                    "detected_domains": local_detected_domains,
                     "description": f"Kontekst serii wczytany z lokalnej bazy wiedzy (SeriesBible): {bible.anime_title}",
                     "characters": characters_list,
-                    "source": "local_series_bible"
+                    "source": "local_series_bible",
                 }
+                if local_title_native:
+                    local_ctx["title_native"] = local_title_native
+
+                # Standard 16.0b: When local SeriesBible lacks BOTH genres and tags, safely enrich via AniList
+                # without ever blocking offline operation or overwriting verified P0 characters.
+                if not local_genres and not local_tags and not _ANILIST_DISABLED and not _manual_anilist_disabled:
+                    al_meta: Optional[Dict[str, Any]] = None
+                    try:
+                        al_meta = fetch_anilist_metadata(clean_title)
+                    except Exception:
+                        al_meta = None
+                    if isinstance(al_meta, dict) and (
+                        al_meta.get("genres") or al_meta.get("tags") or al_meta.get("characters")
+                    ):
+                        if al_meta.get("genres"):
+                            local_ctx["genres"] = list(al_meta["genres"])
+                        if al_meta.get("tags"):
+                            local_ctx["tags"] = list(al_meta["tags"])
+                        if not local_ctx["setting_tags"] and al_meta.get("setting_tags"):
+                            local_ctx["setting_tags"] = list(al_meta["setting_tags"])
+                        if not local_ctx["detected_domains"] and al_meta.get("detected_domains"):
+                            local_ctx["detected_domains"] = list(al_meta["detected_domains"])
+                        if not local_ctx.get("title_native") and al_meta.get("title_native"):
+                            local_ctx["title_native"] = al_meta["title_native"]
+                        for al_c in (al_meta.get("characters") or []):
+                            if not isinstance(al_c, dict):
+                                continue
+                            al_name = str(al_c.get("name") or "").strip()
+                            if not al_name:
+                                continue
+                            existing_match = match_character_in_metadata(al_name, characters_list)
+                            if existing_match is None:
+                                characters_list.append(dict(al_c))
+                            else:
+                                ex_has_ver = bool(existing_match.get("has_verified_gender"))
+                                ex_prio = str(existing_match.get("priority") or "").strip().upper()
+                                ex_g_raw = str(
+                                    existing_match.get("gender_raw") or existing_match.get("gender") or ""
+                                ).strip().upper()
+                                if not ex_has_ver and ex_prio != "P0" and ex_g_raw in ("", "NONE", "UNKNOWN"):
+                                    al_g_raw = str(al_c.get("gender_raw") or "").strip().upper()
+                                    if al_g_raw not in ("MALE", "FEMALE"):
+                                        al_g_l = str(al_c.get("gender") or "").strip().lower()
+                                        if "kobieta" in al_g_l or "female" in al_g_l:
+                                            al_g_raw = "FEMALE"
+                                        elif "mężczyzna" in al_g_l or "male" in al_g_l:
+                                            al_g_raw = "MALE"
+                                    if al_g_raw in ("MALE", "FEMALE"):
+                                        existing_match["gender"] = "kobieta" if al_g_raw == "FEMALE" else "mężczyzna"
+                                        existing_match["gender_raw"] = al_g_raw
+                                        existing_match["has_verified_gender"] = True
+                                        existing_match["priority"] = "P0"
+                                        existing_match["confidence"] = 0.95
+                        local_ctx["anilist_enriched"] = True
+
+                return local_ctx
     except Exception:
         pass
 

@@ -8944,6 +8944,12 @@ class MultimodalTranslator:
         if not clean_name or is_generic_actor_or_category(clean_name):
             return False
 
+        ssot = getattr(self, "episode_gender_ssot", None)
+        if ssot is not None:
+            ssot_rec = ssot.resolve(clean_name)
+            if ssot_rec is not None:
+                return ssot.get_gender(clean_name) in ("MALE", "FEMALE")
+
         sb_inst = getattr(self, "series_bible", None)
         if sb_inst:
             if hasattr(sb_inst, "resolve_character_record"):
@@ -8969,6 +8975,50 @@ class MultimodalTranslator:
                 if str(g_val or "").strip().upper() in ("MALE", "FEMALE", "MĘŻCZYZNA", "KOBIETA"):
                     return True
         return False
+
+    def _classify_bible_speaker_gender_source(self, actor_name: Optional[str]) -> Optional[str]:
+        """
+        Standard 16.0b: Returns truthful SSOT-backed speaker_gender_source:
+        - 'p0_bible' ONLY for genuinely verified P0 records (never Whisper/F0/profiler/heuristic),
+        - 'f0_audio' / 'whisper_marker' for audio-derived P1 records,
+        - 'p1_bible' for unverified P1 SeriesBible/profiler records,
+        - None when actor has no confirmed gender in SSOT/SeriesBible.
+        """
+        raw_name = str(actor_name or "").strip()
+        if not raw_name:
+            return None
+        ssot = getattr(self, "episode_gender_ssot", None)
+        if ssot is not None:
+            if ssot.is_verified_p0(raw_name):
+                return "p0_bible"
+            rec = ssot.resolve(raw_name)
+            if rec is not None and rec.gender in ("MALE", "FEMALE"):
+                src_l = str(rec.source or "").strip().lower()
+                if "f0" in src_l:
+                    return "f0_audio"
+                if "whisper" in src_l:
+                    return "whisper_marker"
+                return "p1_bible"
+            return None
+
+        # Fallback for isolated unit tests that bypass translate_file() SSOT initialization
+        sb_inst = getattr(self, "series_bible", None)
+        if sb_inst is not None and hasattr(sb_inst, "resolve_character_record"):
+            clean_name = extract_clean_speaker_name(raw_name).strip()
+            rec = sb_inst.resolve_character_record(clean_name or raw_name)
+            if isinstance(rec, dict) and str(rec.get("gender") or "").strip().upper() in ("MALE", "FEMALE"):
+                g_src = str(rec.get("gender_source") or rec.get("source") or "").strip().lower()
+                desc_l = str(rec.get("description") or "").lower()
+                if "f0_audio" in g_src or "f0_audio" in desc_l:
+                    return "f0_audio"
+                if "whisper" in g_src or "whisper" in desc_l or "zweryfikowano z audio" in desc_l:
+                    return "whisper_marker"
+                prio = str(rec.get("priority") or "").strip().upper()
+                has_ver = bool(rec.get("has_verified_gender", False))
+                if has_ver and (prio == "P0" or not prio) and g_src not in ("profiler_inference", "lexical_role"):
+                    return "p0_bible"
+                return "p1_bible"
+        return None
 
     def _is_female_only_scene(
         self,
@@ -13198,14 +13248,30 @@ class MultimodalTranslator:
                 speaker_gender = "mężczyzna" if p0_spk_gram == "MASCULINE" else "kobieta"
                 _disc_g_src = str(disc_telem.get("gender_source") or "").strip().lower()
                 _disc_p0_ver = bool(disc_telem.get("speaker_p0_verified", False))
+                _ssot_spk_src = (
+                    self._classify_bible_speaker_gender_source(effective_raw_actor)
+                    if has_eff_named_actor
+                    else None
+                )
+                _has_ep_ssot = getattr(self, "episode_gender_ssot", None) is not None
                 has_named_rec = bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor))
-                spk_conf = 0.70 if _disc_g_src == "f0_consensus" else (1.0 if (has_named_rec or _disc_p0_ver) else 0.70)
+                _is_true_p0_spk = (
+                    _ssot_spk_src == "p0_bible"
+                    or (not _has_ep_ssot and _ssot_spk_src is None and (has_named_rec or _disc_p0_ver))
+                )
+                spk_conf = (
+                    0.70
+                    if _disc_g_src == "f0_consensus"
+                    else (1.0 if _is_true_p0_spk else (0.80 if _ssot_spk_src in ("p1_bible", "whisper_marker", "f0_audio") else 0.70))
+                )
                 arb_alerts = []
                 if vtype.get("is_sign"):
                     speaker_gender_source = "sign"
                 elif _disc_g_src == "f0_consensus":
                     speaker_gender_source = "f0_audio"
-                elif has_named_rec or _disc_p0_ver:
+                elif _ssot_spk_src is not None:
+                    speaker_gender_source = _ssot_spk_src
+                elif not _has_ep_ssot and (has_named_rec or _disc_p0_ver):
                     speaker_gender_source = "p0_bible"
                 elif is_fem_scene and speaker_gender == "kobieta":
                     speaker_gender_source = "scene_female_only"
@@ -13244,14 +13310,35 @@ class MultimodalTranslator:
                 elif "prymat_akustyczny" in alerts_joined:
                     speaker_gender_source = "whisper_marker" if "whisper_marker" in alerts_joined else "f0_audio"
                 elif "mówca_sceny=" in alerts_joined or "baza_wiedzy_scena=" in alerts_joined:
+                    _ssot_fb_src = (
+                        self._classify_bible_speaker_gender_source(effective_raw_actor)
+                        if has_eff_named_actor
+                        else None
+                    )
                     if "baza_wiedzy_scena=żeńska" in alerts_joined and speaker_gender == "kobieta":
                         speaker_gender_source = "scene_female_only"
-                    elif bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor)):
+                    elif _ssot_fb_src is not None:
+                        speaker_gender_source = (
+                            "scene_female_only"
+                            if (speaker_gender == "kobieta" and is_fem_scene and _ssot_fb_src != "p0_bible")
+                            else _ssot_fb_src
+                        )
+                    elif getattr(self, "episode_gender_ssot", None) is None and bool(has_eff_named_actor and self._actor_has_verified_gender(effective_raw_actor)):
                         speaker_gender_source = "scene_female_only" if (speaker_gender == "kobieta" and is_fem_scene) else "p0_bible"
                     else:
                         speaker_gender_source = "heuristic"
                 elif any(k in alerts_joined for k in ("rekord_p0", "weto_kanonu", "rola_chłopięca")):
-                    speaker_gender_source = "p0_bible"
+                    _ssot_p0_src = (
+                        self._classify_bible_speaker_gender_source(effective_raw_actor)
+                        if has_eff_named_actor
+                        else None
+                    )
+                    if _ssot_p0_src is not None:
+                        speaker_gender_source = _ssot_p0_src
+                    elif getattr(self, "episode_gender_ssot", None) is None:
+                        speaker_gender_source = "p0_bible"
+                    else:
+                        speaker_gender_source = "p1_bible" if "rola_chłopięca" in alerts_joined else "heuristic"
                 elif "faza1_draft" in alerts_joined or "wizja_faza1" in alerts_joined:
                     speaker_gender_source = "f1_draft"
                 elif _is_nonhuman_speaker_label(effective_raw_actor):
@@ -16219,6 +16306,7 @@ class MultimodalTranslator:
             if bible_series and bible_series != init_slug:
                 self.series_bible = None
         self.style_report = None
+        self.episode_gender_ssot = None
         self._sticky_tv_by_sequence = {}
         self._sticky_tv_last_ms = {}
         return init_slug
@@ -17211,8 +17299,21 @@ class MultimodalTranslator:
                 for cd_name, cd_cases in declension_map.items():
                     if hasattr(self.series_bible, "sync_verified_profile_entity"):
                         c_rec = self.series_bible.data.get("characters", {}).get(cd_name, {})
-                        c_gen = c_rec.get("gender") if isinstance(c_rec, dict) else None
-                        self.series_bible.sync_verified_profile_entity(cd_name, gender=c_gen, declension_map=cd_cases)
+                        c_is_dict = isinstance(c_rec, dict)
+                        c_gen = c_rec.get("gender") if c_is_dict else None
+                        c_has_ver = bool(c_rec.get("has_verified_gender", False)) if c_is_dict else False
+                        c_prio = str(c_rec.get("priority") or ("P0" if c_has_ver else "P1")) if c_is_dict else "P1"
+                        c_conf = c_rec.get("confidence") if c_is_dict else None
+                        c_g_src = c_rec.get("gender_source") if c_is_dict else "profiler_inference"
+                        self.series_bible.sync_verified_profile_entity(
+                            cd_name,
+                            gender=c_gen,
+                            has_verified_gender=c_has_ver,
+                            declension_map=cd_cases,
+                            priority=c_prio,
+                            confidence=c_conf,
+                            gender_source=c_g_src,
+                        )
 
             # Sanitacja i regeneracja paradygmatów w RAM oraz zapis na dysk i synchronizacja z Artefakty/ (Operacja H4)
             if hasattr(self.series_bible, "_reconcile_registry_gender_in_memory"):
@@ -17555,6 +17656,45 @@ class MultimodalTranslator:
         )
 
         all_events = [item[1] for item in raw_entries]
+
+        # Standard 16.0b: Build single immutable episode CharacterGenderSSOT ONCE before SceneDiscourseGraph
+        self.episode_gender_ssot = None
+        if getattr(self, "series_bible", None) and hasattr(self.series_bible, "build_episode_gender_ssot"):
+            try:
+                self.episode_gender_ssot = self.series_bible.build_episode_gender_ssot(
+                    events=all_events,
+                    anilist_meta=anime_meta,
+                    episode_profile=episode_profile,
+                )
+                with self.series_bible._lock:
+                    sb_chars_ram = self.series_bible.data.get("characters", {})
+                    for _ssot_name, _ssot_rec in self.episode_gender_ssot.records.items():
+                        if _ssot_rec.source == "contradicted_by_en_script":
+                            _sb_entry = sb_chars_ram.get(_ssot_name)
+                            if isinstance(_sb_entry, dict):
+                                _sb_entry["gender"] = "UNKNOWN"
+                                _sb_entry["grammatical_gender"] = "UNKNOWN"
+                                _sb_entry["has_verified_gender"] = False
+                                _sb_entry["priority"] = "P2"
+                                _sb_entry["confidence"] = 0.50
+                                _sb_entry["gender_source"] = "contradicted_by_en_script"
+                            if isinstance(getattr(self, "character_registry", None), dict):
+                                self.character_registry.pop(_ssot_name, None)
+                                for _al_ssot in _ssot_rec.aliases:
+                                    self.character_registry.pop(_al_ssot, None)
+                        elif _ssot_rec.gender in ("MALE", "FEMALE") and isinstance(getattr(self, "character_registry", None), dict):
+                            if _ssot_name not in self.character_registry:
+                                self.character_registry[_ssot_name] = (
+                                    "mężczyzna" if _ssot_rec.gender == "MALE" else "kobieta"
+                                )
+                if self.episode_gender_ssot.contradictions:
+                    logger.warning(
+                        f"[CharacterGenderSSOT] Wykryto {len(self.episode_gender_ssot.contradictions)} "
+                        f"sprzeczności płci SeriesBible vs skrypt EN."
+                    )
+            except Exception:
+                logger.debug("Budowa CharacterGenderSSOT zakończona wyjątkiem", exc_info=True)
+
         self.actor_gender_consensus = SceneDiscourseGraph.compute_actor_gender_consensus(
             all_events,
             f0_by_line=getattr(self, "f0_by_line", None),
@@ -18406,7 +18546,8 @@ class MultimodalTranslator:
                     source_subs=eqg_source_subs,
                     whisper_transcriptions=eqg_whisper_transcriptions,
                     enforce_line_split=True,
-                    strict_positive_domain=True
+                    strict_positive_domain=True,
+                    gender_ssot=getattr(self, "episode_gender_ssot", None),
                 )
             except TypeError:
                 final_subs, qg_fixes = EpisodeQualityGate.audit_and_fix_entire_episode(
@@ -18602,6 +18743,8 @@ class MultimodalTranslator:
                 _cm = _hs.get("cuts_meta") or {}
                 _bm = _hs.get("black_meta") or {}
                 _snap_err = _cm.get("error") or _bm.get("error")
+                _ssot_inst = getattr(self, "episode_gender_ssot", None)
+                _ssot_health = _ssot_inst.summary_stats() if _ssot_inst is not None else None
                 self.flight_recorder.log_subsystem_health(
                     whisper={
                         "enabled": bool(self.whisper),
@@ -18641,6 +18784,7 @@ class MultimodalTranslator:
                         "dedup_hits": int(_hs.get("rs_dedup_hits", 0) or 0),
                         "staff_skipped": int(_hs.get("rs_staff_skipped", 0) or 0),
                     },
+                    gender_ssot=_ssot_health,
                 )
             except Exception:
                 logger.debug("Rejestracja subsystem_health zakończona wyjątkiem", exc_info=True)
