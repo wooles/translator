@@ -107,7 +107,6 @@
       "priority": "P0",
       "has_verified_gender": true,
       "aliases": [
-        "Armstrong",
         "Evi",
         "Evi Armstrong"
       ],
@@ -392,20 +391,6 @@
       "description": "Postać (mężczyzna)",
       "entity_category": "ANTHROPONYM"
     },
-    "Olivia Arnold": {
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "confidence": 0.95,
-      "priority": "P0",
-      "has_verified_gender": true,
-      "aliases": [
-        "Arnold",
-        "Olivia",
-        "Olivia Arnold"
-      ],
-      "description": "Postać (kobieta)",
-      "entity_category": "ANTHROPONYM"
-    },
     "Nate Hoskins": {
       "gender": "MALE",
       "grammatical_gender": "MASCULINE",
@@ -661,8 +646,9 @@
         "Freesia",
         "Freesia Rosenkreuz"
       ],
-      "description": "Postać (kobieta)",
-      "entity_category": "ANTHROPONYM"
+      "description": "Postać (MĘŻCZYZNA)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "profiler_inference"
     },
     "U-S-A": {
       "gender": "MALE",
@@ -754,16 +740,17 @@
     },
     "Flore": {
       "name": "Flore",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P2",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 0.8,
+      "priority": "P1",
       "has_verified_gender": false,
       "aliases": [
         "Flore"
       ],
-      "description": "Postać epizodyczna / tło",
-      "entity_category": "ANTHROPONYM"
+      "description": "Postać epizodyczna / tło; KOBIETA (f0_audio)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "f0_audio"
     },
     "Lex": {
       "name": "Lex",
@@ -840,16 +827,18 @@
       "entity_category": "ANTHROPONYM"
     },
     "Sechs": {
-      "description": "kobieta (Postać)",
+      "name": "Sechs",
       "gender": "FEMALE",
       "grammatical_gender": "FEMININE",
-      "has_verified_gender": true,
       "confidence": 0.95,
       "priority": "P0",
+      "has_verified_gender": true,
       "aliases": [
         "Sechs"
       ],
-      "entity_category": "ANTHROPONYM"
+      "description": "MĘŻCZYZNA (Postać)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "profiler_inference"
     },
     "Zwei": {
       "name": "Zwei",
@@ -914,20 +903,22 @@
         "Linus Rosenkreuz"
       ],
       "description": "Postać (mężczyzna)",
-      "entity_category": "ANTHROPONYM"
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "profiler_inference"
     },
     "Marius": {
       "name": "Marius",
-      "gender": "UNKNOWN",
-      "grammatical_gender": "UNKNOWN",
-      "confidence": 0.5,
-      "priority": "P2",
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 0.8,
+      "priority": "P1",
       "has_verified_gender": false,
       "aliases": [
         "Marius"
       ],
-      "description": "Postać epizodyczna / tło",
-      "entity_category": "ANTHROPONYM"
+      "description": "mężczyzna (postać)",
+      "entity_category": "ANTHROPONYM",
+      "gender_source": "profiler_inference"
     },
     "Miriana": {
       "description": "postać (Postać)",
@@ -1041,27 +1032,162 @@
     },
     "Sound": {
       "description": "postać (Postać)",
+      "name": "Sound",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
+      "priority": "P2",
+      "has_verified_gender": false,
+      "aliases": [
+        "Sound"
+      ]
+    },
+    "Laran": {
+      "description": "kobieta (Postać)",
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Laran"
+      ],
+      "entity_category": "ANTHROPONYM"
+    },
+    "Ariane Algren": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Algren",
+        "Ariane Algren"
+      ],
+      "description": "Postać drugoplanowa (kobieta / dziewczyna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Delk Armstrong": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Delk",
+        "Delk Armstrong"
+      ],
+      "description": "Postać drugoplanowa (mężczyzna / chłopak)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Elliot Arkwright": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Arkwright",
+        "Elliot",
+        "Elliot Arkwright"
+      ],
+      "description": "Postać drugoplanowa (mężczyzna / chłopak)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Howard Kennett": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Howard",
+        "Howard Kennett",
+        "Kennett"
+      ],
+      "description": "Postać drugoplanowa (mężczyzna / chłopak)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Lakis Shimelde": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Lakis",
+        "Lakis Shimelde",
+        "Shimelde"
+      ],
+      "description": "Postać drugoplanowa (kobieta / dziewczyna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Rex Hale": {
+      "gender": "MALE",
+      "grammatical_gender": "MASCULINE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Hale",
+        "Rex",
+        "Rex Hale"
+      ],
+      "description": "Postać drugoplanowa (mężczyzna / chłopak)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Wanda Erica": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "confidence": 1.0,
+      "priority": "P0",
+      "has_verified_gender": true,
+      "aliases": [
+        "Erica",
+        "Wanda Erica"
+      ],
+      "description": "Postać drugoplanowa (kobieta / dziewczyna)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Annaka Nodareka": {
+      "description": "postać (Postać drugoplanowa)",
       "gender": "UNKNOWN",
       "grammatical_gender": "UNKNOWN",
       "confidence": 0.5,
       "priority": "P1",
       "has_verified_gender": false,
       "aliases": [
-        "Sound"
+        "Annaka",
+        "Annaka Nodareka",
+        "Nodareka"
       ],
       "entity_category": "ANTHROPONYM"
     },
-    "Laran": {
-      "name": "Laran",
-      "gender": "FEMALE",
-      "grammatical_gender": "FEMININE",
-      "confidence": 0.8,
+    "Bimoon Giusa": {
+      "description": "postać (Postać drugoplanowa)",
+      "gender": "UNKNOWN",
+      "grammatical_gender": "UNKNOWN",
+      "confidence": 0.5,
       "priority": "P1",
       "has_verified_gender": false,
       "aliases": [
-        "Laran"
+        "Bimoon",
+        "Bimoon Giusa",
+        "Giusa"
       ],
-      "description": "Postać epizodyczna / tło; KOBIETA (f0_audio)",
+      "entity_category": "ANTHROPONYM"
+    },
+    "Olivia Arnold": {
+      "gender": "FEMALE",
+      "grammatical_gender": "FEMININE",
+      "description": "kobieta (postać)",
+      "has_verified_gender": true,
+      "confidence": 0.95,
+      "priority": "P0",
+      "aliases": [
+        "Olivia",
+        "Olivia Arnold"
+      ],
       "entity_category": "ANTHROPONYM"
     }
   },
@@ -1082,7 +1208,8 @@
     "Akashic materia": "materia Akashy",
     "Ordinary": "Zwykły",
     "Eugenics": "Eugenika",
-    "Seven Sages": "Siedmiu Mędrców"
+    "Seven Sages": "Siedmiu Mędrców",
+    "Material Divide": "Podział Materii"
   },
   "relationships": {
     "Ray White -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio / kadetko Amelio (w trybie musztry)' (przyjaciele z klasy / instruktor i rekrutka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
@@ -1091,13 +1218,13 @@
     "Ariane Olgren -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu (z wojskowym respektem)' (podwładna w obozie / zafascynowana rywalka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Ray White -> Rebecca Bradley": "Zwrot: 'pani przewodnicząca / Rebecco-senpai (lub per starsza koleżanko)' (młodszy kolega z klubu -> starsza mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
     "Rebecca Bradley -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu' (starsza koleżanka zakochana w młodszym koledze) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni' (Uczeń i mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni' (Uczeń — Mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Lydia Ainsworth -> Ray White": "Zwrot: 'na ty / Rayu' (mistrzyni -> uczeń) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Rebecca Bradley -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio' (senpai -> kouhai / sojuszniczki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Amelia Rose -> Rebecca Bradley": "Zwrot: 'panno Rebecco / przewodnicząca Rebecco' (kouhai -> senpai) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Amelia Rose -> Ariane Olgren": "Zwrot: 'Ariane (ty)' (Towarzyszki broni, bliskie przyjaciółki i zadeklarowane rywalki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Ray White -> Carol Caroline": "Zwrot: 'Carol (ty)' (Przyjaciele i sojusznicy; Ray traktuje ją z troską, Carol czuje rosnące zakłopotanie damsko-męskie) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
-    "Lydia Ainsworth -> Carol Caroline": "Zwrot: 'Różowy Łbie' (Dawne towarzyszki broni, żartobliwa rywalizacja) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Lydia Ainsworth -> Carol Caroline": "Zwrot: 'Różowy Łbie' (Dawne towarzyszki broni, żartobliwa rywalizacja) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Lucas Forst -> Ray White": "Zwrot: 'Rayu / ty' (Wzajemny głęboki szacunek utalentowanych szermierzy-magów) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Stella White -> Ray White": "Zwrot: 'Bracie / Braciszku' (Rodzeństwo (przybrane)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
     "Olivia Arnold -> Ray White": "Zwrot: 'Ray / Starszy kolego' (Księżniczka i starszy uczeń (zażyłość)) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
@@ -1111,8 +1238,9 @@
     "Amelia -> Ray": "Zwrot: 'Ty / Ray' (Bliscy przyjaciele / relacja romantyczna) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
     "Lydia -> Francoise": "Zwrot: 'Ty / złośliwe przezwiska' (Dawne rywalki i towarzyszki broni) [PARA DWÓCH KOBIET: w odniesieniu do obu kobiet stosuj wyłącznie formy żeńskie 'obie / dla was obu / was obie']",
     "Tiana -> Ray": "Zwrot: 'Bezpośrednio / z szacunkiem' (Młodsza siostra Amelii prosząca o pomoc) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Eins": "Zwrot: 'Bracie / Starszy bracie' (Młodszy brat i starszy brat) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Helena Grady": "Zwrot: 'panno Gray' (Były przeciwnik / nieformalna mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna [reżim: POUFNY]"
+    "Ray White -> Eins": "Zwrot: 'Bracie' (Młodszy brat — Starszy brat) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray White -> Helena Grady": "Zwrot: 'Pani Gray' (Uczeń — Nauczycielka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Flore -> Olivia": "Zwrot: 'Księżniczko Olivio' (Relacja dworska i służebna) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
   },
   "relations": {
     "Ray White -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio / kadetko Amelio (w trybie musztry)' (przyjaciele z klasy / instruktor i rekrutka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: POUFNY]",
@@ -1121,7 +1249,7 @@
     "Ariane Olgren -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu (z wojskowym respektem)' (podwładna w obozie / zafascynowana rywalka) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Ray White -> Rebecca Bradley": "Zwrot: 'pani przewodnicząca / Rebecco-senpai (lub per starsza koleżanko)' (młodszy kolega z klubu -> starsza mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna] [reżim: FORMALNY]",
     "Rebecca Bradley -> Ray White": "Zwrot: 'na ty / po imieniu: Rayu' (starsza koleżanka zakochana w młodszym koledze) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni' (Uczeń i mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Ray White -> Lydia Ainsworth": "Zwrot: 'Mistrzyni' (Uczeń — Mistrzyni) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Lydia Ainsworth -> Ray White": "Zwrot: 'na ty / Rayu' (mistrzyni -> uczeń) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: FORMALNY]",
     "Rebecca Bradley -> Amelia Rose": "Zwrot: 'na ty / po imieniu: Amelio' (senpai -> kouhai / sojuszniczki w miłości) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
     "Amelia Rose -> Rebecca Bradley": "Zwrot: 'panno Rebecco / przewodnicząca Rebecco' (kouhai -> senpai) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
@@ -1141,8 +1269,9 @@
     "Amelia -> Ray": "Zwrot: 'Ty / Ray' (Bliscy przyjaciele / relacja romantyczna) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien] [reżim: POUFNY]",
     "Lydia -> Francoise": "Zwrot: 'Ty / złośliwe przezwiska' (Dawne rywalki i towarzyszki broni)",
     "Tiana -> Ray": "Zwrot: 'Bezpośrednio / z szacunkiem' (Młodsza siostra Amelii prosząca o pomoc) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Eins": "Zwrot: 'Bracie / Starszy bracie' (Młodszy brat i starszy brat) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
-    "Ray White -> Helena Grady": "Zwrot: 'panno Gray' (Były przeciwnik / nieformalna mentorka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna [reżim: POUFNY]"
+    "Ray White -> Eins": "Zwrot: 'Bracie' (Młodszy brat — Starszy brat) [MĘŻCZYZNA (Adresat) - W 2. os. lp. 'ty' wymóg form męskich: byłeś / zrobiłeś / jesteś pewien]",
+    "Ray White -> Helena Grady": "Zwrot: 'Pani Gray' (Uczeń — Nauczycielka) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]",
+    "Flore -> Olivia": "Zwrot: 'Księżniczko Olivio' (Relacja dworska i służebna) [KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
   },
   "declensions": {
     "Ray White": {
@@ -1678,8 +1807,7 @@
       "B": "Freesię Rosenkreuz",
       "N": "Freesią Rosenkreuz",
       "Ms": "Freesii Rosenkreuz",
-      "W": "Freesio Rosenkreuz",
-      "gender": "FEMALE"
+      "W": "Freesio Rosenkreuz"
     },
     "Rosenkreuz": {
       "M": "Rosenkreuz",
@@ -1739,11 +1867,11 @@
     },
     "Flore": {
       "M": "Flore",
-      "D": "Flore'a",
-      "C": "Flore'owi",
-      "B": "Flore'a",
-      "N": "Flore'em",
-      "Ms": "Flore'u",
+      "D": "Flore",
+      "C": "Flore",
+      "B": "Flore",
+      "N": "Flore",
+      "Ms": "Flore",
       "W": "Flore"
     },
     "Lex": {
@@ -1810,8 +1938,7 @@
       "B": "Sechs",
       "N": "Sechs",
       "Ms": "Sechs",
-      "W": "Sechs",
-      "gender": "FEMALE"
+      "W": "Sechs"
     },
     "Zwei": {
       "M": "Zwei",
@@ -1857,8 +1984,7 @@
       "B": "Linusa Rosenkreuza",
       "N": "Linusem Rosenkreuzem",
       "Ms": "Linusie Rosenkreuzie",
-      "W": "Linusie Rosenkreuzie",
-      "gender": "MALE"
+      "W": "Linusie Rosenkreuzie"
     },
     "Griffith": {
       "M": "Griffith",
@@ -1876,7 +2002,8 @@
       "B": "Mariusa",
       "N": "Mariusem",
       "Ms": "Mariusie",
-      "W": "Mariusie"
+      "W": "Mariusie",
+      "gender": "MALE"
     },
     "Miriana": {
       "M": "Miriana",
@@ -2025,15 +2152,6 @@
       "Ms": "Carol",
       "W": "Carol"
     },
-    "Olivia": {
-      "M": "Olivia",
-      "D": "Olivii",
-      "C": "Olivii",
-      "B": "Olivię",
-      "N": "Olivią",
-      "Ms": "Olivii",
-      "W": "Olivio"
-    },
     "Linus": {
       "M": "Linus",
       "D": "Linusa",
@@ -2042,15 +2160,6 @@
       "N": "Linusem",
       "Ms": "Linusie",
       "W": "Linusie"
-    },
-    "Arnold": {
-      "M": "Arnold",
-      "D": "Arnold",
-      "C": "Arnold",
-      "B": "Arnold",
-      "N": "Arnold",
-      "Ms": "Arnold",
-      "W": "Arnold"
     },
     "Kid Ray": {
       "M": "Kid Ray",
@@ -2068,7 +2177,8 @@
       "B": "Laran",
       "N": "Laran",
       "Ms": "Laran",
-      "W": "Laran"
+      "W": "Laran",
+      "gender": "FEMALE"
     },
     "Helena": {
       "M": "Helena",
@@ -2159,6 +2269,81 @@
       "N": "Freesią",
       "Ms": "Freesii",
       "W": "Freesio"
+    },
+    "Arnold": {
+      "M": "Arnold",
+      "D": "Arnold",
+      "C": "Arnold",
+      "B": "Arnold",
+      "N": "Arnold",
+      "Ms": "Arnold",
+      "W": "Arnold"
+    },
+    "Fran": {
+      "M": "Fran",
+      "D": "Fran",
+      "C": "Fran",
+      "B": "Fran",
+      "N": "Fran",
+      "Ms": "Fran",
+      "W": "Fran"
+    },
+    "Annaka Nodareka": {
+      "M": "Annaka Nodareka",
+      "D": "Annaki Nodareki",
+      "C": "Annace Nodarece",
+      "B": "Annakę Nodarekę",
+      "N": "Annaką Nodareką",
+      "Ms": "Annace Nodarece",
+      "W": "Annako Nodareko"
+    },
+    "Bimoon Giusa": {
+      "M": "Bimoon Giusa",
+      "D": "Bimoona Giusa",
+      "C": "Bimoonowi Giusa",
+      "B": "Bimoona Giusa",
+      "N": "Bimoonem Giusa",
+      "Ms": "Bimoonie Giusa",
+      "W": "Bimoonie Giusa"
+    },
+    "Ariane Algren": {
+      "M": "Ariane Algren",
+      "D": "Ariane Algren",
+      "C": "Ariane Algren",
+      "B": "Ariane Algren",
+      "N": "Ariane Algren",
+      "Ms": "Ariane Algren",
+      "W": "Ariane Algren",
+      "gender": "FEMALE"
+    },
+    "Lakis Shimelde": {
+      "M": "Lakis Shimelde",
+      "D": "Lakis Shimelde",
+      "C": "Lakis Shimelde",
+      "B": "Lakis Shimelde",
+      "N": "Lakis Shimelde",
+      "Ms": "Lakis Shimelde",
+      "W": "Lakis Shimelde",
+      "gender": "FEMALE"
+    },
+    "Wanda Erica": {
+      "M": "Wanda Erica",
+      "D": "Wanda Eriki",
+      "C": "Wanda Erice",
+      "B": "Wanda Erikę",
+      "N": "Wanda Eriką",
+      "Ms": "Wanda Erice",
+      "W": "Wanda Erico",
+      "gender": "FEMALE"
+    },
+    "Olivia": {
+      "M": "Olivia",
+      "D": "Olivii",
+      "C": "Olivii",
+      "B": "Olivię",
+      "N": "Olivią",
+      "Ms": "Olivii",
+      "W": "Olivio"
     }
   },
   "hypocorisms": {},
@@ -2168,14 +2353,14 @@
     "Seven Grand Sorcerers": "Siedmiu Wielkich Magów.",
     "Magicks War": "Wojna Magii / Turniej Magii – prestiżowy turniej drużynowy akademii, w którym stawką jest mistrzostwo.",
     "Eugenics": "Eugenika.",
-    "Iceblade Sorcerer": "Zawsze tłumaczyć jako Mag Lodowego Miecza.",
+    "Iceblade Sorcerer": "Zachować kanoniczną formę 'Mag Lodowego Miecza'.",
     "Far East War": "Wojna na Dalekim Wschodzie.",
     "Alphelia": "Alphelia.",
     "U-S-A": "Odnosi się do wcześniejszej wpadki Rebeki w stroju króliczka.",
     "Freesia Rosenkreuz i Wojna na Dalekim Wschodzie": "Zachować pełną zgodność z terminem Wojna na Dalekim Wschodzie z glosariusza.",
-    "Akashic materia": "Zawsze jako materia Akashy.",
-    "Butterfly Effect": "Efekt Motyla.",
-    "Seven Grand Sorcerers / Seven Sages": "Siedmiu Wielkich Magów oraz Siedmiu Mędrców.",
+    "Akashic materia": "Zachować kanoniczną formę 'materia Akashy'.",
+    "Butterfly Effect": "Zachować kanoniczną formę 'Efekt Motyla'.",
+    "Seven Grand Sorcerers / Seven Sages": "Zachować konsekwentnie 'Siedmiu Wielkich Magów' oraz 'Siedmiu Mędrców'.",
     "Mag Lodowego Miecza (Iceblade Sorcerer)": "Zawsze używać ustalonego terminu 'Mag Lodowego Miecza'.",
     "materia Akashy (Akashic materia)": "Zachować pełną zgodność z glosariuszem sezonu: 'materia Akashy'.",
     "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "Ściśle rozróżniać 'Siedmiu Wielkich Magów' (frakcja Akademii/sojusznicy) od 'Siedmiu Mędrców' (przeciwnicy).",
@@ -2231,7 +2416,7 @@
       "dialogues": 424,
       "batches": 9,
       "avg_batch_size": 47.1,
-      "cost_pln": 2.27
+      "cost_pln": 2.49
     }
   },
   "entity_categories": {
@@ -2265,7 +2450,7 @@
     "Pukkapuka": "ANTHROPONYM",
     "Mia": "ANTHROPONYM",
     "Lucas Forst": "ANTHROPONYM",
-    "Olivia Arnold": "ANTHROPONYM",
+    "Olivia Arnold": "TOPONYM",
     "Nate Hoskins": "ANTHROPONYM",
     "Bianca Miller": "ANTHROPONYM",
     "BiancaMom": "ANTHROPONYM",
@@ -2281,7 +2466,6 @@
     "Mob2": "ANTHROPONYM",
     "Mob3": "ANTHROPONYM",
     "Umakki": "ANTHROPONYM",
-    "Guys": "ANTHROPONYM",
     "Sanshita": "ANTHROPONYM",
     "Ninoggi": "ANTHROPONYM",
     "Ichimi": "ANTHROPONYM",
@@ -2319,9 +2503,8 @@
     "Luther": "ANTHROPONYM",
     "Father": "ANTHROPONYM",
     "Sound": "ANTHROPONYM",
-    "Three": "CHREMATONYM",
+    "Laran": "ANTHROPONYM",
     "Arnold": "TOPONYM",
-    "Arnolda": "TOPONYM",
     "Grand Sorcerers": "TOPONYM",
     "Ainsworth-style bootcamp": "TOPONYM",
     "Overheating": "TOPONYM",
@@ -2331,6 +2514,7 @@
     "Hymn Festival": "TOPONYM",
     "Ordinary": "TOPONYM",
     "Seven Sages": "TOPONYM",
+    "Material Divide": "CHREMATONYM",
     "Magic Chevalier": "TOPONYM",
     "Overheating (Przegrzanie rdzenia)": "TOPONYM",
     "Seven Grand Sorcerers": "TOPONYM",
@@ -2343,22 +2527,30 @@
     "Akashic materia": "TOPONYM",
     "Butterfly Effect": "TOPONYM",
     "Seven Grand Sorcerers / Seven Sages": "TOPONYM",
-    "Mag Lodowego Miecza (Iceblade Sorcerer)": "CHREMATONYM",
-    "materia Akashy (Akashic materia)": "CHREMATONYM",
-    "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "CHREMATONYM",
-    "Efekt Motyla (Butterfly Effect)": "CHREMATONYM"
+    "Mag Lodowego Miecza (Iceblade Sorcerer)": "TOPONYM",
+    "materia Akashy (Akashic materia)": "TOPONYM",
+    "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "TOPONYM",
+    "Efekt Motyla (Butterfly Effect)": "TOPONYM"
   },
   "fansub_canon": {},
   "continuity_bridge_alerts": {
-    "Mag Lodowego Miecza (Iceblade Sorcerer)": "Zawsze używać ustalonego terminu 'Mag Lodowego Miecza'.",
-    "materia Akashy (Akashic materia)": "Zachować pełną zgodność z glosariuszem sezonu: 'materia Akashy'.",
-    "Siedmiu Wielkich Magów (Seven Grand Sorcerers) / Siedmiu Mędrców (Seven Sages)": "Ściśle rozróżniać 'Siedmiu Wielkich Magów' (frakcja Akademii/sojusznicy) od 'Siedmiu Mędrców' (przeciwnicy).",
-    "Efekt Motyla (Butterfly Effect)": "Zachować nazwę własną 'Efekt Motyla'."
+    "Iceblade Sorcerer": "Zachować kanoniczną formę 'Mag Lodowego Miecza'.",
+    "Butterfly Effect": "Zachować kanoniczną formę 'Efekt Motyla'.",
+    "Akashic materia": "Zachować kanoniczną formę 'materia Akashy'.",
+    "Seven Grand Sorcerers / Seven Sages": "Zachować konsekwentnie 'Siedmiu Wielkich Magów' oraz 'Siedmiu Mędrców'."
   },
   "institutional_toponyms": [
-    "Arnolda"
+    "Arnold"
   ],
-  "recurring_signs": {
-    "the iceblade sorcerer shall rule the world": "Mag Lodowego Miecza"
+  "places": {
+    "Olivia Arnold": {
+      "M": "Olivia Arnold",
+      "D": "Olivia Arnold",
+      "C": "Olivia Arnold",
+      "B": "Olivia Arnold",
+      "N": "Olivia Arnold",
+      "Ms": "Olivia Arnold",
+      "W": "Olivia Arnold"
+    }
   }
 }
