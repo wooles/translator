@@ -393,6 +393,7 @@ def _guard_phase2_regressions(
                 has_tv_register_drift=item.get("has_tv_register_drift", False),
                 verified_gender_conflict_flag=item.get("verified_gender_conflict_flag"),
                 has_intra_turn_2p_number_drift=item.get("has_intra_turn_2p_number_drift", False),
+                has_intra_turn_2p_gender_drift=item.get("has_intra_turn_2p_gender_drift", False),
                 **kwargs
             )
             item_out = dict(item)
@@ -562,7 +563,7 @@ def _guard_phase2_regressions(
     elif tgt_norm in ("FEMALE", "FEMININE"):
         if ref_has_2nd_masc and not ref_has_2nd_fem:
             return f1_pl
-    else:
+    elif not kwargs.get("has_intra_turn_2p_gender_drift", False):
         if f1_has_2nd_masc and not f1_has_2nd_fem and ref_has_2nd_fem and not ref_has_2nd_masc:
             return f1_pl
         elif f1_has_2nd_fem and not f1_has_2nd_masc and ref_has_2nd_masc and not ref_has_2nd_fem:
@@ -613,7 +614,11 @@ def _guard_phase2_regressions(
             if en_past:
                 return f1_pl
 
-    if tgt_norm in ("MALE", "MASCULINE", "FEMALE", "FEMININE") and not kwargs.get("has_intra_turn_2p_number_drift", False):
+    if (
+        tgt_norm in ("MALE", "MASCULINE", "FEMALE", "FEMININE")
+        and not kwargs.get("has_intra_turn_2p_number_drift", False)
+        and not kwargs.get("has_intra_turn_2p_gender_drift", False)
+    ):
         re_past_2nd = re.compile(r"\b[a-ząćęłńóśźż]+(?:łeś|łaś|łbyś|łabyś|liście|łyście|libyście|łybyście)\b", re.IGNORECASE)
         if re_past_2nd.search(f1_pl) and not re_past_2nd.search(refined_pl):
             en_past = bool(re.search(r"\b(?:was|were|had|did|went|came|saw|heard|found|told|said|arrived|\w+ed)\b", source_en, re.IGNORECASE)) if source_en else True
@@ -855,7 +860,14 @@ def _guard_phase2_regressions(
         _has_critical_fix = any(
             k in r
             for r in _f2_reasons_raw
-            for k in ("verified_1p_gender_mismatch", "verified_2p_gender_mismatch", "glossary", "tv_drift", "catchphrase")
+            for k in (
+                "verified_1p_gender_mismatch",
+                "verified_2p_gender_mismatch",
+                "intra_turn_2p_gender_drift",
+                "glossary",
+                "tv_drift",
+                "catchphrase",
+            )
         )
         _gender_fixed = (
             (spk_norm in ("MALE", "MASCULINE") and f1_has_1st_fem and not ref_has_1st_fem)
@@ -1416,6 +1428,8 @@ class DialogueVerifier:
                 or item.get("has_tv_register_drift")
                 or item.get("intra_turn_2p_number_drift")
                 or item.get("has_intra_turn_2p_number_drift")
+                or item.get("intra_turn_2p_gender_drift")
+                or item.get("has_intra_turn_2p_gender_drift")
                 or any(
                     r.startswith((
                         "verified_1p_gender_mismatch:",
@@ -1423,6 +1437,7 @@ class DialogueVerifier:
                         "en_1p_pl_3p_person_mismatch:",
                         "tv_register_drift:",
                         "intra_turn_2p_number_drift:",
+                        "intra_turn_2p_gender_drift:",
                     ))
                     for r in _f2_reasons_list
                 )
@@ -1763,6 +1778,7 @@ class DialogueVerifier:
                             notes=orig_it.get("notes"),
                             verified_gender_conflict_flag=orig_it.get("verified_gender_conflict_flag"),
                             has_intra_turn_2p_number_drift=orig_it.get("has_intra_turn_2p_number_drift", False),
+                            has_intra_turn_2p_gender_drift=orig_it.get("has_intra_turn_2p_gender_drift", False),
                         )
                         if guarded != r.refined_pl:
                             r.refined_pl = guarded

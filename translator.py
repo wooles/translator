@@ -2568,6 +2568,20 @@ _TV_PLAYFUL_PEER_REL_RE = re.compile(
     r"mistrz[\s\-]+uczennic\w*|mentor\w*\s+w\s+sprawach\s+sercowych|w\s+sprawach\s+sercowych)\b",
     re.IGNORECASE,
 )
+_TV_MENTOR_ONLY_VOCATIVE_RE = re.compile(
+    r"^(?:mistrzu|mistrzyni)(?:\s*/\s*(?:mistrzu|mistrzyni))?$",
+    re.IGNORECASE,
+)
+_TV_MENTOR_APPRENTICE_REL_RE = re.compile(
+    r"\b(?:ucze[ńn]\w*\s*(?:i|[\-–—]|->)\s*(?:mistrzyn\w*|mistrz\w*|mentork\w*|mentor\w*)|"
+    r"(?:mistrzyn\w*|mistrz\w*|mentork\w*|mentor\w*)\s*(?:i|[\-–—]|->)\s*ucze[ńn]\w*)\b",
+    re.IGNORECASE,
+)
+_TV_OFFICIAL_HIERARCHY_REL_RE = re.compile(
+    r"\b(?:podwładn\w*|przełożon\w*|wojskow\w*|służbow\w*|urzędow\w*|oficer\w*|"
+    r"kapitan\w*|sierżan\w*|dyrektor\w*|prezes\w*|szef\w*|dworsk\w*|wasal\w*|sług\w*)\b",
+    re.IGNORECASE,
+)
 _TV_FORMAL_RE = re.compile(
     r"\b(?:pan/pani|pan|pani|państwo|panu|pana|panią|panienko|proszę\s+pana|proszę\s+pani|"
     r"panie\s+(?!mój\b)[a-ząćęłńóśźż]{2,}|"
@@ -2745,6 +2759,17 @@ def _extract_tv_directive_from_desc(rel_desc: str) -> Optional[str]:
     if bool(_TV_TITULAR_VOCATIVE_RE.search(quoted_form)):
         if _TV_PLAYFUL_PEER_REL_RE.search(base_desc):
             return f"na ty ({clean_addr_form})"
+        # Standard 16.0c: Pure mentor vocative without pan/pani, without explicit formal regime,
+        # and without military/official hierarchy stays flexible (None) instead of rigid office pan/pani.
+        if (
+            not has_formal_regime
+            and _TV_MENTOR_ONLY_VOCATIVE_RE.fullmatch(
+                re.sub(r"[^\w\sąćęłńóśźżĄĆĘŁŃÓŚŹŻ/-]", "", quoted_form).strip()
+            )
+            and _TV_MENTOR_APPRENTICE_REL_RE.search(base_desc)
+            and not _TV_OFFICIAL_HIERARCHY_REL_RE.search(base_desc)
+        ):
+            return None
         return f"pan/pani ({clean_addr_form})"
 
     if _TV_COURT_HONORIFIC_RE.search(quoted_form):
@@ -3147,10 +3172,13 @@ def _compute_effective_target_confidence(
     poly_ctx: Optional[Dict[str, Any]] = None,
     is_internal_monologue: bool = False,
     line_has_explicit_vocative: bool = False,
+    addr_source: Optional[str] = None,
 ) -> float:
     """
-    Standard 12.2.0 (OBS-13c): Propagates real event.target_confidence from SceneDiscourseGraph
-    and local polylogue certainty instead of hardcoding 1.0, supporting Z2 target_min_confidence=0.90.
+    Standard 12.2.0 (OBS-13c) + 16.0c (Addressee SSOT & Confidence Monotonicity):
+    Propagates real event.target_confidence from SceneDiscourseGraph and enforces strict
+    monotonicity: conflict between two concrete addressee sources returns 0.0 (never 0.95),
+    and unconfirmed forward_lookahead is capped at <= 0.75.
     """
     if is_internal_monologue or not line_addr_cat:
         return 0.0
@@ -3183,10 +3211,47 @@ def _compute_effective_target_confidence(
 
     ev_tgt_spk = str(getattr(event, "target_speaker", None) or getattr(event, "target_actor", None) or "").strip()
     lbl_actor = re.sub(r"\s*\([^)]*\)\s*", "", lbl_s).strip()
-    same_target_actor = bool(
-        not ev_tgt_spk
-        or ev_tgt_spk.upper() == "UNSPECIFIED"
-        or (lbl_actor and ev_tgt_spk.lower() == lbl_actor.lower())
+    _generic_addr_labels = frozenset({
+        "", "unspecified", "unknown", "none", "brak",
+        "kobieta", "mężczyzna", "grupa kobiet", "grupa mężczyzn", "grupa mieszana",
+    })
+    ev_tgt_clean = extract_clean_speaker_name(ev_tgt_spk).strip() if ev_tgt_spk else ""
+    lbl_clean_name = extract_clean_speaker_name(lbl_actor).strip() if lbl_actor else ""
+    ev_tgt_concrete = bool(
+        ev_tgt_clean
+        and ev_tgt_clean.lower() not in _generic_addr_labels
+        and not is_generic_actor_or_category(ev_tgt_clean)
+    )
+    lbl_concrete = bool(
+        lbl_clean_name
+        and lbl_clean_name.lower() not in _generic_addr_labels
+        and not is_generic_actor_or_category(lbl_clean_name)
+    )
+
+    if ev_tgt_concrete and lbl_concrete:
+        ev_low = ev_tgt_clean.lower()
+        lbl_low = lbl_clean_name.lower()
+        same_target_actor = bool(
+            ev_low == lbl_low
+            or ev_low.startswith(lbl_low + " ")
+            or lbl_low.startswith(ev_low + " ")
+        )
+        # Standard 16.0c: Concrete conflict between SceneDiscourseGraph and local addressee heuristic -> 0.0
+        if not same_target_actor:
+            return 0.0
+    else:
+        same_target_actor = bool(
+            not ev_tgt_spk
+            or ev_tgt_spk.upper() == "UNSPECIFIED"
+            or (lbl_actor and ev_tgt_spk.lower() == lbl_actor.lower())
+        )
+
+    eff_addr_source = str(
+        addr_source if addr_source is not None else getattr(event, "_addr_resolution_source", "")
+    ).strip().lower()
+    is_unconfirmed_forward_la = bool(
+        eff_addr_source == "forward_lookahead"
+        and not (ev_tgt_concrete and same_target_actor and ev_tgt_conf is not None)
     )
 
     if ev_tgt_conf is not None and same_target_actor:
@@ -3196,9 +3261,9 @@ def _compute_effective_target_confidence(
             and not poly_ctx.get("is_confirmed_ping_pong")
             and not poly_ctx.get("is_direct_2p_qa_dyad")
         ):
-            return min(ev_tgt_conf, 0.85)
+            res_c = min(ev_tgt_conf, 0.85)
+            return min(res_c, 0.75) if is_unconfirmed_forward_la else res_c
         if ev_tgt_conf < 0.90 and poly_ctx:
-            from series_memory import extract_clean_speaker_name
             imm_other = str(poly_ctx.get("immediate_other") or "").strip().lower()
             lbl_clean = extract_clean_speaker_name(lbl_actor).strip().lower() if lbl_actor else ""
             is_confirmed_dyadic = bool(
@@ -3209,8 +3274,11 @@ def _compute_effective_target_confidence(
                 and not poly_ctx.get("is_third_party_interjection")
             )
             if poly_ctx.get("is_confirmed_ping_pong") or is_confirmed_dyadic:
-                return 0.92
-        return ev_tgt_conf
+                return 0.75 if is_unconfirmed_forward_la else 0.92
+        return min(ev_tgt_conf, 0.75) if is_unconfirmed_forward_la else ev_tgt_conf
+
+    if is_unconfirmed_forward_la:
+        return 0.75
 
     if poly_ctx is not None:
         if (
@@ -5819,6 +5887,7 @@ def _apply_k15_dramatic_sequence_telemetry_guard(
     character_registry: Any = None,
     recent_spoken_context: Optional[List[Dict[str, Any]]] = None,
     curr_start_ms: Optional[int] = None,
+    event: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Standard 12.3.1 / 12.3.2 (K15 — D6, D8, D9): Constrains F1/F2 telemetry tags using the active
@@ -5914,6 +5983,89 @@ def _apply_k15_dramatic_sequence_telemetry_guard(
     )
     if not has_male_in_seq:
         return out
+
+    # Standard 16.0c: Local sub-scene isolation against multi-scene Profiler mega-sequences.
+    # If the local spoken sub-scene around curr_start_ms has >= 2 distinct confirmed female speakers,
+    # 0 male speakers, 0 mentions of male sequence participants, and SceneDiscourseGraph does NOT
+    # report a male in the local scene, skip forcing VIRILE from a distant sub-scene male.
+    _ev_has_male_flag: Optional[bool] = None
+    if event is not None:
+        if hasattr(event, "male_in_scene") and getattr(event, "male_in_scene") is not None:
+            _ev_has_male_flag = bool(getattr(event, "male_in_scene"))
+        elif hasattr(event, "scene_has_male_participant") and getattr(event, "scene_has_male_participant") is not None:
+            _ev_has_male_flag = bool(getattr(event, "scene_has_male_participant"))
+
+    if recent_spoken_context and _ev_has_male_flag is not True:
+        _male_seq_names = [
+            extract_clean_speaker_name(cp).strip()
+            for cp in uniq_chars
+            if _resolve_k15_participant_gender(
+                cp,
+                series_bible=series_bible,
+                episode_profile=episode_profile,
+                character_registry=character_registry,
+            ) == "MASCULINE"
+        ]
+        _local_fem_spks: Set[str] = set()
+        _local_has_male_spk = False
+        _local_has_male_mention = False
+
+        _spk_g_cur = _norm_gram_gender_k15(speaker_gender_gram)
+        _spk_cl_cur = extract_clean_speaker_name(str(speaker_name or "")).strip().lower()
+        if _spk_g_cur == "FEMININE" and _spk_cl_cur and not is_generic_actor_or_category(_spk_cl_cur):
+            _local_fem_spks.add(_spk_cl_cur)
+        elif _spk_g_cur == "MASCULINE":
+            _local_has_male_spk = True
+
+        _tgt_g_cur = _norm_gram_gender_k15(target_gender_gram)
+        if _tgt_g_cur == "MASCULINE" and float(target_conf or 0.0) >= 0.80:
+            _local_has_male_spk = True
+
+        _prev_ts_anchor = int(curr_start_ms) if curr_start_ms is not None else None
+        for _rc_ent in reversed(recent_spoken_context):
+            if not isinstance(_rc_ent, dict):
+                continue
+            _rc_end = _rc_ent.get("end_ms")
+            _rc_start = _rc_ent.get("start_ms", _rc_end)
+            if _prev_ts_anchor is not None and _rc_end is not None:
+                _rc_gap = _prev_ts_anchor - int(_rc_end)
+                if _rc_gap > 4500:
+                    break
+                if _rc_start is not None and int(_rc_start) < _prev_ts_anchor:
+                    _prev_ts_anchor = int(_rc_start)
+            _rc_spk = str(_rc_ent.get("speaker") or "").strip()
+            _rc_g = _norm_gram_gender_k15(_rc_ent.get("speaker_gender"))
+            if _rc_g is None and _rc_spk:
+                _rc_g = _resolve_k15_participant_gender(
+                    _rc_spk,
+                    series_bible=series_bible,
+                    episode_profile=episode_profile,
+                    character_registry=character_registry,
+                )
+            if _rc_g == "MASCULINE":
+                _local_has_male_spk = True
+                break
+            elif _rc_g == "FEMININE":
+                _rc_cl = extract_clean_speaker_name(_rc_spk).strip().lower()
+                if _rc_cl and not is_generic_actor_or_category(_rc_cl):
+                    _local_fem_spks.add(_rc_cl)
+            _rc_txt = str(_rc_ent.get("en_text") or "")
+            if _rc_txt and _male_seq_names:
+                for _mn in _male_seq_names:
+                    if _mn and len(_mn) >= 3 and re.search(rf"(?<!\w){re.escape(_mn)}(?!\w)", _rc_txt, re.IGNORECASE):
+                        _local_has_male_mention = True
+                        break
+                if _local_has_male_mention:
+                    break
+
+        if not _local_has_male_mention and en_text and _male_seq_names:
+            for _mn in _male_seq_names:
+                if _mn and len(_mn) >= 3 and re.search(rf"(?<!\w){re.escape(_mn)}(?!\w)", en_text, re.IGNORECASE):
+                    _local_has_male_mention = True
+                    break
+
+        if len(_local_fem_spks) >= 2 and not _local_has_male_spk and not _local_has_male_mention:
+            return out
 
     # D6: Mixed non-female-only sequence with verified MALE participant -> block "Grupa Kobiet" & NON_VIRILE 2P
     cur_tgt_low = str(out["target_name"] or "").strip().lower()
@@ -6967,6 +7119,307 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
                         drift_map[s_pos].append(p_pos)
 
     return drift_map
+
+
+# Standard 16.0c: Deterministic F2 detector for intra-turn 2nd-person singular gender drift (M vs F)
+_F2_2P_SG_MASC_VERB_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łeś|łbyś)|powinieneś|powinienbyś|winieneś|winienbyś)\b",
+    re.IGNORECASE,
+)
+_F2_2P_SG_FEM_VERB_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łaś|łabyś)|powinnaś|powinnabyś|winnaś|winnabyś)\b",
+    re.IGNORECASE,
+)
+_F2_2P_NOM_COPULA_ADJ_RE = re.compile(
+    r"\b(?:jesteś|byłeś|byłaś|bądź|zostałeś|zostałaś|stajesz\s+się|stałeś\s+się|stałaś\s+się|wydajesz\s+się)\s+"
+    r"(?:(?:nie|już|jeszcze|tylko|jedynie|wciąż|nadal|ciągle|zbyt|za|bardzo|naprawdę|całkiem|zupełnie|"
+    r"wcale|raczej|prawie|zaledwie|co\s+najwyżej|po\s+prostu|chyba|może|tak|zawsze|nigdy|mi|nam|mu|jej|im|"
+    r"sobie|przecież|właśnie|akurat|trochę|nieco|dość|dosyć|strasznie|okropnie|niesamowicie|wyjątkowo|"
+    r"całkowicie|absolutnie|taki|taka)\s+){0,4}"
+    r"([a-ząćęłńóśźż]{3,})\b",
+    re.IGNORECASE,
+)
+_F2_2P_WYGLADASZ_NA_ADJ_RE = re.compile(
+    r"\bwyglądasz\s+na\s+"
+    r"(?:(?:nie|już|jeszcze|tylko|zbyt|bardzo|naprawdę|całkiem|zupełnie|raczej|prawie|trochę|nieco|dość|dosyć|tak)\s+){0,3}"
+    r"([a-ząćęłńóśźż]{4,})\b",
+    re.IGNORECASE,
+)
+_F2_IRREG_MASC_PRED_ADJS = frozenset({
+    "sam", "pewien", "godzien", "winien", "gotów", "zdrów", "wart", "rad",
+    "świadom", "pełen", "ciekaw", "łaskaw", "zadowolon", "taki",
+})
+_F2_IRREG_FEM_PRED_ADJS = frozenset({
+    "sama", "pewna", "godna", "winna", "gotowa", "zdrowa", "warta", "rada",
+    "świadoma", "pełna", "ciekawa", "łaskawa", "taka",
+})
+_F2_MASC_NOM_ADJ_ENDINGS = (
+    "ny", "ty", "ły", "ry", "wy", "sy", "zy", "by", "py", "my", "dy", "cy",
+    "ki", "gi", "ni", "ony", "any", "ęty", "uty", "ity", "yty", "szy", "czy", "dzy",
+)
+_F2_FEM_NOM_ADJ_ENDINGS = (
+    "na", "ta", "ła", "ra", "wa", "sa", "za", "ba", "pa", "ma", "da", "ca",
+    "ka", "ga", "nia", "ona", "ana", "ęta", "uta", "ita", "yta", "sza", "cza", "dza",
+)
+_F2_MASC_ACC_ADJ_ENDINGS = (
+    "nego", "tego", "łego", "rego", "wego", "sego", "zego", "bego", "pego",
+    "mego", "dego", "cego", "kiego", "giego", "niego", "onego", "anego",
+    "ętego", "utego", "itego", "ytego",
+)
+_F2_FEM_ACC_ADJ_ENDINGS = (
+    "ną", "tą", "łą", "rą", "wą", "są", "zą", "bą", "pą", "mą", "dą", "cą",
+    "ką", "gą", "nią", "oną", "aną", "ętą", "utą", "itą", "ytą",
+)
+_F2_COPULA_2P_NON_ADJ_STOPWORDS = frozenset({
+    "tutaj", "teraz", "zaraz", "chyba", "prawda", "dobra", "trochę", "wczoraj",
+    "dzisiaj", "jutro", "znowu", "zawsze", "wtedy", "nigdy", "kiedy", "niby",
+    "gdyby", "żeby", "aby", "oby", "czy", "ani", "czyli", "przy", "między",
+    "wszyscy", "wszystkie", "tacy", "jacy", "inni", "inne", "którzy", "które",
+    "moja", "twoja", "nasza", "wasza", "swoja", "jedna", "jego", "jej",
+    "dla", "poza", "zza", "spoza", "obok", "blisko", "daleko", "szybko", "wolno",
+    "dobrze", "świetnie", "cudownie", "dziwnie", "ładnie", "głupio", "smutno",
+    "wesoło", "ciężko", "lekko", "łatwo", "trudno", "zimno", "ciepło", "gorąco",
+    "późno", "często", "rzadko", "głośno", "cicho", "jasno", "ciemno", "dawno",
+    "pewno", "prosto", "wprost", "pewnie", "oczywiście", "niestety", "wreszcie",
+    "nareszcie", "przecież", "zresztą", "jednak", "natomiast", "dlatego", "skoro",
+    "chociaż", "mimo", "około", "właśnie", "akurat", "dopiero", "również", "także",
+    "idiota", "kaleka", "gaduła", "sierota", "niezdara", "oferma", "gapa",
+    "fajtłapa", "kolega", "mężczyzna", "wojewoda", "dowódca", "kierowca",
+    "zwycięzca", "zdrajca", "obrońca", "oprawca", "morderca", "zabójca",
+    "sprawca", "twórca", "znawca", "doradca", "władca", "sędzia", "hrabia",
+    "starosta", "artysta", "specjalista", "egoista", "optymista", "pesymista",
+    "poeta", "patriota", "atleta", "chwila", "pora", "szkoda", "bieda", "cisza",
+    "osoba", "kobieta", "dziewczyna", "siostra", "matka", "mama", "córka",
+    "żona", "babcia", "ciocia", "pani", "królowa", "księżniczka", "dama",
+    "klasa", "sprawa", "strona", "droga", "głowa", "ręka", "noga", "wina",
+    "kara", "siła", "wola", "nadzieja", "szansa", "zguba", "bomba", "gwiazda",
+    "legenda", "bestia", "ofiara", "istota", "maszyna", "tarcza", "bariera",
+    "dupa", "cholera", "kurwa", "praca", "szkoła", "domy", "głowy", "ręce",
+    "chłopak", "kobiety", "ludzie", "bracia", "rodzina", "grupa", "ekipa",
+    "drużyna", "armia", "banda", "władza", "historia", "tajemnica",
+})
+_F2_ACC_NON_ADJ_STOPWORDS = frozenset({
+    "niego", "czego", "tego", "którego", "niczego", "każdego", "innego",
+    "sobą", "tobą", "mną", "nią", "którą", "swoją", "moją", "twoją", "naszą",
+    "waszą", "osobą", "kobietą", "dziewczyną", "istotą", "bestią", "gwiazdą",
+    "ofiarą", "legendą", "siostrą", "matką", "córką", "szansą", "nadzieją",
+})
+
+
+def _extract_2p_sg_gender_tokens_f2(
+    pl_text: str,
+    protected_terms: Optional[Iterable[str]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Standard 16.0c: Extracts (masc_token, fem_token) for 2nd-person singular gendered forms
+    in Polish text (aligned with tools/audit_e1_gate.py). Strips ASS tags and quoted speech;
+    excludes 2P plural forms (-liście/-łyście).
+    """
+    if not pl_text:
+        return None, None
+    clean = _strip_ass_and_quotes_for_13x4b(pl_text)
+    if not clean:
+        return None, None
+
+    masc_tok: Optional[str] = None
+    fem_tok: Optional[str] = None
+
+    m_mv = _F2_2P_SG_MASC_VERB_RE.search(clean)
+    if m_mv:
+        w_mv = m_mv.group(1)
+        if not w_mv.lower().endswith(("liście", "łyście")):
+            masc_tok = w_mv
+
+    m_fv = _F2_2P_SG_FEM_VERB_RE.search(clean)
+    if m_fv:
+        w_fv = m_fv.group(1)
+        if not w_fv.lower().endswith(("liście", "łyście")):
+            fem_tok = w_fv
+
+    for m_ca in _F2_2P_NOM_COPULA_ADJ_RE.finditer(clean):
+        w_ca = m_ca.group(1)
+        w_low = w_ca.lower()
+        if w_low in _F2_COPULA_2P_NON_ADJ_STOPWORDS or w_low.endswith(("liście", "łyście")):
+            continue
+        if w_low in _F2_IRREG_MASC_PRED_ADJS or w_low.endswith(_F2_MASC_NOM_ADJ_ENDINGS):
+            if masc_tok is None:
+                masc_tok = w_ca
+        elif w_low in _F2_IRREG_FEM_PRED_ADJS or w_low.endswith(_F2_FEM_NOM_ADJ_ENDINGS):
+            if fem_tok is None:
+                fem_tok = w_ca
+
+    for m_wa in _F2_2P_WYGLADASZ_NA_ADJ_RE.finditer(clean):
+        w_wa = m_wa.group(1)
+        w_low = w_wa.lower()
+        if w_low in _F2_ACC_NON_ADJ_STOPWORDS:
+            continue
+        if w_low.endswith(_F2_MASC_ACC_ADJ_ENDINGS):
+            if masc_tok is None:
+                masc_tok = w_wa
+        elif w_low.endswith(_F2_FEM_ACC_ADJ_ENDINGS):
+            if fem_tok is None:
+                fem_tok = w_wa
+
+    if masc_tok is None:
+        m_pn = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2, protected_terms=protected_terms)
+        if m_pn:
+            masc_tok = m_pn
+    if fem_tok is None:
+        f_pn = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2, protected_terms=protected_terms)
+        if f_pn:
+            fem_tok = f_pn
+    if masc_tok is None:
+        m_ve = _match_2p_vocative_epithet_f2(clean, _MASC_2P_VOCATIVE_EPITHETS_F2)
+        if m_ve:
+            masc_tok = m_ve
+    if fem_tok is None:
+        f_ve = _match_2p_vocative_epithet_f2(clean, _FEM_2P_VOCATIVE_EPITHETS_F2)
+        if f_ve:
+            fem_tok = f_ve
+
+    return masc_tok, fem_tok
+
+
+def _detect_intra_turn_2p_gender_drift(
+    pass1_items: List[Dict[str, Any]],
+    protected_terms: Optional[Iterable[str]] = None,
+) -> Dict[int, List[int]]:
+    """
+    Standard 16.0c: Pure deterministic detector for intra-turn 2nd-person singular gender drift
+    (masculine vs feminine 2P forms within an uninterrupted turn of the same non-empty, non-generic
+    speaker with adjacent gap <= 2500 ms and no explicit addressee-switching vocative).
+    Returns mapping {conflicted_pos: [partner_pos, ...]} for F2 escalation (+250) and A1 pairing.
+    """
+    if not pass1_items:
+        return {}
+
+    _unknown_spk = frozenset({"", "unknown", "/", "none", "postać", "postac"})
+
+    def _item_speaker(it: Dict[str, Any]) -> str:
+        for k in ("speaker_name", "speaker", "raw_actor", "actor"):
+            v = str(it.get(k) or "").strip()
+            if v:
+                if is_generic_actor_or_category(v):
+                    return ""
+                cl = extract_clean_speaker_name(v).strip().lower()
+                if cl and cl not in _unknown_spk and not is_generic_actor_or_category(cl):
+                    return cl
+        ev_o = it.get("event")
+        if ev_o is not None:
+            v = str(getattr(ev_o, "name", "") or "").strip()
+            if v and not is_generic_actor_or_category(v):
+                cl = extract_clean_speaker_name(v).strip().lower()
+                if cl and cl not in _unknown_spk and not is_generic_actor_or_category(cl):
+                    return cl
+        return ""
+
+    def _item_times(it: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
+        st = it.get("start_ms")
+        en = it.get("end_ms")
+        ev_o = it.get("event")
+        if st is None:
+            st = it.get("start") if it.get("start") is not None else (getattr(ev_o, "start", None) if ev_o is not None else None)
+        if en is None:
+            en = it.get("end") if it.get("end") is not None else (getattr(ev_o, "end", None) if ev_o is not None else None)
+        return (int(st) if st is not None else None), (int(en) if en is not None else None)
+
+    turns: List[List[Tuple[int, bool]]] = []
+    curr_turn: List[Tuple[int, bool]] = []
+    curr_spk = ""
+    prev_end_ms: Optional[int] = None
+
+    def _flush() -> None:
+        nonlocal curr_turn, curr_spk, prev_end_ms
+        if curr_turn:
+            turns.append(curr_turn)
+        curr_turn = []
+        curr_spk = ""
+        prev_end_ms = None
+
+    for pos, it in enumerate(pass1_items):
+        if it.get("is_sign") or it.get("is_song"):
+            continue
+        if it.get("is_internal_monologue") or it.get("is_thought"):
+            _flush()
+            continue
+
+        spk = _item_speaker(it)
+        if not spk:
+            _flush()
+            continue
+
+        st_ms, en_ms = _item_times(it)
+        en_txt = str(it.get("en") or "")
+        pl_clean = _strip_ass_and_quotes_for_13x4b(str(it.get("pl") or it.get("polish_text") or ""))
+        has_explicit_voc = bool(
+            it.get("vocative_lock")
+            or _has_singular_name_vocative(en_txt)
+            or _has_singular_name_vocative(pl_clean)
+        )
+
+        gap_ok = True
+        if prev_end_ms is not None and st_ms is not None:
+            gap_ok = (st_ms - prev_end_ms) <= 2500
+        elif it.get("time_gap_ms") is not None:
+            gap_ok = int(it["time_gap_ms"]) <= 2500
+
+        if curr_turn and (spk != curr_spk or not gap_ok or has_explicit_voc):
+            _flush()
+
+        curr_turn.append((pos, has_explicit_voc))
+        curr_spk = spk
+        if en_ms is not None:
+            prev_end_ms = max(prev_end_ms, en_ms) if prev_end_ms is not None else en_ms
+
+    _flush()
+
+    drift_map: Dict[int, List[int]] = {}
+    for turn_entries in turns:
+        masc_pos: List[int] = []
+        fem_pos: List[int] = []
+        for pos, _ in turn_entries:
+            it = pass1_items[pos]
+            pl_raw = str(it.get("pl") or it.get("polish_text") or "")
+            m_tok, f_tok = _extract_2p_sg_gender_tokens_f2(pl_raw, protected_terms=protected_terms)
+            if m_tok:
+                masc_pos.append(pos)
+            if f_tok:
+                fem_pos.append(pos)
+        if masc_pos and fem_pos:
+            if len(turn_entries) == 1 and turn_entries[0][1]:
+                continue
+            for m_p in masc_pos:
+                drift_map.setdefault(m_p, [])
+                for f_p in fem_pos:
+                    if f_p != m_p and f_p not in drift_map[m_p]:
+                        drift_map[m_p].append(f_p)
+            for f_p in fem_pos:
+                drift_map.setdefault(f_p, [])
+                for m_p in masc_pos:
+                    if m_p != f_p and m_p not in drift_map[f_p]:
+                        drift_map[f_p].append(m_p)
+
+    return drift_map
+
+
+def _format_profiler_dialogue_sample(raw_entries: Sequence[Any]) -> str:
+    """
+    Standard 16.0c: Formats episode dialogue lines with real [MM:SS] start timestamps
+    for EpisodeProfiler so dramatic_sequences time_range boundaries match the actual timeline.
+    """
+    out_lines: List[str] = []
+    for entry in raw_entries:
+        ev = entry[1] if isinstance(entry, (tuple, list)) and len(entry) > 1 else entry
+        if ev is None:
+            continue
+        start_ms = max(0, int(getattr(ev, "start", 0) or 0))
+        total_sec = start_ms // 1000
+        mm = total_sec // 60
+        ss = total_sec % 60
+        spk = str(getattr(ev, "name", None) or "Postać").strip() or "Postać"
+        txt = sanitize_sub_text(getattr(ev, "text", "") or "")
+        out_lines.append(f"[{mm:02d}:{ss:02d}] {spk}: {txt}")
+    return "\n".join(out_lines)
 
 
 _PL_DWORSKI_TY_DRIFT_RE = re.compile(
@@ -9820,6 +10273,10 @@ class MultimodalTranslator:
             whisper_text = str(whisper_text.get("text", ""))
         else:
             whisper_text = str(whisper_text or "")
+        try:
+            setattr(event, "_addr_resolution_source", "")
+        except Exception:
+            pass
         raw_norm = (raw_phase1_addressee or "").strip().lower()
         clean_lower = clean_text.lower()
         jp_lower = whisper_text.lower()
@@ -10147,8 +10604,81 @@ class MultimodalTranslator:
             elif p_res == "MALE":
                 return "mężczyzna", f"{prev_interlocutor} (Mężczyzna)"
 
-        # 2. Forward Interlocutor Lookahead (Turn Opening Dialogue, rygor cięć scen z DEF-02)
-        if len(batch_events) > event_idx + 1:
+        # 2. Forward Interlocutor Lookahead (Turn Opening Dialogue, rygor cięć scen z DEF-02 & Standard 16.0c)
+        # Do NOT let Forward Interlocutor Lookahead hijack an ongoing turn of the same speaker
+        # (gap <= 2500 ms, no fade-to-black / hard scene cut) with a future 3rd-party interjection.
+        is_same_speaker_turn_continuation = False
+        prev_same_spk_ev = None
+        if event_idx > 0 and curr_spk:
+            curr_clean_cont = extract_clean_speaker_name(curr_spk).lower()
+            curr_s_cont = int(getattr(event, "start", 0) or 0)
+            black_ints_c = getattr(self, "black_intervals_ms", None) or []
+            hard_bounds_c = getattr(self, "hard_scene_boundaries", None) or []
+            for b_c in range(1, min(4, event_idx + 1)):
+                c_item = batch_events[event_idx - b_c]
+                c_ev = c_item[1] if len(c_item) > 1 else None
+                if c_ev is None or _ev_track(c_ev) != curr_track:
+                    continue
+                c_style = (getattr(c_ev, "style", "") or "").lower()
+                if "italic" in c_style or getattr(c_ev, "is_internal_monologue", False):
+                    continue
+                c_spk = (getattr(c_ev, "name", None) or getattr(c_ev, "actor", None) or "").strip()
+                c_clean = extract_clean_speaker_name(c_spk).lower()
+                if not c_clean or c_clean in _NON_DIALOGUE_ACTORS:
+                    continue
+                c_end = int(getattr(c_ev, "end", 0) or 0)
+                gap_c = max(0, curr_s_cont - c_end)
+                has_hard_cut_c = (
+                    gap_c >= 3800
+                    or any(c_end < int(hb) < curr_s_cont for hb in hard_bounds_c)
+                    or any(
+                        c_end < int(bi[0] if isinstance(bi, (tuple, list)) else bi) < curr_s_cont
+                        for bi in black_ints_c
+                    )
+                )
+                if c_clean == curr_clean_cont and gap_c <= 2500 and not has_hard_cut_c:
+                    is_same_speaker_turn_continuation = True
+                    prev_same_spk_ev = c_ev
+                break
+
+        if is_same_speaker_turn_continuation:
+            # Preserve SceneDiscourseGraph's existing turn target (conf >= 0.70) or previous line's target
+            _cont_tgt = None
+            if _sd_target and str(_sd_target).strip().upper() != "UNSPECIFIED" and _sd_conf >= 0.70:
+                _cont_tgt = str(_sd_target).strip()
+            elif prev_same_spk_ev is not None:
+                _p_t = str(
+                    getattr(prev_same_spk_ev, "target_speaker", None)
+                    or getattr(prev_same_spk_ev, "target_actor", None)
+                    or ""
+                ).strip()
+                if _p_t and _p_t.upper() != "UNSPECIFIED":
+                    _cont_tgt = _p_t
+            if _cont_tgt:
+                _cont_cl = extract_clean_speaker_name(_cont_tgt).lower()
+                _curr_cl_k = extract_clean_speaker_name(curr_spk).lower() if curr_spk else ""
+                if _cont_cl and _cont_cl != _curr_cl_k and not is_generic_actor_or_category(_cont_tgt):
+                    _cont_g = resolve_actor_gender(_cont_tgt, self.character_registry, getattr(self, "series_bible", None))
+                    if _cont_g not in ("FEMALE", "MALE") and _sd_gender:
+                        _cg_l = str(_sd_gender).strip().lower()
+                        if _cg_l in ("female", "kobieta", "żeński", "feminine"):
+                            _cont_g = "FEMALE"
+                        elif _cg_l in ("male", "mężczyzna", "męski", "masculine"):
+                            _cont_g = "MALE"
+                    if _cont_g == "FEMALE":
+                        try:
+                            setattr(event, "_addr_resolution_source", "turn_continuation")
+                        except Exception:
+                            pass
+                        return "kobieta", f"{_cont_tgt} (Kobieta)"
+                    elif _cont_g == "MALE":
+                        try:
+                            setattr(event, "_addr_resolution_source", "turn_continuation")
+                        except Exception:
+                            pass
+                        return "mężczyzna", f"{_cont_tgt} (Mężczyzna)"
+
+        if not is_same_speaker_turn_continuation and len(batch_events) > event_idx + 1:
             curr_clean = extract_clean_speaker_name(curr_spk).lower()
             curr_end_ms = int(getattr(event, "end", 0) or 0)
             for f_off in range(1, min(4, len(batch_events) - event_idx)):
@@ -10190,8 +10720,16 @@ class MultimodalTranslator:
                         if is_cont:
                             next_res = next_res_audited
                     if next_res == "FEMALE":
+                        try:
+                            setattr(event, "_addr_resolution_source", "forward_lookahead")
+                        except Exception:
+                            pass
                         return "kobieta", f"{next_spk} (Kobieta)"
                     elif next_res == "MALE":
+                        try:
+                            setattr(event, "_addr_resolution_source", "forward_lookahead")
+                        except Exception:
+                            pass
                         return "mężczyzna", f"{next_spk} (Mężczyzna)"
                     break
 
@@ -10296,14 +10834,16 @@ class MultimodalTranslator:
 
         series_bible = getattr(self, "series_bible", None)
         char_reg = getattr(self, "character_registry", None)
-        sticky_store = getattr(self, "_sticky_tv_by_sequence", None)
-        if sticky_store is None:
-            sticky_store = {}
-            self._sticky_tv_by_sequence = sticky_store
-        sticky_last_ms = getattr(self, "_sticky_tv_last_ms", None)
-        if sticky_last_ms is None:
-            sticky_last_ms = {}
-            self._sticky_tv_last_ms = sticky_last_ms
+        sticky_lock = getattr(self, "lock", None) or contextlib.nullcontext()
+        with sticky_lock:
+            sticky_store = getattr(self, "_sticky_tv_by_sequence", None)
+            if sticky_store is None:
+                sticky_store = {}
+                self._sticky_tv_by_sequence = sticky_store
+            sticky_last_ms = getattr(self, "_sticky_tv_last_ms", None)
+            if sticky_last_ms is None:
+                sticky_last_ms = {}
+                self._sticky_tv_last_ms = sticky_last_ms
 
         seq_key = _get_sticky_seq_key(active_seq)
         ts_mark = int(curr_end_ms or curr_start_ms or 0)
@@ -10348,29 +10888,54 @@ class MultimodalTranslator:
             )
             if tv_hint:
                 tgt_clean = extract_clean_speaker_name(str(eff_target_actor)).strip() or str(eff_target_actor).strip()
-                sticky_store.setdefault(seq_key, {})[spk_low] = (tgt_clean, tv_hint)
-                sticky_last_ms[spk_low] = (seq_key, tgt_clean, tv_hint, ts_mark)
+                with sticky_lock:
+                    sticky_store.setdefault(seq_key, {})[spk_low] = (tgt_clean, tv_hint)
+                    sticky_last_ms[spk_low] = (seq_key, tgt_clean, tv_hint, ts_mark)
                 return tgt_clean, tv_hint
+            # Standard 16.0c: Confirmed addressee (conf >= 0.90) with non-formal/None relation
+            # clears stale formal sticky memory for a DIFFERENT prior addressee and records a
+            # non-formal switch marker so Path 2b cannot resurrect the old formal partner.
+            tgt_clean_nf = extract_clean_speaker_name(str(eff_target_actor)).strip() or str(eff_target_actor).strip()
+            with sticky_lock:
+                seq_map_cur = sticky_store.get(seq_key)
+                if isinstance(seq_map_cur, dict) and spk_low in seq_map_cur:
+                    old_tgt = str(seq_map_cur[spk_low][0] or "")
+                    if old_tgt and not _same_k15_character(old_tgt, str(eff_target_actor), series_bible):
+                        seq_map_cur[spk_low] = (tgt_clean_nf, "__non_formal__")
+                last_cur = sticky_last_ms.get(spk_low)
+                if last_cur is not None:
+                    old_tgt_ms = str(last_cur[1] or "")
+                    if old_tgt_ms and not _same_k15_character(old_tgt_ms, str(eff_target_actor), series_bible):
+                        sticky_last_ms[spk_low] = (seq_key, tgt_clean_nf, "__non_formal__", ts_mark)
             return None
 
         # Path 2: Blind 2P / imperative line (target missing or conf < 0.90)
         if not _has_en_2p_or_imperative(clean_en) or is_generic_impersonal_you(clean_en):
             return None
 
+        sticky_hard_cuts = getattr(self, "hard_scene_boundaries", None) or []
+        sticky_scene_cuts = getattr(self, "scene_cuts_ms", None) or []
+
+        def _within_local_scene_time(ev_ts_start: Optional[int], ev_ts_end: Optional[int]) -> bool:
+            if curr_start_ms <= 0:
+                return True
+            if ev_ts_start is None and ev_ts_end is None:
+                return True
+            ref_ts = int(ev_ts_end if (ev_ts_end is not None and int(ev_ts_end) <= curr_start_ms) else (ev_ts_start if ev_ts_start is not None else ev_ts_end))
+            if abs(curr_start_ms - ref_ts) > 15000:
+                return False
+            lo_t, hi_t = (ref_ts, curr_start_ms) if ref_ts <= curr_start_ms else (curr_start_ms, ref_ts)
+            if any(lo_t < int(hb) < hi_t for hb in sticky_hard_cuts):
+                return False
+            if (hi_t - lo_t) >= 3500 and any(lo_t < int(sc) < hi_t for sc in sticky_scene_cuts):
+                return False
+            return True
+
         def _is_target_present_nearby(cand_target: str, max_line_delta: int = 3) -> bool:
             if not cand_target:
                 return False
-            # Check active sequence cast
-            if active_seq is not None:
-                seq_chars = (
-                    active_seq.get("characters_present")
-                    if isinstance(active_seq, dict)
-                    else getattr(active_seq, "characters_present", None)
-                ) or []
-                for cp in seq_chars:
-                    if cp and _same_k15_character(str(cp), cand_target, series_bible):
-                        return True
-            # Check local batch window (+/- max_line_delta lines, including curr_pos + 1)
+            # Standard 16.0c: Strictly local same-scene window (NO active_seq.characters_present mega-sequence check!)
+            # Check local batch window (+/- max_line_delta lines, <= 15000 ms, same scene)
             if batch_events:
                 lo = max(0, curr_pos - max_line_delta)
                 hi = min(len(batch_events), curr_pos + max_line_delta + 1)
@@ -10382,21 +10947,29 @@ class MultimodalTranslator:
                     txt_j = str(item_j[2]) if isinstance(item_j, (tuple, list)) and len(item_j) > 2 else ""
                     if ev_j is None:
                         continue
+                    ev_j_s = getattr(ev_j, "start", None)
+                    ev_j_e = getattr(ev_j, "end", ev_j_s)
+                    if not _within_local_scene_time(ev_j_s, ev_j_e):
+                        continue
                     spk_j = str(getattr(ev_j, "name", None) or getattr(ev_j, "actor", None) or "").strip()
                     if spk_j and _same_k15_character(spk_j, cand_target, series_bible):
                         return True
                     if txt_j and len(cand_target) >= 3 and re.search(rf"(?<!\w){re.escape(cand_target)}(?!\w)", txt_j, re.IGNORECASE):
                         return True
-            # Check lookahead events (cross-batch boundary reply)
+            # Check lookahead events (cross-batch boundary reply, <= 15000 ms)
             for la_item in (lookahead_events or [])[:3]:
                 la_ev = la_item[1] if isinstance(la_item, (tuple, list)) and len(la_item) > 1 else la_item
                 if la_ev is not None:
+                    if not _within_local_scene_time(getattr(la_ev, "start", None), getattr(la_ev, "end", None)):
+                        continue
                     la_spk = str(getattr(la_ev, "name", None) or getattr(la_ev, "actor", None) or "").strip()
                     if la_spk and _same_k15_character(la_spk, cand_target, series_bible):
                         return True
-            # Check recent history_context tail
+            # Check recent history_context tail (<= 15000 ms when timestamps exist)
             for h_item in (history_context or [])[-3:]:
                 if isinstance(h_item, dict):
+                    if not _within_local_scene_time(h_item.get("start_ms"), h_item.get("end_ms")):
+                        continue
                     h_spk = str(h_item.get("speaker") or h_item.get("actor") or "").strip()
                     if h_spk and _same_k15_character(h_spk, cand_target, series_bible):
                         return True
@@ -10433,20 +11006,23 @@ class MultimodalTranslator:
             return not _same_k15_character(raw_hyp_tgt, cand_tgt, series_bible)
 
         # Path 2a: Sticky memory in current sequence or <= 45s across adjacent sequence boundary
-        prev_entry: Optional[Tuple[str, str]] = sticky_store.get(seq_key, {}).get(spk_low)
-        if prev_entry is None:
-            last_rec = sticky_last_ms.get(spk_low)
-            if last_rec is not None:
-                p_seq_key, p_tgt, p_hint, p_end_ms = last_rec
-                if p_seq_key == seq_key:
-                    prev_entry = (p_tgt, p_hint)
-                elif curr_start_ms > 0 and p_end_ms > 0:
-                    gap_ms = curr_start_ms - p_end_ms
-                    if 0 <= gap_ms <= 45000:
+        with sticky_lock:
+            prev_entry: Optional[Tuple[str, str]] = sticky_store.get(seq_key, {}).get(spk_low)
+            if prev_entry is None:
+                last_rec = sticky_last_ms.get(spk_low)
+                if last_rec is not None:
+                    p_seq_key, p_tgt, p_hint, p_end_ms = last_rec
+                    if p_seq_key == seq_key:
                         prev_entry = (p_tgt, p_hint)
+                    elif curr_start_ms > 0 and p_end_ms > 0:
+                        gap_ms = curr_start_ms - p_end_ms
+                        if 0 <= gap_ms <= 45000:
+                            prev_entry = (p_tgt, p_hint)
 
         if prev_entry is not None:
             prev_tgt, prev_hint = prev_entry
+            if prev_hint == "__non_formal__":
+                return None
             prev_hint_low = str(prev_hint or "").lower()
             if ("pan/pani" in prev_hint_low or "dworski" in prev_hint_low) and "na ty" not in prev_hint_low:
                 if (
@@ -10460,8 +11036,9 @@ class MultimodalTranslator:
                     )
                     and _is_target_present_nearby(prev_tgt, max_line_delta=3)
                 ):
-                    sticky_store.setdefault(seq_key, {})[spk_low] = (prev_tgt, prev_hint)
-                    sticky_last_ms[spk_low] = (seq_key, prev_tgt, prev_hint, ts_mark)
+                    with sticky_lock:
+                        sticky_store.setdefault(seq_key, {})[spk_low] = (prev_tgt, prev_hint)
+                        sticky_last_ms[spk_low] = (seq_key, prev_tgt, prev_hint, ts_mark)
                     return prev_tgt, prev_hint
 
         # Path 2b: Sole formal speaker fallback from SeriesBible / episode_profile relations
@@ -10518,8 +11095,9 @@ class MultimodalTranslator:
                     )
                     and _is_target_present_nearby(f_tgt, max_line_delta=2)
                 ):
-                    sticky_store.setdefault(seq_key, {})[spk_low] = (f_tgt, f_dir)
-                    sticky_last_ms[spk_low] = (seq_key, f_tgt, f_dir, ts_mark)
+                    with sticky_lock:
+                        sticky_store.setdefault(seq_key, {})[spk_low] = (f_tgt, f_dir)
+                        sticky_last_ms[spk_low] = (seq_key, f_tgt, f_dir, ts_mark)
                     return f_tgt, f_dir
 
         return None
@@ -11325,6 +11903,7 @@ class MultimodalTranslator:
                     character_registry=getattr(self, "character_registry", None),
                     recent_spoken_context=k15_recent_ctx_f1,
                     curr_start_ms=curr_start_ms_f1,
+                    event=event,
                 )
                 if is_generic_2p_f1:
                     eff_addr_cat_f1 = None
@@ -11557,6 +12136,7 @@ class MultimodalTranslator:
                     character_registry=getattr(self, "character_registry", None),
                     recent_spoken_context=k15_recent_ctx_f1,
                     curr_start_ms=curr_start_ms_f1,
+                    event=event,
                 )
                 pl_grp_val = _k15_f1["pl_grp"]
                 you_grp_val_eff = None if is_generic_2p_f1 else _k15_f1["you_grp"]
@@ -13551,6 +14131,7 @@ class MultimodalTranslator:
                 character_registry=getattr(self, "character_registry", None),
                 recent_spoken_context=k15_recent_ctx_f2,
                 curr_start_ms=curr_start_ms_f2,
+                event=event,
             )
             resolved_tgt_name = _k15_f2["target_name"]
             tgt_gram_tag = _k15_f2["target_gender_gram"]
@@ -14784,8 +15365,22 @@ class MultimodalTranslator:
             return False, 0
         if r"\N" in pl_src or "\n" in pl_src:
             raw_segs = re.split(r"\\N|\r?\n", pl_src)
-            max_cpl = max((len(re.sub(r"\{[^}]*\}", "", s).strip()) for s in raw_segs), default=0)
-            if max_cpl > 42:
+            clean_segs = [re.sub(r"\{[^}]*\}", "", s).strip() for s in raw_segs]
+            max_cpl = max((len(s) for s in clean_segs), default=0)
+            # Standard 16.0c: Only simulate rebalancing when an explicit \N breaks mid-sentence
+            # (2 non-dash segments where line 1 lacks terminal punctuation and line 2 continues lowercase).
+            # Intentional clause/sentence breaks (line 2 starts uppercase, line 1 ends with .!?, or dashes)
+            # preserve raw max_cpl so K9 guarantees F2 condensation for CPL > 42.
+            is_mid_sentence_wrap = (
+                len(clean_segs) == 2
+                and bool(clean_segs[0])
+                and bool(clean_segs[1])
+                and not clean_segs[0].startswith(("-", "–", "—"))
+                and not clean_segs[1].startswith(("-", "–", "—"))
+                and not clean_segs[0].endswith((".", "!", "?", "…"))
+                and clean_segs[1][0].islower()
+            )
+            if max_cpl > 42 and is_mid_sentence_wrap:
                 clean_one = re.sub(r"\s+", " ", re.sub(r"\{[^}]*\}", "", pl_src).replace(r"\N", " ").replace("\n", " ")).strip()
                 if len(clean_one) <= 84:
                     sim_wrapped = split_subtitle_syntactically(clean_one, max_line_len=42, is_ass=True, is_sign=False)
@@ -14836,6 +15431,9 @@ class MultimodalTranslator:
             for it in pass1_items
         ]
         intra_turn_drift_map = _detect_intra_turn_2p_number_drift(pass1_items)
+        intra_turn_gender_drift_map = _detect_intra_turn_2p_gender_drift(
+            pass1_items, protected_terms=_prot_gloss_vals or None
+        )
         pos_scores = sorted([sc for sc, _, _ in detailed_scores if sc > 0])
         if pos_scores:
             n_pos = len(pos_scores)
@@ -14852,6 +15450,14 @@ class MultimodalTranslator:
                 pair_t = (min(d_pos, d_p), max(d_pos, d_p))
                 if pair_t not in drift_linked_pairs:
                     drift_linked_pairs.append(pair_t)
+        gender_drift_linked_pairs: List[Tuple[int, int]] = []
+        for gd_pos, gd_partners in intra_turn_gender_drift_map.items():
+            for gd_p in gd_partners:
+                if gd_p == gd_pos:
+                    continue
+                pair_gt = (min(gd_pos, gd_p), max(gd_pos, gd_p))
+                if pair_gt not in gender_drift_linked_pairs:
+                    gender_drift_linked_pairs.append(pair_gt)
         evicted_positions: set = set()
         obs40_evicted_positions: set = set()
         added_partner_positions: set = set()
@@ -14897,6 +15503,12 @@ class MultimodalTranslator:
                 hard_l1_gender_positions.add(pos_i)
                 sc_out += 200
                 r_list.append("intra_turn_2p_number_drift:+200")
+            if pos_i in intra_turn_gender_drift_map:
+                l1_escalated_positions.add(pos_i)
+                hard_l1_gender_positions.add(pos_i)
+                g_drift_w = max(250, int(p90_weight))
+                sc_out += g_drift_w
+                r_list.append(f"intra_turn_2p_gender_drift:+{g_drift_w}")
             return sc_out
 
         if len(pass1_items) <= 10:
@@ -14906,7 +15518,7 @@ class MultimodalTranslator:
                 prev_it = pass1_items[pos - 1] if pos > 0 else prev_batch_tail
                 is_spk_ch = self._is_speaker_change_lowercase(prev_it, it)
                 base_sc, is_crit, reasons = detailed_scores[pos]
-                if pos in intra_turn_drift_map:
+                if pos in intra_turn_drift_map or pos in intra_turn_gender_drift_map:
                     is_crit = True
                 is_high_cps, cps_bonus = self._compute_obs40_cps_bonus(it, reasons, p90_weight)
                 is_high_cpl, cpl_bonus = self._compute_k9_cpl_bonus(it, reasons, p90_weight)
@@ -14932,6 +15544,9 @@ class MultimodalTranslator:
             for dp in drift_linked_pairs:
                 if dp not in linked_pairs:
                     linked_pairs.append(dp)
+            for gdp in gender_drift_linked_pairs:
+                if gdp not in linked_pairs:
+                    linked_pairs.append(gdp)
         else:
             per_batch_global_cap = max(8, episode_line_cap // max(1, int(total_batches or 1)))
             batch_cap = max(8, min(int(len(pass1_items) * 0.50), per_batch_global_cap))
@@ -14943,7 +15558,7 @@ class MultimodalTranslator:
             for pos, it in enumerate(pass1_items):
                 prev_it = pass1_items[pos - 1] if pos > 0 else prev_batch_tail
                 sc, is_crit, reasons = detailed_scores[pos]
-                if pos in intra_turn_drift_map:
+                if pos in intra_turn_drift_map or pos in intra_turn_gender_drift_map:
                     is_crit = True
                 row_reasons = list(reasons)
                 sc = _apply_l1_p90_topup(sc, row_reasons, pos)
@@ -15079,6 +15694,11 @@ class MultimodalTranslator:
                     linked_pairs.append(dp)
                 paired_positions.add(dp[0])
                 paired_positions.add(dp[1])
+            for gdp in gender_drift_linked_pairs:
+                if gdp not in linked_pairs:
+                    linked_pairs.append(gdp)
+                paired_positions.add(gdp[0])
+                paired_positions.add(gdp[1])
 
             chosen = [chosen_map[k] for k in sorted(chosen_map.keys())]
             selected_positions = set(chosen_map.keys())
@@ -15105,12 +15725,20 @@ class MultimodalTranslator:
 
         pair_notes_by_pos: Dict[int, List[str]] = {}
         drift_pair_set = set(drift_linked_pairs)
+        gender_drift_pair_set = set(gender_drift_linked_pairs)
         for a_p, b_p in linked_pairs:
             if a_p in chosen_map and b_p in chosen_map:
                 id_a = pass1_items[a_p].get("id")
                 id_b = pass1_items[b_p].get("id")
                 if id_a is not None and id_b is not None:
-                    if (a_p, b_p) in drift_pair_set:
+                    if (a_p, b_p) in gender_drift_pair_set:
+                        pair_notes_by_pos.setdefault(a_p, []).append(
+                            f"[Para spójności z #{id_b}: ujednolić rodzaj gramatyczny 2P (męski -łeś vs żeński -łaś) w obrębie jednej tury mówcy — wykryto sprzeczność M vs F]"
+                        )
+                        pair_notes_by_pos.setdefault(b_p, []).append(
+                            f"[Para spójności z #{id_a}: ujednolić rodzaj gramatyczny 2P (męski -łeś vs żeński -łaś) w obrębie jednej tury mówcy — wykryto sprzeczność M vs F]"
+                        )
+                    elif (a_p, b_p) in drift_pair_set:
                         pair_notes_by_pos.setdefault(a_p, []).append(
                             f"[Para spójności z #{id_b}: ujednolić liczbę 2P (l. poj. vs l. mn.) w obrębie jednej tury mówcy]"
                         )
@@ -15164,6 +15792,15 @@ class MultimodalTranslator:
                 existing_notes = str(it_copy.get("notes") or "").strip()
                 if "[Korekta spójności liczby 2P w turze:" not in existing_notes:
                     it_copy["notes"] = f"{existing_notes} {hint_drift}".strip()
+            if pos_sel in intra_turn_gender_drift_map or any(r.startswith("intra_turn_2p_gender_drift:") for r in row_reasons_sel):
+                it_copy["has_intra_turn_2p_gender_drift"] = True
+                hint_g_drift = (
+                    "[Korekta spójności rodzaju 2P w turze: wykryto mieszanie form męskich (-łeś) i żeńskich (-łaś) "
+                    "w tej samej turze mówcy — ujednolić rodzaj gramatyczny 2P zgodnie z płcią adresata]"
+                )
+                existing_notes = str(it_copy.get("notes") or "").strip()
+                if "[Korekta spójności rodzaju 2P w turze:" not in existing_notes:
+                    it_copy["notes"] = f"{existing_notes} {hint_g_drift}".strip()
             if is_spk_ch:
                 hint_spk = "[Korekta wielkiej litery na wejściu nowego mówcy]"
                 existing_notes = str(it_copy.get("notes") or "").strip()
@@ -17097,7 +17734,7 @@ class MultimodalTranslator:
         elif video_path:
             profile_cache_path = str(Path(video_path).with_suffix(".profile.json"))
 
-        all_dialogue_sample = "\n".join([f"{e.name or 'Postać'}: {sanitize_sub_text(e.text)}" for _, e, _, _ in raw_entries])
+        all_dialogue_sample = _format_profiler_dialogue_sample(raw_entries)
         existing_bible_glossary = (
             dict(self.series_bible.data.get("glossary", {}))
             if getattr(self, "series_bible", None) and hasattr(self.series_bible, "data")

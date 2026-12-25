@@ -1660,9 +1660,19 @@ def _is_third_person_syntactic_context(text: str, candidate_match_start: int, ca
             return True
         if _3RD_PERSON_COPULA_INTRO_PAT.search(raw_prefix):
             return True
+        # Standard 16.0c: Metalinguistic 3rd-person clarification introducer before a name ("I mean ...", "namely ...")
+        if re.search(r"\b(?:i\s+mean|meaning|namely|specifically)\s+(?:the\s+)?$", raw_prefix, re.IGNORECASE):
+            return True
 
     raw_suffix = text[candidate_match_end:]
     if raw_suffix and _3RD_PERSON_CONTRACTION_PAT.match(raw_suffix):
+        return True
+    # Standard 16.0c: Metalinguistic 3rd-person clarification after a name (", I mean.", ", you know.", ", that is", ", of course")
+    if raw_suffix and re.match(
+        r"^(?:,\s*(?:i\s+mean|you\s+know|that\s+is|of\s+course)|\s+(?:i\s+mean|that\s+is))\b",
+        raw_suffix,
+        re.IGNORECASE,
+    ):
         return True
     suffix = raw_suffix.lstrip()
     if suffix:
@@ -1730,8 +1740,11 @@ def _split_clauses(text: str) -> List[str]:
 
 
 def _is_deictic_3rd_person_clause(clause: str) -> bool:
-    """Standard 11.0 (FIX-E.2b): Sprawdza, czy klauzula jest obserwacją deiktyczną 3. osoby."""
-    return bool(_DEICTIC_3RD_PERSON_PAT.match(clause))
+    """Standard 11.0 (FIX-E.2b) + 16.0c: Sprawdza, czy klauzula jest obserwacją deiktyczną lub doprecyzowaniem 3. osoby."""
+    return bool(
+        _DEICTIC_3RD_PERSON_PAT.match(clause)
+        or re.match(r"^\s*(?:i\s+mean|meaning|namely|specifically)\b", clause, re.IGNORECASE)
+    )
 
 
 _JP_HONORIFIC_SUFFIX_OPT = (
@@ -3307,6 +3320,55 @@ def resolve_turn_addressee(
     voc_actor, voc_gender = _detect_turn_vocative(turn, series_bible=series_bible)
     if voc_actor and not voc_gender and series_bible:
         _, voc_gender, _ = _resolve_character_canonical_and_gender(voc_actor, series_bible=series_bible)
+
+    # Standard 16.0c: Preserve concrete interlocutor identity when vocative is a bare generic gendered title
+    # (bare title without a character name) in an active dyad with a concrete character of matching gender.
+    _GENERIC_GENDERED_VOC_TITLES = frozenset({
+        "ma'am", "ma’am", "madam", "madame", "miss", "lady", "my lady", "milady", "your ladyship",
+        "sir", "mister", "lord", "my lord", "milord", "your lordship",
+        "pani", "panie", "panno", "panienko", "proszę pana", "proszę pani",
+    })
+    if voc_actor and voc_gender in ("MALE", "FEMALE") and voc_actor.strip().lower() in _GENERIC_GENDERED_VOC_TITLES:
+        _voc_is_bible_char = False
+        if series_bible is not None and hasattr(series_bible, "resolve_character_record"):
+            _voc_is_bible_char = series_bible.resolve_character_record(voc_actor) is not None
+        if not _voc_is_bible_char:
+            from series_memory import is_generic_actor_or_category as _sd_is_generic_voc
+            _title_hist = list(prior_turns or [])
+            if previous_turn and previous_turn not in _title_hist:
+                _title_hist.append(previous_turn)
+            for _prev_t in reversed(_title_hist):
+                if not _prev_t or is_discourse_ignorable(_prev_t) or is_internal_monologue(_prev_t):
+                    continue
+                if is_narrative_style(getattr(_prev_t, "style", "")) != is_narrative_style(getattr(turn, "style", "")):
+                    break
+                if is_sign_or_title_item(_prev_t):
+                    break
+                if _is_offscreen_speaker_excluded(_prev_t, turn, series_bible=series_bible):
+                    continue
+                _gap_t = max(0, turn.start - _prev_t.end)
+                if _gap_t > max_exchange_gap_ms or _is_scene_cut_or_long_gap(_prev_t.end, turn.start, scene_boundaries, hard_scene_boundaries):
+                    break
+                if not _is_same_character(_prev_t.speaker, turn.speaker, series_bible=series_bible):
+                    _p_spk_raw = str(getattr(_prev_t, "speaker", "") or "").strip()
+                    if _p_spk_raw and not is_discourse_ignorable(_p_spk_raw) and not _sd_is_generic_voc(_p_spk_raw):
+                        _p_canon, _p_g, _ = _resolve_character_canonical_and_gender(
+                            _p_spk_raw, series_bible=series_bible, context_item=_prev_t
+                        )
+                        if _p_g == voc_gender:
+                            voc_actor = _p_canon or _p_spk_raw
+                            break
+                else:
+                    _p_tgt_raw = str(getattr(_prev_t, "target_speaker", "") or "").strip()
+                    if (
+                        _p_tgt_raw
+                        and _p_tgt_raw.upper() != "UNSPECIFIED"
+                        and _p_tgt_raw.lower() not in _GENERIC_GENDERED_VOC_TITLES
+                        and not _sd_is_generic_voc(_p_tgt_raw)
+                        and getattr(_prev_t, "target_gender", None) == voc_gender
+                    ):
+                        voc_actor = _p_tgt_raw
+                        break
 
     # Hotfix 11.1.5 (P2-1 / INC-AVT-027 / E-06): Weryfikacja obecności w scenie na podstawie dramatic_sequences
     if voc_actor and hasattr(turn, "events") and turn.events:

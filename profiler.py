@@ -9,6 +9,8 @@ ensuring consistent dialogue continuity across the whole episode.
 import os
 import re
 import json
+import hashlib
+import threading
 import logging
 import subprocess
 from pathlib import Path
@@ -36,6 +38,32 @@ from model_resolver import (
 patch_google_genai_schema_sanitizer()
 
 logger = logging.getLogger("profiler")
+
+PROFILE_CACHE_VERSION: int = 2
+_PROFILE_TS_PREFIX_RE = re.compile(r"^\[\d{2}:\d{2}\]\s+", re.MULTILINE)
+
+
+def _write_profile_cache_atomic(cache_path: Union[str, Path], payload: Any) -> None:
+    """Standard 16.0c: Atomically writes EpisodeProfile cache JSON via same-directory temp file + os.replace."""
+    target = Path(cache_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 
 class NameDeclension(BaseModel):
@@ -1264,11 +1292,29 @@ class EpisodeProfiler:
         """
         Generates or loads episode profile from cache (Profiler 4.0 Pre-pass).
         """
+        sample_sha256 = hashlib.sha256(str(subs_text_sample or "").encode("utf-8")).hexdigest()
+        has_real_ts_sample = bool(_PROFILE_TS_PREFIX_RE.search(subs_text_sample or ""))
         if cache_path and os.path.exists(cache_path):
             try:
                 with open(cache_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    logger.info(f"Loaded episode profile from cache: {cache_path}")
+                if isinstance(data, dict) and "_cache_meta" in data and "profile" in data:
+                    meta = data.get("_cache_meta") or {}
+                    cached_ver = meta.get("version")
+                    cached_sha = meta.get("sample_sha256")
+                    if cached_ver == PROFILE_CACHE_VERSION and cached_sha == sample_sha256:
+                        logger.info(f"Loaded episode profile from cache: {cache_path}")
+                        return EpisodeProfile.model_validate(data["profile"])
+                    logger.warning(
+                        f"Profile cache invalidated (version={cached_ver} vs {PROFILE_CACHE_VERSION} "
+                        f"or sample_sha256 mismatch), regenerating..."
+                    )
+                elif has_real_ts_sample:
+                    logger.warning(
+                        "Legacy unversioned profile cache invalidated after adding [MM:SS] timestamps, regenerating..."
+                    )
+                else:
+                    logger.info(f"Loaded legacy episode profile from cache: {cache_path}")
                     return EpisodeProfile.model_validate(data)
             except Exception as e:
                 logger.warning(f"Error reading profile cache ({e}), regenerating...")
@@ -1308,6 +1354,7 @@ Twoim zadaniem jest dogłębna, wszechstronna analiza całego skryptu odcinka, a
 6. KALAMBURY I GRY SŁOWNE (puns_and_wordplays): Opracuj autonomiczne polskie gry słowne i ekwiwalenty fonetyczne dla wieloznaczności źródłowych bez wprowadzania przypisów odautorskich.
 7. MOSTY CIĄGŁOŚCI (continuity_bridge_alerts): Wskaż terminy i wątki wymagające ścisłej spójności w skali całej serii.
 8. CHRONOLOGICZNA MAPA SEKWENCJI DRAMATURGICZNYCH (dramatic_sequences): Podziel odcinek na akty czasowe z określeniem dynamiki napięcia i tonu.
+   - Granice time_range odczytuj bezpośrednio z prefiksów znaczników czasu obecnych przy kwestiach w skrypcie; oddzielne równoległe starcia, wątki i zmiany lokacji rozbijaj na odrębne sekwencje zamiast łączyć kilka niezależnych scen w jeden wielominutowy akt.
    - Dla każdej sekwencji wskaż postacie biorące udział w dialogu, rekonstruując brakujące dane aktora.
    - Prymat rzeczywistości scenicznej i audio nad etykietami technicznymi: weryfikuj tożsamość i płeć na podstawie dialogu i ścieżki dźwiękowej. Ustawiaj female_only_scene na true wyłącznie wtedy, gdy w całej sekwencji występują i odzywają się potwierdzone postacie kobiece, bez udziału postaci męskich, nieznanych głosów zza kadru (off-screen) ani mówiących bytów nieludzkich (konstrukty, potwory, duchy, istoty magiczne, głos z obiektu). W razie najmniejszej wątpliwości ustawiaj female_only_scene na false; kwestie pojedyncze i monologi zachowują stan neutralny.
    - W scenach o potwierdzonym, wyłącznie kobiecym składzie uczestników formy 1. osoby liczby mnogiej podlegają rygorowi form niemęskoosobowych.
@@ -1426,8 +1473,14 @@ Zwróć wynik w formacie JSON zgodnym ze schematem EpisodeProfile."""
 
                 if cache_path:
                     try:
-                        with open(cache_path, "w", encoding="utf-8") as f:
-                            json.dump(profile.model_dump(), f, ensure_ascii=False, indent=2)
+                        cache_payload = {
+                            "_cache_meta": {
+                                "version": PROFILE_CACHE_VERSION,
+                                "sample_sha256": sample_sha256,
+                            },
+                            "profile": profile.model_dump(),
+                        }
+                        _write_profile_cache_atomic(cache_path, cache_payload)
                     except Exception:
                         pass
 
