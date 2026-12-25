@@ -9682,6 +9682,8 @@ class SeriesBible:
                             c_val["has_verified_gender"] = True
                             c_val["confidence"] = max(float(c_val.get("confidence", 0.0)), 0.95)
                             c_val["priority"] = "P0"
+                            if str(c_val.get("gender_source") or "").strip().lower() == "profiler_inference":
+                                c_val.pop("gender_source", None)
                     # Sanitacja description pod kątem zgodności z gender (Operacja 2C.5)
                     if curr_g == "FEMALE" and "description" in c_val:
                         desc = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", str(c_val["description"]), flags=re.IGNORECASE)
@@ -10223,6 +10225,20 @@ class SeriesBible:
                             del self.data["declensions"][fk]
                         if isinstance(self.data.get("entity_categories"), dict) and fk in self.data["entity_categories"]:
                             del self.data["entity_categories"][fk]
+                        continue
+                    # Standard 16.0e: Final P0 consistency invariant (description matches final gender, no stale profiler_inference)
+                    if (
+                        isinstance(fv, dict)
+                        and str(fv.get("priority") or "").strip().upper() == "P0"
+                        and fv.get("has_verified_gender") is True
+                    ):
+                        fg_final = str(fv.get("gender") or "").strip().upper()
+                        if fg_final == "FEMALE" and isinstance(fv.get("description"), str):
+                            fv["description"] = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", fv["description"], flags=re.IGNORECASE)
+                        elif fg_final == "MALE" and isinstance(fv.get("description"), str):
+                            fv["description"] = re.sub(r"\bKOBIETA\b", "MĘŻCZYZNA", fv["description"], flags=re.IGNORECASE)
+                        if str(fv.get("gender_source") or "").strip().lower() == "profiler_inference":
+                            fv.pop("gender_source", None)
 
             # Standard 15.1b (FIX-4): Regenerate degraded legacy declensions in RAM (0 B on disk)
             decl_dict_fix4 = self.data.get("declensions", {})
@@ -10524,11 +10540,31 @@ class SeriesBible:
                             elif "[mężczyzna (adresat" in desc_str or "wymóg form męskich" in desc_str:
                                 rel_indicated_gender = "MALE"
                                 break
+                    elif isinstance(r_desc, dict):
+                        for sub_tgt, sub_val in r_desc.items():
+                            if str(sub_tgt or "").strip().lower() in candidate_keys:
+                                sub_desc_str = str(sub_val.get("description", "") if isinstance(sub_val, dict) else sub_val).lower()
+                                if "[kobieta (adresat" in sub_desc_str or "wymóg form żeńskich" in sub_desc_str:
+                                    rel_indicated_gender = "FEMALE"
+                                    break
+                                elif "[mężczyzna (adresat" in sub_desc_str or "wymóg form męskich" in sub_desc_str:
+                                    rel_indicated_gender = "MALE"
+                                    break
+                        if rel_indicated_gender:
+                            break
 
                 is_canonical_anilist = (
                     str(char_val.get("source") or "").strip().lower() == "anilist"
                     and bool(char_val.get("has_verified_gender"))
                     and char_val.get("gender") in ("FEMALE", "MALE")
+                )
+                is_verified_non_heuristic_p0 = (
+                    (
+                        bool(char_val.get("has_verified_gender"))
+                        or str(char_val.get("priority") or "").strip().upper() == "P0"
+                    )
+                    and str(char_val.get("gender") or "").strip().upper() in ("MALE", "FEMALE")
+                    and not _is_non_p0_provenance_record(char_val)
                 )
 
                 target_gender = None
@@ -10599,6 +10635,9 @@ class SeriesBible:
                                 resolved_gender = ext_gender
 
                 if resolved_gender:
+                    # Standard 16.0e: Protect verified non-heuristic P0 records from Profiler-only overwrites
+                    if resolved_from_profiler_only and is_verified_non_heuristic_p0:
+                        continue
                     char_val["gender"] = resolved_gender
                     char_val["grammatical_gender"] = "FEMININE" if resolved_gender == "FEMALE" else "MASCULINE"
                     if resolved_from_profiler_only:
@@ -10610,6 +10649,13 @@ class SeriesBible:
                         char_val["has_verified_gender"] = True
                         char_val["confidence"] = 0.95
                         char_val["priority"] = "P0"
+                        if str(char_val.get("gender_source") or "").strip().lower() == "profiler_inference":
+                            char_val.pop("gender_source", None)
+                        if isinstance(char_val.get("description"), str) and char_val["description"]:
+                            if resolved_gender == "FEMALE":
+                                char_val["description"] = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", char_val["description"], flags=re.IGNORECASE)
+                            elif resolved_gender == "MALE":
+                                char_val["description"] = re.sub(r"\bKOBIETA\b", "MĘŻCZYZNA", char_val["description"], flags=re.IGNORECASE)
                     if "declensions" in self.data and isinstance(self.data["declensions"], dict):
                         keys_to_update = [char_name] + char_val.get("aliases", [])
                         for k_to_up in keys_to_update:
@@ -11443,6 +11489,29 @@ class SeriesBible:
             return ""
         return f"{cleaned}|CAPS" if is_all_caps else cleaned
 
+    @staticmethod
+    def _is_truncated_recurring_sign(en_text: str, pl_text: str) -> bool:
+        """
+        Standard 16.0e: Detects truncated on-screen sign translations so they are never
+        persisted into or served from `recurring_signs`.
+        """
+        raw_en = re.sub(r"\|CAPS$", "", str(en_text or ""))
+        raw_pl = str(pl_text or "")
+        en_no_tags = re.sub(r"\{[^}]*\}", "", raw_en)
+        pl_no_tags = re.sub(r"\{[^}]*\}", "", raw_pl)
+
+        en_lines = [seg.strip() for seg in re.split(r"\\[Nn]|\r?\n", en_no_tags) if seg.strip()]
+        pl_lines = [seg.strip() for seg in re.split(r"\\[Nn]|\r?\n", pl_no_tags) if seg.strip()]
+
+        en_alnum = sum(len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", seg)) for seg in en_lines)
+        pl_alnum = sum(len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", seg)) for seg in pl_lines)
+
+        if en_alnum >= 25 and pl_alnum < 0.50 * en_alnum:
+            return True
+        if len(en_lines) >= 2 and en_alnum >= 25 and len(pl_lines) == 1 and pl_alnum < 0.55 * en_alnum:
+            return True
+        return False
+
     def is_persistable_recurring_sign(
         self,
         en_text: str,
@@ -11456,6 +11525,8 @@ class SeriesBible:
         if not raw_en.strip() or not raw_pl.strip():
             return False
         if re.search(r"\\p[1-9]\b", raw_en) or re.search(r"\\p[1-9]\b", raw_pl):
+            return False
+        if self._is_truncated_recurring_sign(raw_en, raw_pl):
             return False
 
         en_clean = re.sub(r"\s+", " ", re.sub(r"\\[Nnh]|\r?\n", " ", re.sub(r"\{[^}]*\}", "", raw_en))).strip()
@@ -11510,7 +11581,11 @@ class SeriesBible:
         if not key:
             return None
         val = rs_map.get(key)
-        return str(val) if isinstance(val, str) and val.strip() else None
+        if not isinstance(val, str) or not val.strip():
+            return None
+        if self._is_truncated_recurring_sign(en_text, val):
+            return None
+        return str(val)
 
     def record_episode_signs(self, sign_pairs: List[Dict[str, Any]]) -> int:
         """Persists clean recurring signs into self.data['recurring_signs'] using first-write-wins."""
@@ -11532,7 +11607,8 @@ class SeriesBible:
                 continue
             existing = self.data.get("recurring_signs")
             if isinstance(existing, dict) and key in existing:
-                continue
+                if not self._is_truncated_recurring_sign(en_txt, str(existing.get(key) or "")):
+                    continue
             clean_pl = re.sub(r"\{[^}]*\}", "", pl_txt).strip()
             if not clean_pl:
                 continue

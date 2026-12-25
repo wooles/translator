@@ -39,7 +39,12 @@ AUDIT_CLASSES: Tuple[Tuple[str, str], ...] = (
     ("P3_UNKNOWN_GENDER_CHARACTERS", "P3"),
 )
 
-_CLASS_PRIORITY: Dict[str, str] = dict(AUDIT_CLASSES)
+EXTENDED_AUDIT_CLASSES: Tuple[Tuple[str, str], ...] = (
+    ("P1_TRUNCATED_RECURRING_SIGN", "P1"),
+)
+
+_ALL_AUDIT_CLASSES: Tuple[Tuple[str, str], ...] = AUDIT_CLASSES + EXTENDED_AUDIT_CLASSES
+_CLASS_PRIORITY: Dict[str, str] = dict(_ALL_AUDIT_CLASSES)
 
 _PALATAL_APO_RE = re.compile(r"'(?:cie|dzie|tzie)\b", re.IGNORECASE)
 _PAREN_SUFFIX_RE = re.compile(r"\)[a-ząćęłńóśźż]+", re.IGNORECASE)
@@ -652,6 +657,27 @@ def audit_single_bible(bible_path: Path) -> Dict[str, Any]:
                 ram_state=ram_st,
             )
 
+    # 9. P1_TRUNCATED_RECURRING_SIGN (Standard 16.0e: truncated cached signs in recurring_signs)
+    raw_recurring_signs = raw_data.get("recurring_signs")
+    if isinstance(raw_recurring_signs, dict):
+        for rs_key, rs_val in raw_recurring_signs.items():
+            if not isinstance(rs_key, str) or not isinstance(rs_val, str):
+                continue
+            if sm.SeriesBible._is_truncated_recurring_sign(rs_key, rs_val):
+                is_caps_rs = rs_key.endswith("|CAPS")
+                en_base_rs = re.sub(r"\|CAPS$", "", rs_key)
+                en_al_rs = len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", re.sub(r"\{[^}]*\}", "", en_base_rs)))
+                pl_al_rs = len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", re.sub(r"\{[^}]*\}", "", rs_val)))
+                ram_blocked = ram_bible.get_recurring_sign(en_base_rs, is_all_caps=is_caps_rs) is None
+                _add_finding(
+                    "P1_TRUNCATED_RECURRING_SIGN",
+                    "recurring_signs",
+                    rs_key,
+                    f"en_alnum={en_al_rs}, pl_alnum={pl_al_rs} | pl='{rs_val[:100]}'",
+                    auto_healed=ram_blocked,
+                    ram_state="blocked_in_ram" if ram_blocked else "served_in_ram",
+                )
+
     prio_counts = Counter(f["priority"] for f in findings)
     healed_count = sum(1 for f in findings if f["auto_healed_in_ram"])
     return {
@@ -690,8 +716,10 @@ def render_markdown_report(result: Dict[str, Any]) -> str:
         "| Klasa audytu | Priorytet | Trafienia | Dotknięte biblie | Auto-leczone F3 w RAM (TAK / NIE) |",
         "|---|:---:|---:|---:|:---:|",
     ]
-    for code, prio in AUDIT_CLASSES:
-        cs = result["class_summary"][code]
+    for code, prio in _ALL_AUDIT_CLASSES:
+        cs = result["class_summary"].get(code)
+        if cs is None:
+            continue
         lines.append(
             f"| `{code}` | **{prio}** | {cs['count']} | {cs['bibles']} | {cs['healed']} / {cs['not_healed']} |"
         )
@@ -763,7 +791,7 @@ def run_bible_audit(bibles_dir: Path, out_dir: Path) -> Dict[str, Any]:
     bibles_with = sum(1 for b in per_bible if b["counts"]["total"] > 0)
 
     class_summary: Dict[str, Dict[str, int]] = {}
-    for code, _ in AUDIT_CLASSES:
+    for code, _ in _ALL_AUDIT_CLASSES:
         cf = [f for f in all_findings if f["code"] == code]
         healed_c = sum(1 for f in cf if f["auto_healed_in_ram"])
         class_summary[code] = {
@@ -935,9 +963,93 @@ def render_whisper_p0_fix_table(plan: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def plan_truncated_sign_fixes(bibles_dir: Path, apply: bool = False) -> Dict[str, Any]:
+    """
+    Standard 16.0e: Inspects `recurring_signs` in all `*_bible.json` under `bibles_dir`
+    and plans removal of truncated sign cache entries (`SeriesBible._is_truncated_recurring_sign`).
+
+    Strictly read-only unless `apply=True`, in which case modified bibles are persisted
+    atomically via `sm._write_json_atomic` (dropping empty `recurring_signs` dicts).
+    """
+    bible_files = sorted(bibles_dir.glob("*_bible.json"))
+    actions: List[Dict[str, Any]] = []
+    affected_bibles: Set[str] = set()
+    files_written = 0
+
+    for bp in bible_files:
+        raw_data = json.loads(bp.read_text(encoding="utf-8"))
+        rs_map = raw_data.get("recurring_signs")
+        if not isinstance(rs_map, dict) or not rs_map:
+            continue
+        file_dirty = False
+
+        for rs_key, rs_val in list(rs_map.items()):
+            if not isinstance(rs_key, str) or not isinstance(rs_val, str):
+                continue
+            if sm.SeriesBible._is_truncated_recurring_sign(rs_key, rs_val):
+                en_base = re.sub(r"\|CAPS$", "", rs_key)
+                en_alnum = len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", re.sub(r"\{[^}]*\}", "", en_base)))
+                pl_alnum = len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", re.sub(r"\{[^}]*\}", "", rs_val)))
+                actions.append({
+                    "bible": bp.name,
+                    "key": rs_key,
+                    "pl_val": rs_val,
+                    "en_alnum": en_alnum,
+                    "pl_alnum": pl_alnum,
+                    "ratio": round(pl_alnum / max(1, en_alnum), 3),
+                    "action": "REMOVE_TRUNCATED_RECURRING_SIGN",
+                })
+                affected_bibles.add(bp.name)
+                if apply:
+                    del rs_map[rs_key]
+                    file_dirty = True
+
+        if apply and file_dirty:
+            if not rs_map:
+                raw_data.pop("recurring_signs", None)
+            sm._write_json_atomic(bp, raw_data)
+            files_written += 1
+
+    return {
+        "bibles_dir": str(bibles_dir),
+        "mode": "apply" if apply else "dry-run",
+        "bibles_scanned": len(bible_files),
+        "bibles_affected": len(affected_bibles),
+        "files_written": files_written,
+        "total_actions": len(actions),
+        "removed_truncated_signs": len(actions),
+        "actions": actions,
+    }
+
+
+def render_truncated_sign_fix_table(plan: Dict[str, Any]) -> str:
+    """Renders Markdown table of planned or applied truncated `recurring_signs` removals."""
+    lines: List[str] = [
+        f"[TRUNCATED-SIGNS REMEDIATION | mode={plan['mode']}] "
+        f"bibles_scanned={plan['bibles_scanned']} | affected={plan['bibles_affected']} | "
+        f"total_actions={plan['total_actions']} | files_written={plan['files_written']}",
+        "",
+    ]
+    if not plan["actions"]:
+        lines.append("*(brak uciętych wpisów w recurring_signs)*")
+        return "\n".join(lines)
+
+    lines.append("| Biblia | Klucz EN (`recurring_signs`) | Ucięty przekład PL | EN / PL alnum | Akcja |")
+    lines.append("|---|---|---|---:|---|")
+    for act in plan["actions"]:
+        b_esc = act["bible"].replace("|", "\\|")
+        k_esc = act["key"].replace("|", "\\|").replace("\n", " ")
+        p_esc = act["pl_val"].replace("|", "\\|").replace("\n", " ")
+        ratio_pct = int(round(act["ratio"] * 100))
+        lines.append(
+            f"| `{b_esc}` | `{k_esc}` | `{p_esc}` | `{act['en_alnum']} -> {act['pl_alnum']} ({ratio_pct}%)` | `{act['action']}` |"
+        )
+    return "\n".join(lines)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Read-only deterministic auditor & optional Whisper-P0 remediation planner for SeriesBible JSON files."
+        description="Read-only deterministic auditor & optional remediation planner for SeriesBible JSON files."
     )
     parser.add_argument(
         "--bibles-dir",
@@ -957,6 +1069,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Plan remediation of false Whisper/audio P0 promotions and technical-noise genders (dry-run by default).",
     )
     parser.add_argument(
+        "--fix-truncated-signs",
+        action="store_true",
+        help="Plan removal of truncated on-screen sign entries in recurring_signs (dry-run by default).",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Force read-only preview without modifying any JSON files on disk.",
@@ -964,13 +1081,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Persist planned --fix-whisper-p0 changes atomically on disk (ignored when --dry-run is set).",
+        help="Persist planned remediation changes atomically on disk (ignored when --dry-run is set).",
     )
     args = parser.parse_args(argv)
-    if args.fix_whisper_p0:
+    if args.fix_whisper_p0 or args.fix_truncated_signs:
         do_apply = bool(args.apply and not args.dry_run)
-        plan = plan_whisper_p0_fixes(args.bibles_dir, apply=do_apply)
-        print(render_whisper_p0_fix_table(plan))
+        if args.fix_whisper_p0:
+            plan = plan_whisper_p0_fixes(args.bibles_dir, apply=do_apply)
+            print(render_whisper_p0_fix_table(plan))
+        if args.fix_truncated_signs:
+            plan_rs = plan_truncated_sign_fixes(args.bibles_dir, apply=do_apply)
+            print(render_truncated_sign_fix_table(plan_rs))
         return 0
 
     res = run_bible_audit(args.bibles_dir, args.out_dir)
