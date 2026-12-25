@@ -10,8 +10,32 @@ import os
 import re
 import json
 import time
+import threading
 from pathlib import Path
 from typing import List, Dict, Any, Optional
+
+
+def _write_json_atomic(target_path: Path, payload: Any) -> None:
+    """Atomically writes JSON via a same-directory temp file and os.replace."""
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 FEEDBACK_FILE_PATH = Path(__file__).parent / "user_feedback.json"
 
@@ -104,10 +128,9 @@ class UserFeedbackManager:
             self.save()
 
     def save(self):
-        """Saves feedback database to disk."""
+        """Saves feedback database atomically to disk."""
         try:
-            with open(self.storage_path, "w", encoding="utf-8") as f:
-                json.dump(self.feedback_list, f, ensure_ascii=False, indent=2)
+            _write_json_atomic(self.storage_path, self.feedback_list)
         except Exception:
             pass
 
@@ -183,8 +206,9 @@ class UserFeedbackManager:
                     continue
 
                 fb_scope = fb.get("scope", "global")
-                if fb_scope != "global" and anime_title and fb_scope.lower() not in anime_title.lower():
-                    continue
+                if fb_scope != "global":
+                    if not anime_title or fb_scope.lower() not in anime_title.lower():
+                        continue
 
                 orig_en = fb.get("original_en", "").lower()
                 bad_pl = fb.get("bad_pl", "").lower()

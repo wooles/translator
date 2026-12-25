@@ -11,10 +11,34 @@ import os
 import re
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
 logger = logging.getLogger("fansub_miner")
+
+
+def _write_json_atomic(target_path: Path, payload: Any) -> None:
+    """Atomically writes JSON via a same-directory temp file and os.replace."""
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 BASE_DIR = Path(__file__).parent
 BAZA_NAPISOW_DIR = BASE_DIR / "baza napisów"
@@ -153,8 +177,7 @@ def scan_and_extract_fansub_lexicon(
     if should_save:
         try:
             target_cache_dir.mkdir(parents=True, exist_ok=True)
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(lexicon, f, ensure_ascii=False, indent=2)
+            _write_json_atomic(cache_path, lexicon)
             logger.info(f"Compiled and cached fansub lexicon for '{slug}' -> {cache_path}")
         except Exception as e:
             logger.warning(f"Failed to write fansub lexicon cache {cache_path}: {e}")

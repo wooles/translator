@@ -2153,6 +2153,298 @@ def _is_vector_drawing_event(ev: pysubs2.SSAEvent) -> bool:
     return bool(re.search(r"\{[^}]*\\p[1-9]\d*(?=[\\}])", getattr(ev, "text", "") or ""))
 
 
+_ACTOR_PARENS_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
+
+
+def _norm_actor_for_align(raw: Optional[str]) -> str:
+    """Normalizes actor name by stripping trailing technical parenthetical tags like (M), (BG), (OS)."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    prev = None
+    while s != prev:
+        prev = s
+        s = _ACTOR_PARENS_SUFFIX_RE.sub("", s).strip()
+    return re.sub(r"\s+", " ", s).lower()
+
+
+def _event_track_kind(style: Optional[str], text: Optional[str] = None) -> str:
+    """Classifies ASS event vertical track as 'top' vs 'bottom'."""
+    st_l = str(style or "").strip().lower()
+    if re.search(r"\btop\b", st_l):
+        return "top"
+    if text and re.search(r"\\an[789](?![0-9])", str(text)):
+        return "top"
+    return "bottom"
+
+
+_2P_SG_MASC_VERB_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łeś|łbyś)|powinieneś|powinienbyś|winieneś|winienbyś)\b",
+    re.IGNORECASE,
+)
+_2P_SG_FEM_VERB_RE = re.compile(
+    r"\b([a-ząćęłńóśźż]{2,}(?:łaś|łabyś)|powinnaś|powinnabyś|winnaś|winnabyś)\b",
+    re.IGNORECASE,
+)
+_2P_NOM_COPULA_ADJ_RE = re.compile(
+    r"\b(?:jesteś|byłeś|byłaś|bądź|zostałeś|zostałaś|stajesz\s+się|stałeś\s+się|stałaś\s+się|wydajesz\s+się)\s+"
+    r"(?:(?:nie|już|jeszcze|tylko|jedynie|wciąż|nadal|ciągle|zbyt|za|bardzo|naprawdę|całkiem|zupełnie|"
+    r"wcale|raczej|prawie|zaledwie|co\s+najwyżej|po\s+prostu|chyba|może|tak|zawsze|nigdy|mi|nam|mu|jej|im|"
+    r"sobie|przecież|właśnie|akurat|trochę|nieco|dość|dosyć|strasznie|okropnie|niesamowicie|wyjątkowo|"
+    r"całkowicie|absolutnie|taki|taka)\s+){0,4}"
+    r"([a-ząćęłńóśźż]{3,})\b",
+    re.IGNORECASE,
+)
+_2P_WYGLADASZ_NA_ADJ_RE = re.compile(
+    r"\bwyglądasz\s+na\s+"
+    r"(?:(?:nie|już|jeszcze|tylko|zbyt|bardzo|naprawdę|całkiem|zupełnie|raczej|prawie|trochę|nieco|dość|dosyć|tak)\s+){0,3}"
+    r"([a-ząćęłńóśźż]{4,})\b",
+    re.IGNORECASE,
+)
+_IRREG_MASC_PRED_ADJS = frozenset({
+    "sam", "pewien", "godzien", "winien", "gotów", "zdrów", "wart", "rad",
+    "świadom", "pełen", "ciekaw", "łaskaw", "zadowolon", "taki",
+})
+_IRREG_FEM_PRED_ADJS = frozenset({
+    "sama", "pewna", "godna", "winna", "gotowa", "zdrowa", "warta", "rada",
+    "świadoma", "pełna", "ciekawa", "łaskawa", "taka",
+})
+_MASC_NOM_ADJ_ENDINGS = (
+    "ny", "ty", "ły", "ry", "wy", "sy", "zy", "by", "py", "my", "dy", "cy",
+    "ki", "gi", "ni", "ony", "any", "ęty", "uty", "ity", "yty", "szy", "czy", "dzy",
+)
+_FEM_NOM_ADJ_ENDINGS = (
+    "na", "ta", "ła", "ra", "wa", "sa", "za", "ba", "pa", "ma", "da", "ca",
+    "ka", "ga", "nia", "ona", "ana", "ęta", "uta", "ita", "yta", "sza", "cza", "dza",
+)
+_COPULA_2P_NON_ADJ_STOPWORDS = frozenset({
+    # Particles, adverbs, conjunctions, prepositions, pronouns
+    "tutaj", "teraz", "zaraz", "chyba", "prawda", "dobra", "trochę", "wczoraj",
+    "dzisiaj", "jutro", "znowu", "zawsze", "wtedy", "nigdy", "kiedy", "niby",
+    "gdyby", "żeby", "aby", "oby", "czy", "ani", "czyli", "przy", "między",
+    "wszyscy", "wszystkie", "tacy", "jacy", "inni", "inne", "którzy", "które",
+    "moja", "twoja", "nasza", "wasza", "swoja", "jedna", "moja", "jego", "jej",
+    "dla", "poza", "zza", "spoza", "obok", "blisko", "daleko", "szybko", "wolno",
+    "dobrze", "świetnie", "cudownie", "dziwnie", "ładnie", "głupio", "smutno",
+    "wesoło", "ciężko", "lekko", "łatwo", "trudno", "zimno", "ciepło", "gorąco",
+    "późno", "często", "rzadko", "głośno", "cicho", "jasno", "ciemno", "dawno",
+    "pewno", "prosto", "wprost", "pewnie", "oczywiście", "niestety", "wreszcie",
+    "nareszcie", "przecież", "zresztą", "jednak", "natomiast", "dlatego", "skoro",
+    "chociaż", "mimo", "około", "właśnie", "akurat", "dopiero", "również", "także",
+    # Epicene / masculine-in-a / common feminine nouns that are not feminine predicate adjectives
+    "idiota", "kaleka", "gaduła", "sierota", "niezdara", "oferma", "gapa",
+    "fajtłapa", "kolega", "mężczyzna", "wojewoda", "dowódca", "kierowca",
+    "zwycięzca", "zdrajca", "obrońca", "oprawca", "morderca", "zabójca",
+    "sprawca", "twórca", "znawca", "doradca", "władca", "sędzia", "hrabia",
+    "starosta", "artysta", "specjalista", "egoista", "optymista", "pesymista",
+    "poeta", "patriota", "atleta", "chwila", "pora", "szkoda", "bieda", "cisza",
+    "osoba", "kobieta", "dziewczyna", "siostra", "matka", "mama", "córka",
+    "żona", "babcia", "ciocia", "pani", "królowa", "księżniczka", "dama",
+    "klasa", "sprawa", "strona", "droga", "głowa", "ręka", "noga", "wina",
+    "kara", "siła", "wola", "nadzieja", "szansa", "zguba", "bomba", "gwiazda",
+    "legenda", "bestia", "ofiara", "istota", "maszyna", "tarcza", "bariera",
+    "dupa", "cholera", "kurwa", "praca", "szkoła", "domy", "głowy", "ręce",
+    "chłopak", "kobiety", "ludzie", "bracia", "rodzina", "grupa", "ekipa",
+    "drużyna", "armia", "banda", "władza", "historia", "tajemnica", "prawda",
+})
+_MASC_ACC_ADJ_ENDINGS = (
+    "nego", "tego", "łego", "rego", "wego", "sego", "zego", "bego", "pego",
+    "mego", "dego", "cego", "kiego", "giego", "niego", "onego", "anego",
+    "ętego", "utego", "itego", "ytego",
+)
+_FEM_ACC_ADJ_ENDINGS = (
+    "ną", "tą", "łą", "rą", "wą", "są", "zą", "bą", "pą", "mą", "dą", "cą",
+    "ką", "gą", "nią", "oną", "aną", "ętą", "utą", "itą", "ytą",
+)
+_ACC_NON_ADJ_STOPWORDS = frozenset({
+    "niego", "czego", "tego", "którego", "niczego", "każdego", "innego",
+    "sobą", "tobą", "mną", "nią", "którą", "swoją", "moją", "twoją", "naszą",
+    "waszą", "osobą", "kobietą", "dziewczyną", "istotą", "bestią", "gwiazdą",
+    "ofiarą", "legendą", "siostrą", "matką", "córką", "szansą", "nadzieją",
+})
+
+
+def _extract_2p_sg_gender_tokens(
+    pl_text: str,
+    protected_terms: Optional[Sequence[str]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Extracts (masc_token, fem_token) for 2nd-person singular gendered forms in Polish text
+    (past/conditional verbs, copula predicate adjectives/participles, and SSOT predicate nouns/vocatives),
+    after stripping ASS tags and masking quotes. Excludes 2P plural forms (-liście/-łyście).
+    """
+    if not pl_text:
+        return None, None
+    no_tags = _strip_ass_blocks(pl_text).replace(r"\N", " ").replace(r"\n", " ")
+    clean = re.sub(r"\s+", " ", _QUOTE_MASK_RE.sub(" ", no_tags)).strip()
+    if not clean:
+        return None, None
+
+    masc_tok: Optional[str] = None
+    fem_tok: Optional[str] = None
+
+    m_mv = _2P_SG_MASC_VERB_RE.search(clean)
+    if m_mv:
+        w_mv = m_mv.group(1)
+        if not w_mv.lower().endswith(("liście", "łyście")):
+            masc_tok = w_mv
+
+    m_fv = _2P_SG_FEM_VERB_RE.search(clean)
+    if m_fv:
+        w_fv = m_fv.group(1)
+        if not w_fv.lower().endswith(("liście", "łyście")):
+            fem_tok = w_fv
+
+    for m_ca in _2P_NOM_COPULA_ADJ_RE.finditer(clean):
+        w_ca = m_ca.group(1)
+        w_low = w_ca.lower()
+        if w_low in _COPULA_2P_NON_ADJ_STOPWORDS:
+            continue
+        if w_low.endswith(("liście", "łyście")):
+            continue
+        if w_low in _IRREG_MASC_PRED_ADJS or w_low.endswith(_MASC_NOM_ADJ_ENDINGS):
+            if masc_tok is None:
+                masc_tok = w_ca
+        elif w_low in _IRREG_FEM_PRED_ADJS or w_low.endswith(_FEM_NOM_ADJ_ENDINGS):
+            if fem_tok is None:
+                fem_tok = w_ca
+
+    for m_wa in _2P_WYGLADASZ_NA_ADJ_RE.finditer(clean):
+        w_wa = m_wa.group(1)
+        w_low = w_wa.lower()
+        if w_low in _ACC_NON_ADJ_STOPWORDS:
+            continue
+        if w_low.endswith(_MASC_ACC_ADJ_ENDINGS):
+            if masc_tok is None:
+                masc_tok = w_wa
+        elif w_low.endswith(_FEM_ACC_ADJ_ENDINGS):
+            if fem_tok is None:
+                fem_tok = w_wa
+
+    if masc_tok is None:
+        m_pn_f = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _MASC_PRED_INST_F2, protected_terms=protected_terms)
+        if m_pn_f:
+            masc_tok = m_pn_f
+    if fem_tok is None:
+        f_pn_m = _match_copula_predicate_noun_f2(clean, _COPULA_2P_PRED_F2_RE, _FEM_PRED_INST_F2, protected_terms=protected_terms)
+        if f_pn_m:
+            fem_tok = f_pn_m
+    if masc_tok is None:
+        m_ve = _match_2p_vocative_epithet_f2(clean, _MASC_2P_VOCATIVE_EPITHETS_F2)
+        if m_ve:
+            masc_tok = m_ve
+    if fem_tok is None:
+        f_ve = _match_2p_vocative_epithet_f2(clean, _FEM_2P_VOCATIVE_EPITHETS_F2)
+        if f_ve:
+            fem_tok = f_ve
+
+    return masc_tok, fem_tok
+
+
+def _detect_intra_turn_2p_gender_drift(
+    items: Sequence[Dict[str, Any]],
+    protected_terms: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Standard 16.0a: Detects telemetry-independent 2nd-person singular gender drift
+    (simultaneous masculine and feminine 2P forms) within a single uninterrupted turn
+    of the same non-empty, non-generic speaker (adjacent gap <= 2500 ms, no intervening
+    other speaker, and no explicit vocative switching addressee to another character).
+    Returns RED flag dicts with code 'INTRA_TURN_2P_GENDER_DRIFT'.
+    """
+    flags: List[Dict[str, Any]] = []
+    if not items:
+        return flags
+
+    turns: List[List[Dict[str, Any]]] = []
+    cur_turn: List[Dict[str, Any]] = []
+    cur_spk_norm = ""
+    cur_last_end = -10**9
+
+    def _flush_turn() -> None:
+        nonlocal cur_turn, cur_spk_norm, cur_last_end
+        if cur_turn:
+            turns.append(cur_turn)
+        cur_turn = []
+        cur_spk_norm = ""
+        cur_last_end = -10**9
+
+    for pos, it in enumerate(items):
+        if it.get("is_sign") or it.get("is_song"):
+            continue
+        if it.get("is_internal_monologue"):
+            _flush_turn()
+            continue
+
+        raw_spk = str(it.get("speaker") or "").strip()
+        spk_norm = _norm_actor_for_align(raw_spk)
+        if not spk_norm or is_generic_actor_or_category(raw_spk):
+            _flush_turn()
+            continue
+
+        s_ms = int(it.get("start_ms", 0) or 0)
+        e_ms = int(it.get("end_ms", s_ms) or s_ms)
+        pl_raw = str(it.get("pl") or "")
+        pl_nq = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(pl_raw)))
+        has_explicit_voc = bool(it.get("vocative_lock") or _has_singular_name_vocative(pl_nq))
+
+        # Start new turn if speaker changed, gap > 2500 ms, or a subsequent line switches addressee by vocative
+        if cur_turn and (spk_norm != cur_spk_norm or (s_ms - cur_last_end) > 2500 or has_explicit_voc):
+            _flush_turn()
+
+        cur_turn.append(
+            {
+                "pos": pos,
+                "line_id": int(it.get("id", pos)),
+                "ass_idx": int(it.get("ass_idx") or (int(it.get("id", pos)) + 1)),
+                "speaker": raw_spk,
+                "pl": pl_raw,
+                "start_ms": s_ms,
+                "end_ms": e_ms,
+                "has_explicit_voc": has_explicit_voc,
+            }
+        )
+        cur_spk_norm = spk_norm
+        cur_last_end = max(cur_last_end, e_ms)
+
+    _flush_turn()
+
+    for turn in turns:
+        masc_hits: List[Tuple[int, int, str]] = []
+        fem_hits: List[Tuple[int, int, str]] = []
+        for entry in turn:
+            m_tok, f_tok = _extract_2p_sg_gender_tokens(entry["pl"], protected_terms=protected_terms)
+            if m_tok:
+                masc_hits.append((entry["line_id"], entry["ass_idx"], m_tok))
+            if f_tok:
+                fem_hits.append((entry["line_id"], entry["ass_idx"], f_tok))
+        if masc_hits and fem_hits:
+            # Skip single-line self-conflict only if the single line contains an explicit vocative switch inside itself
+            if len(turn) == 1 and turn[0]["has_explicit_voc"]:
+                continue
+            involved_ass = sorted({x[1] for x in masc_hits} | {x[1] for x in fem_hits})
+            ass_list_str = ", ".join(f"ASS#{a}" for a in involved_ass)
+            rep_entry = turn[-1]
+            spk_label = rep_entry["speaker"]
+            m_sample = masc_hits[0][2]
+            f_sample = fem_hits[0][2]
+            rep_lid = max(x[0] for x in (masc_hits + fem_hits))
+            rep_ass = max(involved_ass)
+            flags.append(
+                {
+                    "code": "INTRA_TURN_2P_GENDER_DRIFT",
+                    "line_id": rep_lid,
+                    "ass_idx": rep_ass,
+                    "snippet": f"{ass_list_str} ({spk_label}): M={m_sample!r} vs F={f_sample!r}",
+                    "detail": (
+                        f"Same speaker '{spk_label}' mixed masculine ({m_sample!r}) and feminine ({f_sample!r}) "
+                        f"2nd-person singular forms within an uninterrupted turn ({ass_list_str})."
+                    ),
+                }
+            )
+    return flags
+
+
 def _align_line_evolutions(
     pl_dialogues: List[pysubs2.SSAEvent],
     line_evolutions: Dict[int, Dict[str, Any]],
@@ -2164,7 +2456,7 @@ def _align_line_evolutions(
     used_le_ids: set = set()
     le_items = list(line_evolutions.items())
 
-    # Pass 1: exact line_id match when timestamp or text matches closely
+    # Pass 1: exact line_id match ONLY when text matches closely OR strict time+actor+track match
     for lid, ev in enumerate(pl_dialogues):
         if _is_vector_drawing_event(ev):
             continue
@@ -2175,37 +2467,78 @@ def _align_line_evolutions(
         le_pl_raw = str(le.get("linter_pl") or le.get("phase2_pl") or le.get("phase1_pl") or "")
         le_pure = _pure_onscreen_text(le_pl_raw)
         le_start = le.get("start_ms")
-        time_ok = (le_start is None) or (abs(int(le_start) - int(ev.start)) <= 1000)
-        text_ok = bool(ev_pure and le_pure and ev_pure == le_pure)
-        if time_ok or text_ok:
+        le_end = le.get("end_ms")
+
+        ev_act = _norm_actor_for_align(getattr(ev, "name", ""))
+        le_act = _norm_actor_for_align(le.get("raw_actor") or le.get("actor"))
+        actor_ok = (not ev_act) or (not le_act) or (ev_act == le_act)
+
+        ev_track = _event_track_kind(getattr(ev, "style", ""), ev.text)
+        le_style = le.get("style")
+        track_ok = (
+            (le_style is None and not re.search(r"\\an[789](?![0-9])", le_pl_raw))
+            or (_event_track_kind(le_style, le_pl_raw) == ev_track)
+        )
+
+        text_ok = bool(
+            ev_pure
+            and le_pure
+            and ev_pure == le_pure
+            and actor_ok
+            and (le_start is None or abs(int(le_start) - int(ev.start)) <= 5000)
+        )
+        start_ok = (le_start is None) or (abs(int(le_start) - int(ev.start)) <= 150)
+        end_ok = (le_end is None) or (abs(int(le_end) - int(ev.end)) <= 250)
+        strict_meta_ok = start_ok and end_ok and actor_ok and track_ok
+
+        if text_ok or strict_meta_ok:
             aligned[lid] = le
             used_le_ids.add(lid)
 
-    # Pass 2: fallback for shifted/dropped lines via text similarity + proximity
+    # Pass 2: 1:1 ranking for shifted/sorted lines via (not same_txt, not same_actor, not same_track, start_diff + end_diff)
     if len(aligned) < len(pl_dialogues):
         unused = [(k, v) for k, v in le_items if k not in used_le_ids]
         for lid, ev in enumerate(pl_dialogues):
             if lid in aligned or _is_vector_drawing_event(ev):
                 continue
             ev_pure = _pure_onscreen_text(ev.text or "")
+            ev_act = _norm_actor_for_align(getattr(ev, "name", ""))
+            ev_track = _event_track_kind(getattr(ev, "style", ""), ev.text)
+
             best_idx: Optional[int] = None
-            best_score: Tuple[int, int] = (2, 10**9)
+            best_rank: Tuple[bool, bool, bool, int] = (True, True, True, 10**9)
             for k, le in unused:
                 if k in used_le_ids:
                     continue
                 le_start = le.get("start_ms")
-                diff_ms = abs(int(le_start) - int(ev.start)) if le_start is not None else 10**8
+                le_end = le.get("end_ms")
+                start_diff = abs(int(le_start) - int(ev.start)) if le_start is not None else 10**6
+                if le_start is not None and start_diff > 5000:
+                    continue
+                end_diff = abs(int(le_end) - int(ev.end)) if le_end is not None else 0
+
                 le_pl_raw = str(le.get("linter_pl") or le.get("phase2_pl") or le.get("phase1_pl") or "")
                 le_pure = _pure_onscreen_text(le_pl_raw)
                 same_txt = bool(ev_pure and le_pure and ev_pure == le_pure)
-                if same_txt and diff_ms <= 5000:
-                    cand = (0, diff_ms)
-                elif diff_ms <= 800:
-                    cand = (1, diff_ms)
-                else:
+
+                le_act = _norm_actor_for_align(le.get("raw_actor") or le.get("actor"))
+                same_actor = (not ev_act) or (not le_act) or (ev_act == le_act)
+
+                le_style = le.get("style")
+                same_track = (
+                    (le_style is None and not re.search(r"\\an[789](?![0-9])", le_pl_raw))
+                    or (_event_track_kind(le_style, le_pl_raw) == ev_track)
+                )
+
+                # Prevent matching completely unrelated synthetic events when neither text nor actor/proximity aligns
+                if (not same_txt) and (not same_actor) and start_diff > 800:
                     continue
-                if cand < best_score:
-                    best_score = cand
+                if (not same_txt) and start_diff > 1500:
+                    continue
+
+                rank = (not same_txt, not same_actor, not same_track, start_diff + end_diff)
+                if rank < best_rank:
+                    best_rank = rank
                     best_idx = k
             if best_idx is not None:
                 aligned[lid] = line_evolutions[best_idx]
@@ -3102,10 +3435,22 @@ def evaluate_episode_e1(
                 }
             )
 
+    # Build post-sort aligned line_evolution map ONCE and reverse-index orig line_id -> (pl_idx, pl_ev)
+    aligned_le_map = _align_line_evolutions(pl_dialogues, line_evolutions)
+    le_orig_lid_to_pl: Dict[int, Tuple[int, pysubs2.SSAEvent]] = {}
+    for _pl_idx_m, _le_m in aligned_le_map.items():
+        _orig_lid_m = _le_m.get("line_id")
+        if _orig_lid_m is not None:
+            try:
+                le_orig_lid_to_pl[int(_orig_lid_m)] = (_pl_idx_m, pl_dialogues[_pl_idx_m])
+            except (TypeError, ValueError, IndexError):
+                pass
+
     # RED 5 & RED 6 & AMBER NONHUMAN checks over line_evolution
     for lid in sorted(line_evolutions):
         le = line_evolutions[lid]
-        ass_idx = lid + 1
+        _mapped_pl_pair = le_orig_lid_to_pl.get(lid)
+        ass_idx = (_mapped_pl_pair[0] + 1) if _mapped_pl_pair is not None else (lid + 1)
         bid = le.get("batch_id")
         loc_id = str(le.get("local_id")) if le.get("local_id") is not None else ""
         tel = str(le.get("telemetry_tag") or "")
@@ -3157,8 +3502,11 @@ def evaluate_episode_e1(
         actor = str(le.get("actor") or "").strip()
         actor_low = actor.lower()
         pl_raw = str(le.get("linter_pl") or "")
-        if not pl_raw and 0 <= lid < len(pl_dialogues):
-            pl_raw = pl_dialogues[lid].text
+        if not pl_raw:
+            if _mapped_pl_pair is not None:
+                pl_raw = _mapped_pl_pair[1].text
+            elif 0 <= lid < len(pl_dialogues):
+                pl_raw = pl_dialogues[lid].text
         pl_clean = _pure_onscreen_text(_QUOTE_MASK_RE.sub(" ", _strip_ass_blocks(pl_raw)))
 
         # NONHUMAN_PERSONAL_FORM (AMBER)
@@ -3267,7 +3615,6 @@ def evaluate_episode_e1(
     last_state_by_track: Dict[str, Dict[str, Any]] = {}
     last_mono_by_speaker: Dict[str, bool] = {}
 
-    aligned_le_map = _align_line_evolutions(pl_dialogues, line_evolutions)
     _pl_en_unshifted = len(pl_dialogues) == len(en_dialogues)
 
     def _lookup_le_for_event(idx_ev: int, ev_obj: pysubs2.SSAEvent) -> Optional[Dict[str, Any]]:
@@ -3396,26 +3743,41 @@ def evaluate_episode_e1(
             episode_cap_n_counts[_w_n] += 1
             episode_bare_cap_n_words.add(_w_n)
 
-    # Standard 15.3 (DOM-5): Temporal-overlap-safe EN pairing when EN timestamps are unsorted
+    # Standard 15.3 (DOM-5) + 16.0a: Actor/track/bounds-safe EN pairing when timestamps are unsorted
     def _resolve_en_event_for_pl(ev_pl: Any, idx_pl: int) -> Optional[Any]:
         if not en_dialogues:
             return None
+        pl_act = _norm_actor_for_align(getattr(ev_pl, "name", ""))
+        pl_track = _event_track_kind(getattr(ev_pl, "style", ""), getattr(ev_pl, "text", ""))
         if len(pl_dialogues) == len(en_dialogues) and 0 <= idx_pl < len(en_dialogues):
             cand_idx = en_dialogues[idx_pl]
-            ov_idx = min(int(ev_pl.end), int(cand_idx.end)) - max(int(ev_pl.start), int(cand_idx.start))
-            if ov_idx > 0:
+            en_act_c = _norm_actor_for_align(getattr(cand_idx, "name", ""))
+            en_track_c = _event_track_kind(getattr(cand_idx, "style", ""), getattr(cand_idx, "text", ""))
+            actor_compat = (not pl_act) or (not en_act_c) or (pl_act == en_act_c)
+            if (
+                abs(int(ev_pl.start) - int(cand_idx.start)) <= 150
+                and abs(int(ev_pl.end) - int(cand_idx.end)) <= 250
+                and pl_track == en_track_c
+                and actor_compat
+            ):
                 return cand_idx
         best_ev = None
-        best_score = (0, -1, 0)
+        best_score = (-2, -1, -1, -1)
         st_curr_low = (getattr(ev_pl, "style", "") or "").strip().lower()
         for en_ev in en_dialogues:
             if _is_vector_drawing_event(en_ev):
                 continue
             ov_ms = min(int(ev_pl.end), int(en_ev.end)) - max(int(ev_pl.start), int(en_ev.start))
             if ov_ms > 0:
+                en_act = _norm_actor_for_align(getattr(en_ev, "name", ""))
+                exact_actor = 1 if (pl_act and en_act and pl_act == en_act) else (0 if (not pl_act or not en_act) else -1)
                 st_en_low = (getattr(en_ev, "style", "") or "").strip().lower()
-                exact_bounds = 1 if (int(ev_pl.start) == int(en_ev.start) and int(ev_pl.end) == int(en_ev.end)) else 0
-                score = (ov_ms, int(st_en_low == st_curr_low), exact_bounds)
+                exact_style = 1 if (st_en_low == st_curr_low) else 0
+                exact_bounds_150 = 1 if (
+                    abs(int(ev_pl.start) - int(en_ev.start)) <= 150
+                    and abs(int(ev_pl.end) - int(en_ev.end)) <= 250
+                ) else 0
+                score = (exact_actor, exact_style, exact_bounds_150, ov_ms)
                 if score > best_score:
                     best_score = score
                     best_ev = en_ev
@@ -3602,6 +3964,61 @@ def evaluate_episode_e1(
                             ),
                         }
                     )
+                # Standard 16.0a: SIGN_TRUNCATION (AMBER-SPOT) — multi-line EN sign (>=2 lines, >=25 alnum) collapsed to 1 PL line (<50% alnum)
+                is_hybrid_split_sign = False
+                if len(pl_dialogues) != len(en_dialogues) and srt_split_extra > 0:
+                    ref_s_h = int(best_ov_en_ev.start) if best_ov_en_ev is not None else int(ev.start)
+                    ref_e_h = int(best_ov_en_ev.end) if best_ov_en_ev is not None else int(ev.end)
+                    ov_pl_any = sum(
+                        1
+                        for pe in pl_dialogues
+                        if (
+                            not _is_vector_drawing_event(pe)
+                            and abs(int(pe.start) - ref_s_h) <= 150
+                            and abs(int(pe.end) - ref_e_h) <= 150
+                        )
+                    )
+                    if ov_pl_any >= 2:
+                        is_hybrid_split_sign = True
+                if (not is_one_to_n_sign) and (not is_hybrid_split_sign) and (not is_raw_vec_en):
+                    en_src_for_trunc = en_raw_curr
+                    if not en_src_for_trunc and en_dialogues:
+                        _en_tr_ev = _resolve_en_event_for_pl(ev, lid)
+                        if _en_tr_ev is not None:
+                            en_src_for_trunc = _en_tr_ev.text or ""
+                    en_no_tags_tr = _strip_ass_blocks(re.sub(r"</?[^>]+>", "", en_src_for_trunc or ""))
+                    pl_no_tags_tr = _strip_ass_blocks(re.sub(r"</?[^>]+>", "", raw_text or ""))
+                    en_lines_tr = [ln.strip() for ln in re.split(r"\\[Nn]|\r?\n", en_no_tags_tr) if ln.strip()]
+                    pl_lines_tr = [ln.strip() for ln in re.split(r"\\[Nn]|\r?\n", pl_no_tags_tr) if ln.strip()]
+                    en_flat_tr = en_no_tags_tr.replace(r"\N", "").replace(r"\n", "")
+                    pl_flat_tr = pl_no_tags_tr.replace(r"\N", "").replace(r"\n", "")
+                    en_alnum_tr = re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", en_flat_tr)
+                    pl_alnum_tr = re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", pl_flat_tr)
+                    en_alpha_tr = re.findall(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", en_flat_tr)
+                    if (
+                        len(en_alpha_tr) >= 4
+                        and len(en_lines_tr) >= 2
+                        and len(en_alnum_tr) >= 25
+                        and len(pl_lines_tr) == 1
+                        and len(pl_alnum_tr) < 0.50 * len(en_alnum_tr)
+                    ):
+                        amber_flags.append(
+                            {
+                                "code": "SIGN_TRUNCATION",
+                                "line_id": lid,
+                                "ass_idx": ass_idx,
+                                "snippet": (
+                                    f"ASS#{ass_idx} SIGN lines PL=1/EN={len(en_lines_tr)}, "
+                                    f"alnum PL={len(pl_alnum_tr)}/EN={len(en_alnum_tr)}: "
+                                    f"{_snippet(_pure_onscreen_text(pl_no_tags_tr), 60)}"
+                                ),
+                                "detail": (
+                                    f"Multi-line on-screen sign in ASS#{ass_idx} appears truncated: "
+                                    f"EN has {len(en_lines_tr)} lines ({len(en_alnum_tr)} alnum), "
+                                    f"while PL has 1 line ({len(pl_alnum_tr)} alnum < 50%)."
+                                ),
+                            }
+                        )
                 # RED (Standard 15.0a-1 RC-H1): UNTRANSLATED_SIGN — long on-screen sign left verbatim in English
                 if (not is_raw_vec_en) and _is_untranslated_sign_candidate(
                     pl_pure_sign,
@@ -5052,6 +5469,14 @@ def evaluate_episode_e1(
                 }
             )
 
+    # Standard 16.0a: INTRA_TURN_2P_GENDER_DRIFT (RED — telemetry-independent)
+    red_flags.extend(
+        _detect_intra_turn_2p_gender_drift(
+            _drift_items_e1,
+            protected_terms=_protected_glossary_terms or None,
+        )
+    )
+
     # Standard 15.5b #6: PROFILER_GLOSSARY_SELF_CONFLICT (AMBER-SPOT) & GLOSSARY_TRUNCATION_PRESSURE (INFO)
     _effective_gloss_prov = {**profiler_glossary_provenance, **series_bible_glossary_provenance}
     amber_flags.extend(
@@ -5248,8 +5673,12 @@ def evaluate_episode_e1(
         "health_summary": health_summary,
         "coverage_summary": coverage_summary,
     }
+    if len(red_flags) == 0 and len(amber_flags) >= 4:
+        status_hdr = f"{status} (exit_code={exit_code}, amber_escalation>=4)"
+    else:
+        status_hdr = f"{status} (exit_code={exit_code})"
     summary = (
-        f"E1 GATE: {status} (exit_code={exit_code}) | "
+        f"E1 GATE: {status_hdr} | "
         f"RED={len(red_flags)} | AMBER-SPOT={len(amber_flags)} | "
         f"Dialogues PL={len(pl_dialogues)}/EN={len(en_dialogues)} | "
         f"max_CPS={metrics['max_cps']} | max_CPL={max_cpl}"

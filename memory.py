@@ -8,6 +8,7 @@ import os
 import re
 import json
 import sqlite3
+import contextlib
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 import pysubs2
@@ -41,9 +42,17 @@ class TranslationMemory:
         self.db_path = str(db_path or MEMORY_DB_PATH)
         self._init_db()
 
+    def _connect(self) -> sqlite3.Connection:
+        """Opens SQLite connection with busy timeout and WAL journal mode for safe concurrent access."""
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=30000;")
+        return conn
+
     def _init_db(self):
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("""
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute("""
                 CREATE TABLE IF NOT EXISTS translation_pairs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     en_text TEXT NOT NULL,
@@ -54,27 +63,28 @@ class TranslationMemory:
                     quality_tier INTEGER NOT NULL DEFAULT 2
                 )
             """)
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(translation_pairs)").fetchall()}
-            if "quality_tier" not in cols:
-                conn.execute("ALTER TABLE translation_pairs ADD COLUMN quality_tier INTEGER NOT NULL DEFAULT 2")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_en_clean ON translation_pairs(en_clean)")
-            try:
-                conn.execute("""
-                    CREATE VIRTUAL TABLE IF NOT EXISTS translation_pairs_fts USING fts5(
-                        en_clean, pl_text, anime_title, en_text, tokenize='unicode61'
-                    )
-                """)
-                cur = conn.cursor()
-                cur.execute("SELECT count(*) FROM translation_pairs_fts")
-                cnt_fts = cur.fetchone()[0]
-                cur.execute("SELECT count(*) FROM translation_pairs")
-                cnt_main = cur.fetchone()[0]
-                if cnt_fts < cnt_main:
-                    cur.execute("DELETE FROM translation_pairs_fts")
-                    cur.execute("INSERT INTO translation_pairs_fts(en_clean, pl_text, anime_title, en_text) SELECT en_clean, pl_text, anime_title, en_text FROM translation_pairs")
-                    conn.commit()
-            except Exception:
-                pass
+            with conn:
+                cols = {row[1] for row in conn.execute("PRAGMA table_info(translation_pairs)").fetchall()}
+                if "quality_tier" not in cols:
+                    conn.execute("ALTER TABLE translation_pairs ADD COLUMN quality_tier INTEGER NOT NULL DEFAULT 2")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_en_clean ON translation_pairs(en_clean)")
+                try:
+                    conn.execute("""
+                        CREATE VIRTUAL TABLE IF NOT EXISTS translation_pairs_fts USING fts5(
+                            en_clean, pl_text, anime_title, en_text, tokenize='unicode61'
+                        )
+                    """)
+                    cur = conn.cursor()
+                    cur.execute("SELECT count(*) FROM translation_pairs_fts")
+                    cnt_fts = cur.fetchone()[0]
+                    cur.execute("SELECT count(*) FROM translation_pairs")
+                    cnt_main = cur.fetchone()[0]
+                    if cnt_fts < cnt_main:
+                        cur.execute("DELETE FROM translation_pairs_fts")
+                        cur.execute("INSERT INTO translation_pairs_fts(en_clean, pl_text, anime_title, en_text) SELECT en_clean, pl_text, anime_title, en_text FROM translation_pairs")
+                        conn.commit()
+                except Exception:
+                    pass
 
     def index_database_directory(self, base_dir: Path) -> int:
         """
@@ -180,20 +190,21 @@ class TranslationMemory:
                         break
 
         # Save to SQLite database
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("DELETE FROM translation_pairs")
-            conn.executemany(
-                "INSERT INTO translation_pairs (en_text, pl_text, en_clean, anime_title, word_count) VALUES (?, ?, ?, ?, ?)",
-                pairs_to_insert
-            )
-            try:
-                conn.execute("DELETE FROM translation_pairs_fts")
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute("DELETE FROM translation_pairs")
                 conn.executemany(
-                    "INSERT INTO translation_pairs_fts (en_clean, pl_text, anime_title, en_text) VALUES (?, ?, ?, ?)",
-                    [(p[2], p[1], p[3], p[0]) for p in pairs_to_insert]
+                    "INSERT INTO translation_pairs (en_text, pl_text, en_clean, anime_title, word_count) VALUES (?, ?, ?, ?, ?)",
+                    pairs_to_insert
                 )
-            except Exception:
-                pass
+                try:
+                    conn.execute("DELETE FROM translation_pairs_fts")
+                    conn.executemany(
+                        "INSERT INTO translation_pairs_fts (en_clean, pl_text, anime_title, en_text) VALUES (?, ?, ?, ?)",
+                        [(p[2], p[1], p[3], p[0]) for p in pairs_to_insert]
+                    )
+                except Exception:
+                    pass
 
         print(f"[Translation Memory] Successfully indexed {len(pairs_to_insert)} authentic dialogue pairs!")
         return len(pairs_to_insert)
@@ -272,23 +283,49 @@ class TranslationMemory:
 
         self._init_db()
         applied = 0
-        with sqlite3.connect(self.db_path) as conn:
-            cur = conn.cursor()
-            for en_clean, (clean_en, clean_pl, word_cnt, item_tier) in filtered.items():
-                cur.execute(
-                    "SELECT id, pl_text, coalesce(quality_tier, 2) FROM translation_pairs "
-                    "WHERE en_clean = ? AND lower(coalesce(anime_title, '')) = ? "
-                    "ORDER BY coalesce(quality_tier, 2) ASC LIMIT 1",
-                    (en_clean, anime_key),
-                )
-                existing = cur.fetchone()
-                if existing is None:
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                cur = conn.cursor()
+                for en_clean, (clean_en, clean_pl, word_cnt, item_tier) in filtered.items():
                     cur.execute(
-                        "INSERT INTO translation_pairs (en_text, pl_text, en_clean, anime_title, word_count, quality_tier) "
-                        "VALUES (?, ?, ?, ?, ?, ?)",
-                        (clean_en, clean_pl, en_clean, anime_name, word_cnt, item_tier),
+                        "SELECT id, pl_text, coalesce(quality_tier, 2) FROM translation_pairs "
+                        "WHERE en_clean = ? AND lower(coalesce(anime_title, '')) = ? "
+                        "ORDER BY coalesce(quality_tier, 2) ASC LIMIT 1",
+                        (en_clean, anime_key),
+                    )
+                    existing = cur.fetchone()
+                    if existing is None:
+                        cur.execute(
+                            "INSERT INTO translation_pairs (en_text, pl_text, en_clean, anime_title, word_count, quality_tier) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (clean_en, clean_pl, en_clean, anime_name, word_cnt, item_tier),
+                        )
+                        try:
+                            cur.execute(
+                                "INSERT INTO translation_pairs_fts (en_clean, pl_text, anime_title, en_text) VALUES (?, ?, ?, ?)",
+                                (en_clean, clean_pl, anime_name, clean_en),
+                            )
+                        except Exception:
+                            pass
+                        applied += 1
+                        continue
+
+                    ex_id, ex_pl, ex_tier = existing[0], existing[1] or "", int(existing[2] if existing[2] is not None else 2)
+                    if item_tier > ex_tier:
+                        # Never overwrite higher-authority entry (e.g., tier=3 cannot replace tier=1 or tier=2)
+                        continue
+                    if item_tier == ex_tier and (item_tier != 1 or ex_pl.strip() == clean_pl.strip()):
+                        continue
+
+                    cur.execute(
+                        "UPDATE translation_pairs SET en_text = ?, pl_text = ?, anime_title = ?, word_count = ?, quality_tier = ? WHERE id = ?",
+                        (clean_en, clean_pl, anime_name, word_cnt, item_tier, ex_id),
                     )
                     try:
+                        cur.execute(
+                            "DELETE FROM translation_pairs_fts WHERE en_clean = ? AND lower(coalesce(anime_title, '')) = ?",
+                            (en_clean, anime_key),
+                        )
                         cur.execute(
                             "INSERT INTO translation_pairs_fts (en_clean, pl_text, anime_title, en_text) VALUES (?, ?, ?, ?)",
                             (en_clean, clean_pl, anime_name, clean_en),
@@ -296,32 +333,7 @@ class TranslationMemory:
                     except Exception:
                         pass
                     applied += 1
-                    continue
-
-                ex_id, ex_pl, ex_tier = existing[0], existing[1] or "", int(existing[2] if existing[2] is not None else 2)
-                if item_tier > ex_tier:
-                    # Never overwrite higher-authority entry (e.g., tier=3 cannot replace tier=1 or tier=2)
-                    continue
-                if item_tier == ex_tier and (item_tier != 1 or ex_pl.strip() == clean_pl.strip()):
-                    continue
-
-                cur.execute(
-                    "UPDATE translation_pairs SET en_text = ?, pl_text = ?, anime_title = ?, word_count = ?, quality_tier = ? WHERE id = ?",
-                    (clean_en, clean_pl, anime_name, word_cnt, item_tier, ex_id),
-                )
-                try:
-                    cur.execute(
-                        "DELETE FROM translation_pairs_fts WHERE en_clean = ? AND lower(coalesce(anime_title, '')) = ?",
-                        (en_clean, anime_key),
-                    )
-                    cur.execute(
-                        "INSERT INTO translation_pairs_fts (en_clean, pl_text, anime_title, en_text) VALUES (?, ?, ?, ?)",
-                        (en_clean, clean_pl, anime_name, clean_en),
-                    )
-                except Exception:
-                    pass
-                applied += 1
-            conn.commit()
+                conn.commit()
         return applied
 
     def find_relevant_examples(
@@ -352,7 +364,7 @@ class TranslationMemory:
             r = cursor.fetchone()
             return int(r[0]) if r and r[0] is not None else 2
 
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(self._connect()) as conn:
             cursor = conn.cursor()
 
             for q in query_texts:

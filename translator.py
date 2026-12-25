@@ -38,6 +38,7 @@ if sys.platform == "win32":
 import re
 import time
 import json
+import hashlib
 import logging
 import threading
 import tempfile
@@ -46,7 +47,7 @@ import sqlite3
 import unicodedata
 import copy
 import concurrent.futures
-from typing import List, Optional, Dict, Any, Tuple, Union, Set, Iterable
+from typing import List, Optional, Dict, Any, Tuple, Union, Set, Iterable, Sequence
 from pathlib import Path
 from PIL import Image
 from pydantic import BaseModel, Field, ConfigDict
@@ -8282,6 +8283,216 @@ def _write_json_atomic(target_path: Path, payload: Dict[str, Any]) -> None:
         raise
 
 
+def _compute_checkpoint_source_fingerprint(events: Sequence[Any]) -> str:
+    """Computes a deterministic SHA-256 fingerprint from event count and (start, end, text) tuples."""
+    h = hashlib.sha256()
+    h.update(f"count:{len(events)}\n".encode("utf-8"))
+    for ev in events:
+        ev_obj = ev[1] if isinstance(ev, (list, tuple)) and len(ev) > 1 else ev
+        s_ms = int(getattr(ev_obj, "start", 0) or 0)
+        e_ms = int(getattr(ev_obj, "end", 0) or 0)
+        txt = str(getattr(ev_obj, "text", "") or "")
+        h.update(f"{s_ms}|{e_ms}|{txt}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _load_validated_checkpoint(
+    candidate_paths: Sequence[Path],
+    expected_fingerprint: str,
+    expected_total_lines: int,
+) -> Tuple[Optional[Path], Dict[str, Any]]:
+    """
+    Loads the first valid checkpoint matching the current source subtitle file.
+    - Rejects generic `<stem>.json` files that lack the `translated_results` key.
+    - Rejects checkpoints whose `source_fingerprint` or `total_lines` disagrees with current input.
+    - Preserves backward compatibility for legacy `.checkpoint.json` files without `source_fingerprint`.
+    - Restores `episode_whisper_transcriptions` and `history` (last 30 entries) when present.
+    """
+    for cand in candidate_paths:
+        if not cand or not cand.exists() or not cand.is_file():
+            continue
+        try:
+            with open(cand, "r", encoding="utf-8") as cp_file:
+                saved_data = json.load(cp_file)
+            if not isinstance(saved_data, dict) or not saved_data:
+                continue
+            is_generic_json = not cand.name.endswith(".checkpoint.json")
+            if is_generic_json and "translated_results" not in saved_data:
+                continue
+
+            saved_fp = saved_data.get("source_fingerprint")
+            if saved_fp is not None and str(saved_fp) != str(expected_fingerprint):
+                logger.warning(
+                    "[Checkpoint]: Ignorowanie nieaktualnego checkpointu '%s' (niezgodny source_fingerprint).",
+                    cand.name,
+                )
+                continue
+
+            saved_total = saved_data.get("total_lines")
+            if saved_total is not None:
+                try:
+                    if int(saved_total) != int(expected_total_lines):
+                        logger.warning(
+                            "[Checkpoint]: Ignorowanie nieaktualnego checkpointu '%s' (total_lines=%s != %s).",
+                            cand.name,
+                            saved_total,
+                            expected_total_lines,
+                        )
+                        continue
+                except (TypeError, ValueError):
+                    logger.warning(
+                        "[Checkpoint]: Ignorowanie uszkodzonego pola total_lines w '%s'.",
+                        cand.name,
+                    )
+                    continue
+
+            if "translated_results" in saved_data:
+                tr_res = {
+                    int(k): str(v)
+                    for k, v in (saved_data.get("translated_results") or {}).items()
+                    if str(k).isdigit()
+                }
+                tr_reg = {
+                    int(k): str(v)
+                    for k, v in (saved_data.get("translated_regions") or {}).items()
+                    if str(k).isdigit()
+                }
+                tr_ts = {
+                    int(k): v
+                    for k, v in (saved_data.get("translated_typesetting") or {}).items()
+                    if str(k).isdigit()
+                }
+                tr_addr = {
+                    int(k): str(v)
+                    for k, v in (saved_data.get("translated_addressees") or {}).items()
+                    if str(k).isdigit()
+                }
+                tr_spk = {
+                    int(k): str(v)
+                    for k, v in (saved_data.get("translated_speakers") or {}).items()
+                    if str(k).isdigit()
+                }
+                tr_whisp = {
+                    int(k): str(v)
+                    for k, v in (saved_data.get("episode_whisper_transcriptions") or {}).items()
+                    if str(k).isdigit()
+                }
+                raw_hist = saved_data.get("history")
+                tr_hist = [h for h in raw_hist if isinstance(h, dict)][-30:] if isinstance(raw_hist, list) else []
+                token_usage = saved_data.get("token_usage") or {}
+                restored_f1 = token_usage.get("f1") if isinstance(token_usage, dict) else None
+                restored_f2 = token_usage.get("f2") if isinstance(token_usage, dict) else None
+            else:
+                tr_res = {
+                    int(k): str(v)
+                    for k, v in saved_data.items()
+                    if str(k).isdigit()
+                }
+                tr_reg = {}
+                tr_ts = {}
+                tr_addr = {}
+                tr_spk = {}
+                tr_whisp = {}
+                tr_hist = []
+                restored_f1 = None
+                restored_f2 = None
+
+            if tr_res:
+                return cand, {
+                    "translated_results": tr_res,
+                    "translated_regions": tr_reg,
+                    "translated_typesetting": tr_ts,
+                    "translated_addressees": tr_addr,
+                    "translated_speakers": tr_spk,
+                    "episode_whisper_transcriptions": tr_whisp,
+                    "history": tr_hist,
+                    "restored_f1_tokens": restored_f1,
+                    "restored_f2_tokens": restored_f2,
+                }
+        except Exception:
+            logger.debug("Odczyt punktu kontrolnego zakończony wyjątkiem", exc_info=True)
+    return None, {}
+
+
+def _build_post_sort_eqg_alignment(
+    final_events: Sequence[Any],
+    translated_addressees: Optional[Dict[int, Any]],
+    translated_speakers: Optional[Dict[int, Any]],
+    episode_whisper_transcriptions: Optional[Dict[int, str]],
+    source_subs: Optional[Any],
+) -> Tuple[Dict[int, str], Dict[int, str], Dict[int, str], pysubs2.SSAFile]:
+    """
+    Remaps addressees, speakers, 1-based Whisper transcripts, and source_subs events
+    1:1 to chronologically sorted final_events before EpisodeQualityGate execution.
+    """
+    t_addr = translated_addressees or {}
+    t_spk = translated_speakers or {}
+    t_whisp = episode_whisper_transcriptions or {}
+
+    eqg_line_addressees: Dict[int, str] = {}
+    eqg_line_speakers: Dict[int, str] = {}
+    eqg_whisper_transcriptions: Dict[int, str] = {}
+    eqg_source_subs = pysubs2.SSAFile()
+    if source_subs is not None and hasattr(source_subs, "styles") and source_subs.styles:
+        for st_k, st_v in source_subs.styles.items():
+            eqg_source_subs.styles[st_k] = st_v.copy() if hasattr(st_v, "copy") else st_v
+
+    for new_idx, ev in enumerate(final_events):
+        m_id = getattr(ev, "_eqg_master_id", None)
+        o_idx = getattr(ev, "_eqg_orig_idx", None)
+        src_ev = getattr(ev, "_eqg_source_event", None)
+
+        addr_val = getattr(ev, "addressee", None)
+        if not addr_val and m_id is not None:
+            addr_val = t_addr.get(m_id)
+        if not addr_val and o_idx is not None:
+            addr_val = t_addr.get(o_idx)
+        if addr_val:
+            eqg_line_addressees[new_idx] = addr_val
+
+        spk_val = None
+        if m_id is not None:
+            spk_val = t_spk.get(m_id)
+        if not spk_val and o_idx is not None:
+            spk_val = t_spk.get(o_idx)
+        if not spk_val:
+            raw_nm = str(getattr(ev, "name", "") or "").strip()
+            if raw_nm and not is_generic_actor_or_category(raw_nm):
+                spk_val = raw_nm
+        if spk_val:
+            eqg_line_speakers[new_idx] = spk_val
+
+        # 1-based indexing (new_idx + 1) per avt_linter.py and test_system.py contract
+        if hasattr(ev, "audio_jp"):
+            w_val = getattr(ev, "audio_jp") or ""
+        else:
+            w_val = ""
+            if m_id is not None:
+                w_val = t_whisp.get(m_id, "")
+            if not w_val and o_idx is not None:
+                w_val = t_whisp.get(o_idx, "")
+        if w_val:
+            eqg_whisper_transcriptions[new_idx + 1] = w_val
+
+        if src_ev is not None:
+            eqg_source_subs.events.append(src_ev)
+        else:
+            eqg_source_subs.events.append(
+                pysubs2.SSAEvent(
+                    start=int(getattr(ev, "start", 0) or 0),
+                    end=int(getattr(ev, "end", 0) or 0),
+                    text="",
+                )
+            )
+
+    return (
+        eqg_line_addressees,
+        eqg_line_speakers,
+        eqg_whisper_transcriptions,
+        eqg_source_subs,
+    )
+
+
 def _extract_line_observability_meta(item: Dict[str, Any]) -> Dict[str, Any]:
     """Deterministycznie wyciąga ustrukturyzowane znaczniki A-1 / A-3 / C-1 / OBS-13c linii dialogowej."""
     notes_str = f"{item.get('notes') or ''} {item.get('f2_effective_notes') or ''}".strip()
@@ -9301,7 +9512,7 @@ class MultimodalTranslator:
 
 
 
-        tag_text = ((speaker_tags.get(batch_id, "") or speaker_tags.get(event_idx, "")) if speaker_tags else "").lower()
+        tag_text = (speaker_tags.get(batch_id, "") if speaker_tags else "").lower()
         tag_is_fem = (
             not has_nonhuman_label
             and ("sopran" in tag_text or "wysoki tembr" in tag_text)
@@ -9802,6 +10013,7 @@ class MultimodalTranslator:
         # 1. Multi-Step Backward Interlocutor Search (up to 4 events, rygor cięć scen z DEF-02)
         prev_interlocutor = None
         prev_interlocutor_ev = None
+        prev_interlocutor_batch_pos: Optional[int] = None
         if event_idx > 0 and curr_spk:
             curr_clean = extract_clean_speaker_name(curr_spk).lower()
             curr_start_ms = int(getattr(event, "start", 0) or 0)
@@ -9828,6 +10040,7 @@ class MultimodalTranslator:
                 if cand_clean != curr_clean:
                     prev_interlocutor = cand_spk
                     prev_interlocutor_ev = cand_ev
+                    prev_interlocutor_batch_pos = cand_pos
                     break
         elif event_idx == 0 and curr_spk:
             curr_clean = extract_clean_speaker_name(curr_spk).lower()
@@ -9870,8 +10083,8 @@ class MultimodalTranslator:
                     if raw_sc in ["mężczyzna", "male", "MALE"]:
                         p_sc_g = "MALE"
                 p_audio_g = None
-                if speaker_tags and p_orig_idx is not None:
-                    p_tag = (speaker_tags.get(p_orig_idx + 1) or speaker_tags.get(p_orig_idx) or "").lower()
+                if speaker_tags and prev_interlocutor_batch_pos is not None:
+                    p_tag = (speaker_tags.get(prev_interlocutor_batch_pos + 1) or "").lower()
                     if any(w in p_tag for w in ["żeński", "kobieta", "female", "alt", "sopran"]):
                         p_audio_g = "FEMALE"
                     elif any(w in p_tag for w in ["męski", "mężczyzna", "male", "baryton", "bas"]):
@@ -9917,8 +10130,8 @@ class MultimodalTranslator:
                             if raw_sc in ["mężczyzna", "male", "MALE"]:
                                 next_sc_g = "MALE"
                         next_audio_g = None
-                        if speaker_tags and next_orig_idx is not None:
-                            n_tag = (speaker_tags.get(next_orig_idx + 1) or speaker_tags.get(next_orig_idx) or "").lower()
+                        if speaker_tags:
+                            n_tag = (speaker_tags.get(event_idx + f_off + 1) or "").lower()
                             if any(w in n_tag for w in ["żeński", "kobieta", "female", "alt", "sopran"]):
                                 next_audio_g = "FEMALE"
                             elif any(w in n_tag for w in ["męski", "mężczyzna", "male", "baryton", "bas"]):
@@ -12368,9 +12581,9 @@ class MultimodalTranslator:
                     style_report=getattr(self, "style_report", None),
                 )
                 try:
-                    batch_start = untranslated_in_batch[0][1].start
-                    batch_end = untranslated_in_batch[-1][1].end
-                    if 0 < (batch_end - batch_start) <= 360000:
+                    batch_start = min(int(item[1].start) for item in untranslated_in_batch)
+                    batch_end = max(int(item[1].end) for item in untranslated_in_batch)
+                    if 0 < (batch_end - batch_start) <= 600000:
                         temp_audio_file = extract_audio_slice(
                             video_path=video_path,
                             start_ms=batch_start,
@@ -12543,6 +12756,19 @@ class MultimodalTranslator:
                         else:
                             prosody_tags = {}
                             speaker_tags = {}
+                    else:
+                        span_ms = batch_end - batch_start
+                        logger.warning(
+                            "[Audio Slice]: Pominięto ekstrakcję audio dla paczki %s (rozpiętość %d ms poza zakresem (0, 600000]).",
+                            b_idx,
+                            span_ms,
+                        )
+                        report_degradation(
+                            "audio_slice",
+                            "BatchSpanExceeded",
+                            f"Batch audio span {span_ms} ms out of range (0, 600000]",
+                            batch_id=b_idx,
+                        )
                 except Exception as e:
                     report_degradation("whisper_engine", type(e).__name__, str(e), batch_id=b_idx)
                     _hs = getattr(self, "_ep_health_stats", None)
@@ -12571,7 +12797,12 @@ class MultimodalTranslator:
             batch_en_queries = [item[2] for item in untranslated_in_batch]
             relevant_feedback = self.user_feedback.find_relevant_feedback(
                 batch_en_queries,
-                anime_title=anime_meta.get("title", "") if anime_meta else ""
+                anime_title=(
+                    anime_meta.get("title_romaji")
+                    or anime_meta.get("title_english")
+                    or anime_meta.get("title")
+                    or ""
+                ) if anime_meta else ""
             )
             user_feedback_str = self.user_feedback.format_for_prompt(relevant_feedback)
             glossary_str = self.glossary_manager.format_for_prompt(combined_glossary)
@@ -16005,7 +16236,8 @@ class MultimodalTranslator:
         checkpoint_path: Path,
         pbar: Any,
         progress_callback: Optional[Any],
-        total_lines: int
+        total_lines: int,
+        source_fingerprint: Optional[str] = None,
     ) -> None:
         """
         Atomically records batch translation results, updates history, checkpoints and UI progress.
@@ -16058,7 +16290,10 @@ class MultimodalTranslator:
             if len(history) > 30:
                 history[:] = history[-30:]
             try:
+                eff_source_fp = source_fingerprint or getattr(self, "_current_source_fingerprint", None)
                 checkpoint_payload = {
+                    "source_fingerprint": eff_source_fp,
+                    "total_lines": int(total_lines),
                     "translated_results": dict(translated_results),
                     "translated_regions": dict(translated_regions),
                     "translated_typesetting": {
@@ -16067,6 +16302,8 @@ class MultimodalTranslator:
                     },
                     "translated_addressees": dict(translated_addressees),
                     "translated_speakers": dict(translated_speakers),
+                    "episode_whisper_transcriptions": dict(episode_whisper_transcriptions),
+                    "history": list(history[-30:]),
                     "token_usage": {
                         "f1": dict(self.current_episode_tokens),
                         "f2": dict(self.verifier.current_episode_tokens) if self.verifier and hasattr(self.verifier, "current_episode_tokens") else None
@@ -16624,31 +16861,24 @@ class MultimodalTranslator:
                 sp.with_suffix(".json"),
             ])
 
-        found_checkpoint_path = None
-        restored_f1_tokens = None
-        restored_f2_tokens = None
-        for cand in candidate_checkpoints:
-            if cand and cand.exists() and cand.is_file():
-                try:
-                    with open(cand, "r", encoding="utf-8") as cp_file:
-                        saved_data = json.load(cp_file)
-                        if isinstance(saved_data, dict) and len(saved_data) > 0:
-                            if "translated_results" in saved_data:
-                                translated_results = {int(k): str(v) for k, v in saved_data["translated_results"].items() if str(k).isdigit()}
-                                translated_regions = {int(k): str(v) for k, v in saved_data.get("translated_regions", {}).items() if str(k).isdigit()}
-                                translated_typesetting = {int(k): v for k, v in saved_data.get("translated_typesetting", {}).items() if str(k).isdigit()}
-                                translated_addressees = {int(k): str(v) for k, v in saved_data.get("translated_addressees", {}).items() if str(k).isdigit()}
-                                translated_speakers = {int(k): str(v) for k, v in saved_data.get("translated_speakers", {}).items() if str(k).isdigit()}
-                                token_usage = saved_data.get("token_usage", {})
-                                restored_f1_tokens = token_usage.get("f1")
-                                restored_f2_tokens = token_usage.get("f2")
-                            else:
-                                translated_results = {int(k): str(v) for k, v in saved_data.items() if str(k).isdigit()}
-                            if translated_results:
-                                found_checkpoint_path = cand
-                                break
-                except Exception:
-                    logger.debug("Odczyt punktu kontrolnego zakończony wyjątkiem", exc_info=True)
+        source_fingerprint = _compute_checkpoint_source_fingerprint(raw_entries)
+        self._current_source_fingerprint = source_fingerprint
+
+        found_checkpoint_path, cp_restored = _load_validated_checkpoint(
+            candidate_checkpoints,
+            expected_fingerprint=source_fingerprint,
+            expected_total_lines=total_lines,
+        )
+        restored_f1_tokens = cp_restored.get("restored_f1_tokens")
+        restored_f2_tokens = cp_restored.get("restored_f2_tokens")
+        if found_checkpoint_path and cp_restored:
+            translated_results = cp_restored.get("translated_results", {})
+            translated_regions = cp_restored.get("translated_regions", {})
+            translated_typesetting = cp_restored.get("translated_typesetting", {})
+            translated_addressees = cp_restored.get("translated_addressees", {})
+            translated_speakers = cp_restored.get("translated_speakers", {})
+            episode_whisper_transcriptions = cp_restored.get("episode_whisper_transcriptions", {})
+            history = cp_restored.get("history", [])
 
         _restore_checkpoint_token_stats(
             restored_f1_tokens,
@@ -17916,6 +18146,10 @@ class MultimodalTranslator:
                 new_event = orig_event.copy()
                 if is_vector_flag:
                     setattr(new_event, "_vector_drawing_verbatim", (orig_event.text, orig_event.start, orig_event.end))
+                setattr(new_event, "_eqg_master_id", master_id)
+                setattr(new_event, "_eqg_orig_idx", orig_idx)
+                setattr(new_event, "_eqg_source_event", orig_event)
+                setattr(new_event, "audio_jp", "")
                 final_subs.events.append(new_event)
                 dropped_prev_clutter = False
                 continue
@@ -18059,6 +18293,19 @@ class MultimodalTranslator:
             if is_all_caps_sign_event:
                 setattr(new_event, "_all_caps_sign_preserve", True)
             new_event.source_en = getattr(orig_event, "plaintext", None) or orig_event.text
+            setattr(new_event, "_eqg_master_id", master_id)
+            setattr(new_event, "_eqg_orig_idx", orig_idx)
+            setattr(new_event, "_eqg_source_event", orig_event)
+            if is_sign_flag:
+                setattr(new_event, "audio_jp", "")
+            else:
+                setattr(
+                    new_event,
+                    "audio_jp",
+                    episode_whisper_transcriptions.get(master_id)
+                    or episode_whisper_transcriptions.get(orig_idx)
+                    or "",
+                )
             final_subs.events.append(new_event)
 
         # 7.0. Format simultaneous dialogues (Simultaneous Dialogue AVT)
@@ -18115,6 +18362,19 @@ class MultimodalTranslator:
 
         final_subs.events.sort(key=lambda ev: ev.start)
 
+        (
+            eqg_line_addressees,
+            eqg_line_speakers,
+            eqg_whisper_transcriptions,
+            eqg_source_subs,
+        ) = _build_post_sort_eqg_alignment(
+            final_events=final_subs.events,
+            translated_addressees=translated_addressees,
+            translated_speakers=translated_speakers,
+            episode_whisper_transcriptions=episode_whisper_transcriptions,
+            source_subs=subs,
+        )
+
         # 7.3. Global Episode Quality Gate & Human-Eye Common Sense Audit (0.00 PLN)
         eqg_diffs: List[Dict[str, Any]] = []
         try:
@@ -18141,10 +18401,10 @@ class MultimodalTranslator:
                     user_feedback_rules=all_user_rules,
                     character_registry=self.character_registry,
                     series_bible=getattr(self, "series_bible", None),
-                    line_addressees=translated_addressees,
-                    line_speakers=translated_speakers,
-                    source_subs=subs,
-                    whisper_transcriptions=episode_whisper_transcriptions,
+                    line_addressees=eqg_line_addressees,
+                    line_speakers=eqg_line_speakers,
+                    source_subs=eqg_source_subs,
+                    whisper_transcriptions=eqg_whisper_transcriptions,
                     enforce_line_split=True,
                     strict_positive_domain=True
                 )
@@ -18155,10 +18415,10 @@ class MultimodalTranslator:
                     user_feedback_rules=all_user_rules,
                     character_registry=self.character_registry,
                     series_bible=getattr(self, "series_bible", None),
-                    line_addressees=translated_addressees,
-                    line_speakers=translated_speakers,
-                    source_subs=subs,
-                    whisper_transcriptions=episode_whisper_transcriptions,
+                    line_addressees=eqg_line_addressees,
+                    line_speakers=eqg_line_speakers,
+                    source_subs=eqg_source_subs,
+                    whisper_transcriptions=eqg_whisper_transcriptions,
                     enforce_line_split=True
                 )
             # OBS-48 0-touch shield: restore original verbatim vector drawings before computing eqg_diffs

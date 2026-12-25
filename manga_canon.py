@@ -14,10 +14,34 @@ import os
 import re
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 logger = logging.getLogger("manga_canon")
+
+
+def _write_json_atomic(target_path: Path, payload: Any) -> None:
+    """Atomically writes JSON via a same-directory temp file and os.replace."""
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 # =========================================================================
 # 100% VERIFIED OFFICIAL POLISH MANGA CANON (PHYSICAL VOLUME ACCURACY)
@@ -251,15 +275,13 @@ ZWRÓĆ WYŁĄCZNIE CZYSTY KOD JSON BEZ ZBĘDNYCH KOMENTARZY.
                     "character_forms": data.get("character_forms", {})
                 }
                 out_path = self.custom_dir / f"{slug}.json"
-                with open(out_path, "w", encoding="utf-8") as f:
-                    json.dump(entry_data, f, ensure_ascii=False, indent=2)
+                _write_json_atomic(out_path, entry_data)
 
                 self.canon_db[slug] = entry_data
                 return entry_data
             else:
                 neg_cache.add(slug)
-                with open(neg_cache_path, "w", encoding="utf-8") as f:
-                    json.dump(list(neg_cache), f, ensure_ascii=False, indent=2)
+                _write_json_atomic(neg_cache_path, list(neg_cache))
                 return None
         except Exception:
             return None

@@ -19,6 +19,29 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 from typing import Dict, List, Any, Optional, Set, Tuple, Union, Literal, FrozenSet
+
+
+def _write_json_atomic(target_path: Path, payload: Any) -> None:
+    """Atomically writes JSON via a same-directory temp file and os.replace."""
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 from collections import Counter, defaultdict
 from pydantic import BaseModel, Field, ConfigDict
 from enum import Enum
@@ -11246,11 +11269,10 @@ class SeriesBible:
                                 clean_bs[ep_key] = bs_val
                         dump_data["batch_stats"] = clean_bs
 
-                with open(self.file_path, "w", encoding="utf-8") as f:
-                    json.dump(dump_data, f, ensure_ascii=False, indent=2)
+                _write_json_atomic(self.file_path, dump_data)
                 art_p = getattr(self, "artefakty_path", None)
                 if art_p and art_p.parent.exists():
-                    shutil.copy2(self.file_path, art_p)
+                    _write_json_atomic(art_p, dump_data)
             except Exception:
                 logger.warning("Kopia bazy wiedzy do artefaktów zakończona wyjątkiem", exc_info=True)
 

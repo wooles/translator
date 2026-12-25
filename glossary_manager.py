@@ -8,8 +8,32 @@ which are injected into prompts and strictly enforced in post-processing (100% d
 import os
 import re
 import json
+import threading
 from pathlib import Path
 from typing import Dict, List, Tuple, Any, Optional
+
+
+def _write_json_atomic(target_path: Path, payload: Any) -> None:
+    """Atomically writes JSON via a same-directory temp file and os.replace."""
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 from series_memory import DESCRIPTOR_STEM_GROUPS
 
@@ -50,10 +74,9 @@ class GlossaryManager:
             self.save()
 
     def save(self):
-        """Saves global glossary to disk."""
+        """Saves global glossary atomically to disk."""
         try:
-            with open(self.global_path, "w", encoding="utf-8") as f:
-                json.dump(self.global_terms, f, ensure_ascii=False, indent=2)
+            _write_json_atomic(self.global_path, self.global_terms)
         except Exception:
             pass
 
