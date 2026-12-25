@@ -394,6 +394,7 @@ def _guard_phase2_regressions(
                 verified_gender_conflict_flag=item.get("verified_gender_conflict_flag"),
                 has_intra_turn_2p_number_drift=item.get("has_intra_turn_2p_number_drift", False),
                 has_intra_turn_2p_gender_drift=item.get("has_intra_turn_2p_gender_drift", False),
+                has_sign_truncation=item.get("has_sign_truncation", False),
                 **kwargs
             )
             item_out = dict(item)
@@ -468,6 +469,23 @@ def _guard_phase2_regressions(
 
     # Normalize malformed ASS tags in refined text first
     refined_pl = normalize_ass_tags(refined_pl)
+
+    # Standard 16.0d: Never revert restored multi-line sign content when sign_truncation_guard triggered
+    _f2_reasons_st = [str(r) for r in (kwargs.get("f2_score_reasons") or [])]
+    if kwargs.get("has_sign_truncation", False) or any("sign_truncation" in r for r in _f2_reasons_st):
+        if refined_pl.count("{") != refined_pl.count("}") and f1_pl.count("{") == f1_pl.count("}"):
+            return f1_pl
+        if refined_pl.count(r"{\i0}") > refined_pl.count(r"{\i1}"):
+            return f1_pl
+        if "\\N" in str(f1_pl or "") or "\n" not in str(f1_pl or ""):
+            refined_pl = (
+                str(refined_pl or "")
+                .replace("\\r\\n", "\\N")
+                .replace("\\n", "\\N")
+                .replace("\r\n", "\\N")
+                .replace("\n", "\\N")
+            )
+        return refined_pl
 
     # Calque guard: eliminate 'być + imiesłów czynny -ący/-ąca/-ące'
     continuous_calque_re = re.compile(
@@ -864,6 +882,7 @@ def _guard_phase2_regressions(
                 "verified_1p_gender_mismatch",
                 "verified_2p_gender_mismatch",
                 "intra_turn_2p_gender_drift",
+                "sign_truncation",
                 "glossary",
                 "tv_drift",
                 "catchphrase",
@@ -1430,6 +1449,8 @@ class DialogueVerifier:
                 or item.get("has_intra_turn_2p_number_drift")
                 or item.get("intra_turn_2p_gender_drift")
                 or item.get("has_intra_turn_2p_gender_drift")
+                or item.get("sign_truncation")
+                or item.get("has_sign_truncation")
                 or any(
                     r.startswith((
                         "verified_1p_gender_mismatch:",
@@ -1438,6 +1459,7 @@ class DialogueVerifier:
                         "tv_register_drift:",
                         "intra_turn_2p_number_drift:",
                         "intra_turn_2p_gender_drift:",
+                        "sign_truncation:",
                     ))
                     for r in _f2_reasons_list
                 )
@@ -1779,6 +1801,7 @@ class DialogueVerifier:
                             verified_gender_conflict_flag=orig_it.get("verified_gender_conflict_flag"),
                             has_intra_turn_2p_number_drift=orig_it.get("has_intra_turn_2p_number_drift", False),
                             has_intra_turn_2p_gender_drift=orig_it.get("has_intra_turn_2p_gender_drift", False),
+                            has_sign_truncation=orig_it.get("has_sign_truncation", False),
                         )
                         if guarded != r.refined_pl:
                             r.refined_pl = guarded

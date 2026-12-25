@@ -169,7 +169,8 @@ def extract_audio_slice(
     video_path: str,
     start_ms: int,
     end_ms: int,
-    output_path: Optional[str] = None
+    output_path: Optional[str] = None,
+    filter_profile: str = "speech",
 ) -> str:
     """
     Extracts a short audio slice (16kHz mono WAV) for a given scene/dialogue batch.
@@ -207,8 +208,12 @@ def extract_audio_slice(
     ]
     if map_args:
         cmd.extend(map_args)
+    if filter_profile == "wide":
+        af_filter = "highpass=f=75,lowpass=f=3800"
+    else:
+        af_filter = "highpass=f=160,lowpass=f=3800"
     cmd.extend([
-        "-af", "highpass=f=160,lowpass=f=3800",
+        "-af", af_filter,
         "-ac", "1",
         "-ar", "16000",
         output_path

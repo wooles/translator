@@ -203,8 +203,15 @@ class AudioProsodyEngine:
                     chunks = [samples[i:i+window_size] for i in range(0, len(samples), window_size)]
                     chunk_energies = [np.sqrt(np.mean(c**2)) for c in chunks if len(c) == window_size]
                     if chunk_energies:
-                        energy_std = np.std(chunk_energies) / (rms + 1e-5)
-                        if energy_std > 0.90 and "krzyk" not in str(tags):
+                        mean_chunk_energy = float(np.mean(chunk_energies))
+                        energy_std = float(np.std(chunk_energies)) / (mean_chunk_energy + 1e-5)
+                        if (
+                            duration_s >= 1.2
+                            and len(chunk_energies) >= 12
+                            and energy_std > 1.15
+                            and dbfs > -32.0
+                            and "krzyk" not in str(tags)
+                        ):
                             tags.append("emocjonalne drżenie głosu / płacz")
                         elif energy_std < 0.28 and -28.0 <= dbfs <= -18.0:
                             tags.append("chłodny sarkazm / opanowany dystans")
@@ -274,6 +281,21 @@ class AudioProsodyEngine:
         "iya", "いや", "嫌", "イヤ"
     }
 
+    NEUTRAL_CALM_FILLERS = {
+        "はい", "うん", "ああ", "ええ", "そう", "そうか", "そうです", "なるほど",
+        "わかった", "了解", "よし", "いくぞ", "行くぞ",
+        "hai", "un", "aa", "ee", "sou", "souka", "sou desu", "hai, sou desu",
+        "wakatta", "yoshi", "ok", "yes", "yeah",
+    }
+
+    AFFECTIVE_BREAKDOWN_CUES = (
+        "泣", "助", "怖", "嫌", "やめ", "待って", "やだ", "いやだ",
+        "ごめん", "許して", "こわい", "たすけて", "うそ", "嘘", "いや",
+        "だめ", "ダメ", "痛い", "いたい", "苦しい", "ひどい",
+        "naki", "tasuke", "kowa", "yame", "matte", "gomen", "yurushite",
+        "uso", "dame", "itai",
+    )
+
     @classmethod
     def detect_emotional_breakdown(
         cls,
@@ -332,6 +354,17 @@ class AudioProsodyEngine:
                 if is_short_utterance or has_excl_or_ellipsis:
                     has_contextual_panic = True
                     break
+
+        if has_fonic_tremble and not has_hard_panic and not has_contextual_panic:
+            whisper_stripped = whisper_lower.strip()
+            if whisper_stripped:
+                calm_filler_norm = whisper_stripped.strip(" \t\r\n.。,、~ー-")
+                has_panic_punct = bool(re.search(r"(?:\.{2,}|…|‥|[!！])", whisper_stripped))
+                if not has_panic_punct and calm_filler_norm in cls.NEUTRAL_CALM_FILLERS:
+                    return None
+                has_affective_cue = any(cue in whisper_stripped for cue in cls.AFFECTIVE_BREAKDOWN_CUES)
+                if len(whisper_stripped) >= 6 and not has_panic_punct and not has_affective_cue:
+                    return None
 
         if has_fonic_tremble or has_hard_panic or has_contextual_panic:
             return (

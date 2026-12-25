@@ -1101,6 +1101,76 @@ def extract_typesetting_tags(raw_text: str) -> Tuple[str, str]:
 
     return "", sanitize_sub_text(raw_text)
 
+
+_SIGN_INLINE_STYLE_TAG_RE = re.compile(
+    r"\{[^}]*\\(?:[1-4]?c(?:&|(?=[\\}]))|[1-4]?a&|alpha&|fn|b[0-9]|i[01]|u[01]|s[01]|"
+    r"blur|be|shad|xshad|yshad|fs|fsc[xy]|fsp|bord|xbord|ybord|"
+    r"fr[xyz]?|fa[xy]|r(?=[\\}])|t\(|fad|fade|pos|move|org|an\d|clip|iclip|k[fo]?)[^}]*\}",
+    re.IGNORECASE,
+)
+
+
+def _clean_sign_inline_ass_for_llm(clean_text: str, is_sign: bool) -> str:
+    """
+    Standard 16.0d: Strips dense inline ASS color/font/style blocks from on-screen signs
+    sent to LLM prompts and F2/telemetry while keeping 100% of visible text and \\N breaks.
+    Leaves dialogues (is_sign=False), tag-free text, and vector drawings (\\p[1-9]) untouched.
+    """
+    if not is_sign or not clean_text or "{" not in clean_text:
+        return clean_text
+    if is_ass_vector_drawing(clean_text):
+        return clean_text
+    if not _SIGN_INLINE_STYLE_TAG_RE.search(clean_text):
+        return clean_text
+    stripped = re.sub(r"\{[^}]*\}", "", clean_text)
+    if re.search(r"\\[Nn]", stripped):
+        parts = re.split(r"\\[Nn]", stripped)
+        cleaned_parts = [re.sub(r"[ \t]+", " ", p).strip() for p in parts]
+        return r"\N".join(cleaned_parts)
+    return re.sub(r"[ \t]+", " ", stripped).strip()
+
+
+def _detect_sign_truncation_f2(item: Dict[str, Any]) -> Optional[Tuple[int, int, int]]:
+    """
+    Standard 16.0d: Deterministic sign truncation guard for Phase 2 selection.
+    Triggers when a multi-line non-vector, non-song, non-staff sign with >=25 alnum chars in EN
+    collapses to a single line in PL with <50% alphanumeric length compared to EN.
+    Returns (en_lines_count, en_alnum_len, pl_alnum_len) or None.
+    """
+    if not item or not item.get("is_sign") or item.get("is_song"):
+        return None
+    ev_obj = item.get("event")
+    raw_ev_text = str(getattr(ev_obj, "text", "") or "") if ev_obj is not None else ""
+    en_raw = str(item.get("en") or item.get("en_text") or "")
+    pl_raw = str(item.get("pl") or item.get("polish_text") or "")
+    if not en_raw or not pl_raw:
+        return None
+    if is_ass_vector_drawing(raw_ev_text) or is_ass_vector_drawing(en_raw) or is_ass_vector_drawing(pl_raw):
+        return None
+    ev_role = str(item.get("event_role") or getattr(ev_obj, "event_role", "") or "").upper()
+    if ev_role == "STAFF_METADATA":
+        return None
+    style_low = str(item.get("style") or getattr(ev_obj, "style", "") or "").lower()
+    vtype_low = str(item.get("visual_type") or "").lower()
+    if any(k in style_low for k in ("staff", "credit", "cast")) or "staff_metadata" in vtype_low:
+        return None
+
+    en_no_tags = re.sub(r"\{[^}]*\}", "", en_raw)
+    pl_no_tags = re.sub(r"\{[^}]*\}", "", pl_raw)
+
+    en_lines = [seg.strip() for seg in re.split(r"\\[Nn]|\r?\n", en_no_tags) if seg.strip()]
+    pl_lines = [seg.strip() for seg in re.split(r"\\[Nn]|\r?\n", pl_no_tags) if seg.strip()]
+    if len(en_lines) < 2 or len(pl_lines) != 1:
+        return None
+    if not any(re.search(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]", seg) for seg in en_lines):
+        return None
+
+    en_alnum = sum(len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", seg)) for seg in en_lines)
+    pl_alnum = sum(len(re.findall(r"[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż]", seg)) for seg in pl_lines)
+    if en_alnum >= 25 and pl_alnum < 0.50 * en_alnum:
+        return len(en_lines), en_alnum, pl_alnum
+    return None
+
 def sanitize_ts_prefix_for_translation(ts_prefix: str, preserve_clip: bool = False) -> str:
     """
     Sanitizes ASS typesetting tag prefixes before reattaching to translated Polish text:
@@ -11645,6 +11715,8 @@ class MultimodalTranslator:
                     clean_display_text = re.sub(pattern, clean_ent, clean_display_text)
 
             if vtype["is_sign"]:
+                clean_sign_llm = _clean_sign_inline_ass_for_llm(clean_text, True)
+                clean_display_text = _clean_sign_inline_ass_for_llm(clean_display_text, True)
                 # Kondensacja krótkich plansz z punktorem (Standard 9.5, 2C.2)
                 if (event.end - event.start) <= 2500 and ("•" in clean_display_text or "●" in clean_display_text) and len(clean_display_text) > 120:
                     clean_display_text = clean_display_text.split(r"\N")[0].split("\n")[0].strip()
@@ -11655,7 +11727,7 @@ class MultimodalTranslator:
                 active_gloss = getattr(self, "combined_glossary", {})
                 if active_gloss:
                     for term_en, term_pl in active_gloss.items():
-                        if term_en and len(term_en) >= 3 and re.search(rf"(?<!\w){re.escape(term_en)}(?!\w)", clean_text, re.IGNORECASE):
+                        if term_en and len(term_en) >= 3 and re.search(rf"(?<!\w){re.escape(term_en)}(?!\w)", clean_sign_llm, re.IGNORECASE):
                             lines.append(f"  📖 SŁOWNIK KANONICZNY: '{term_en}' => '{term_pl}'")
                 lines.append(f"  Kontekst wizualny: napis lub plansza na ekranie (samodzielny tytuł, szyld, tablica).")
                 lines.append(f"  Przekład jako samodzielny tytuł lub napis w kadrze.")
@@ -13214,11 +13286,19 @@ class MultimodalTranslator:
                     batch_start = min(int(item[1].start) for item in untranslated_in_batch)
                     batch_end = max(int(item[1].end) for item in untranslated_in_batch)
                     if 0 < (batch_end - batch_start) <= 600000:
-                        temp_audio_file = extract_audio_slice(
-                            video_path=video_path,
-                            start_ms=batch_start,
-                            end_ms=batch_end
-                        )
+                        try:
+                            temp_audio_file = extract_audio_slice(
+                                video_path=video_path,
+                                start_ms=batch_start,
+                                end_ms=batch_end,
+                                filter_profile="wide",
+                            )
+                        except TypeError:
+                            temp_audio_file = extract_audio_slice(
+                                video_path=video_path,
+                                start_ms=batch_start,
+                                end_ms=batch_end,
+                            )
                         actual_wav_start_ms = max(0, int(batch_start) - 200)
                         events_tuples = _events_tuples_pre
                     
@@ -13468,7 +13548,7 @@ class MultimodalTranslator:
                 batch_items_for_rules.append({
                     "id": b_id,
                     "orig_idx": orig_idx,
-                    "en": clean_txt,
+                    "en": _clean_sign_inline_ass_for_llm(clean_txt, bool(vtype_info["is_sign"])),
                     "audio_jp": audio_jp_val,
                     "style": style_str,
                     "is_thought": is_th,
@@ -13657,8 +13737,9 @@ class MultimodalTranslator:
             speaker_gender = None
             notes = ""
             vtype = detect_event_visual_type(event, ts_prefix, style_report=getattr(self, "style_report", None))
-            cps, is_fast = calculate_cps(clean_en, event.start, event.end)
-            clean_en_len_sign = len(re.sub(r"\s+", " ", str(clean_en or "")).strip())
+            clean_en_for_llm = _clean_sign_inline_ass_for_llm(clean_en, bool(vtype.get("is_sign")))
+            cps, is_fast = calculate_cps(clean_en_for_llm, event.start, event.end)
+            clean_en_len_sign = len(re.sub(r"\s+", " ", str(clean_en_for_llm or "")).strip())
             if vtype.get("is_sign") and clean_en_len_sign >= 50:
                 cps_warn = ""
                 condensation_dir = ""
@@ -13705,7 +13786,7 @@ class MultimodalTranslator:
                         # Hotfix 11.1.6 (Zadanie 1.1): Strażnik zablokowanej terminologii po Fazie 1
                         if batch_glossary_items:
                             pl_candidate = enforce_locked_glossary_terms(
-                                en_text=clean_en,
+                                en_text=clean_en_for_llm,
                                 candidate_pl=pl_candidate,
                                 glossary_entries=batch_glossary_items,
                                 phase1_pl=None
@@ -13746,7 +13827,7 @@ class MultimodalTranslator:
 
             is_missing_tr = False
             if not pl_candidate:
-                pl_candidate = clean_en
+                pl_candidate = clean_en_for_llm
                 is_missing_tr = True
                 notes = f"{notes} [TELEMETRIA: luka_faza_1: kwestia pominięta w szkicu, wymagany przekład z EN i audio JP]".strip()
 
@@ -14624,7 +14705,7 @@ class MultimodalTranslator:
                 "pl_cps": pl_cps_f2,
                 "start_ms": event.start,
                 "end_ms": event.end,
-                "en": clean_en,
+                "en": clean_en_for_llm,
                 "pl": pl_candidate,
                 "prev_line_f1": prev_line_f1,
                 "prev_line_en": prev_line_en,
@@ -15086,6 +15167,24 @@ class MultimodalTranslator:
                 if note_tvh not in existing_notes_tvh:
                     item["notes"] = f"{existing_notes_tvh} {note_tvh}".strip()
 
+        # Standard 16.0d: Mandatory F2 escalation for truncated multi-line on-screen signs
+        has_sign_truncation = False
+        sign_trunc_info = _detect_sign_truncation_f2(item)
+        if sign_trunc_info is not None:
+            en_l_cnt, en_al_cnt, pl_al_cnt = sign_trunc_info
+            has_sign_truncation = True
+            item["has_sign_truncation"] = True
+            score += 180
+            critical_cot = True
+            reasons.append("sign_truncation:+180")
+            existing_notes_st = str(item.get("notes") or "").strip()
+            note_st = (
+                f"[Korekta uciętej planszy (SIGN_TRUNCATION): oryginał EN ma {en_l_cnt} wiersze ({en_al_cnt} zn.), "
+                f"a przekład PL zachował tylko 1 wiersz ({pl_al_cnt} zn.) — przywróć pełną treść wszystkich wierszy planszy!]"
+            )
+            if "[Korekta uciętej planszy (SIGN_TRUNCATION):" not in existing_notes_st:
+                item["notes"] = f"{existing_notes_st} {note_st}".strip() if existing_notes_st else note_st
+
         # D-2 (12.0.0): Suppress trivial <=3-word replies when free of critical/editorial alerts
         is_trivial_short = (
             word_cnt <= 3
@@ -15109,6 +15208,7 @@ class MultimodalTranslator:
             and not has_1p_3p_person_mismatch
             and not has_virile_noun_verb_mismatch
             and not has_intra_clause_tv_hybrid
+            and not has_sign_truncation
         )
         if is_trivial_short:
             new_score = max(0, score - 25)
@@ -15487,11 +15587,11 @@ class MultimodalTranslator:
                             sc_out += hard_bonus - 250
                             r_list[r_i] = f"{tag_pfx}+{hard_bonus}"
                         break
-            for tag_pfx, base_w in (("virile_noun_verb_mismatch:", 200), ("intra_clause_tv_hybrid:", 160)):
+            for tag_pfx, base_w in (("virile_noun_verb_mismatch:", 200), ("intra_clause_tv_hybrid:", 160), ("sign_truncation:", 180)):
                 for r_i, r_val in enumerate(r_list):
                     if r_val.startswith(tag_pfx):
                         l1_escalated_positions.add(pos_i)
-                        if base_w >= 200:
+                        if base_w >= 180:
                             hard_l1_gender_positions.add(pos_i)
                         adj_w = max(base_w, int(p90_weight))
                         if adj_w > base_w:
@@ -15783,6 +15883,8 @@ class MultimodalTranslator:
                 it_copy["has_en_1p_pl_3p_person_mismatch"] = True
             if any(r.startswith("tv_register_drift:") for r in row_reasons_sel):
                 it_copy["has_tv_register_drift"] = True
+            if any(r.startswith("sign_truncation:") for r in row_reasons_sel):
+                it_copy["has_sign_truncation"] = True
             if pos_sel in intra_turn_drift_map or any(r.startswith("intra_turn_2p_number_drift:") for r in row_reasons_sel):
                 it_copy["has_intra_turn_2p_number_drift"] = True
                 hint_drift = (
@@ -15851,6 +15953,8 @@ class MultimodalTranslator:
                 orig_by_id[sel_id]["f2_effective_notes"] = str(sel_copy.get("notes") or "")
                 if sel_copy.get("verified_gender_conflict_flag"):
                     orig_by_id[sel_id]["verified_gender_conflict_flag"] = dict(sel_copy["verified_gender_conflict_flag"])
+                if sel_copy.get("has_sign_truncation"):
+                    orig_by_id[sel_id]["has_sign_truncation"] = True
         return selected_copies
 
     def _enter_f2_retry_observer(self, b_idx: int) -> Tuple[Any, Any]:

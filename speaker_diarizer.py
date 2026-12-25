@@ -56,10 +56,18 @@ class SpeakerVoiceClassifier:
                 print(f"  [Ostrzeżenie SpeakerVoiceClassifier]: Brak zależności audio ({exc}).")
             return None
 
+        dur_s = len(centered) / float(sample_rate)
+        if dur_s < 1.2:
+            eff_min_frames = 12
+        elif dur_s < 2.2:
+            eff_min_frames = 16
+        else:
+            eff_min_frames = 20
+
         return EpistemicAudioTriangulator.estimate_f0_pyin(
             centered,
             sample_rate=sample_rate,
-            min_voiced_frames=25,
+            min_voiced_frames=eff_min_frames,
         )
 
     @classmethod

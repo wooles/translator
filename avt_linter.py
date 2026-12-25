@@ -6786,7 +6786,17 @@ class EpisodeQualityGate:
             parts = re.split(r"\\[Nn]", res)
             if len(parts) == 3:
                 p0, p1, p2 = parts[0].strip(), parts[1].strip(), parts[2].strip()
-                if p0.endswith(":") or is_sign:
+                p0_clean = re.sub(r"\{[^}]*\}", "", p0).strip()
+                p1_clean = re.sub(r"\{[^}]*\}", "", p1).strip()
+                is_ep_header = bool(
+                    re.match(
+                        r"^(?:odcinek|epizod|episode|rozdział|chapter|akt|act|część|part)\s+(?:\d+|[ivxlcdm]+)\b",
+                        p0_clean,
+                        re.IGNORECASE,
+                    )
+                )
+                merged_too_long = (len(p0_clean) + 1 + len(p1_clean)) > 38
+                if (p0.endswith(":") or is_sign) and not is_ep_header and not merged_too_long:
                     res = f"{p0} {p1}\\N{p2}"
 
         return res
