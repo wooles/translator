@@ -2049,7 +2049,8 @@ class EpistemicAudioTriangulator:
         sr: Optional[int] = None,
         min_voiced_frames: int = 25,
         max_utterances: int = 8,
-        max_total_sec: float = 10.0
+        max_total_sec: float = 10.0,
+        allow_bgm_fallback: bool = False,
     ) -> Optional[float]:
         """
         Oblicza medianę F0 z ramek voiced librosa.pyin (Voiced-Frame Pooling).
@@ -2058,6 +2059,9 @@ class EpistemicAudioTriangulator:
         - Pomiar jest ważny, gdy zebrano łącznie MINIMUM 25 ramek dźwięcznych.
         - Filtracja intonacji IQR: odrzuca próbki wykazujące jednocześnie wysoką dyspersję względną
           i bezwzględną: IQR(F0) / median(F0) > 0.35 ORAZ std(F0) > 50 Hz.
+        - Opcjonalny fallback dla mowy na tle BGM (allow_bgm_fallback=True): gdy przebieg 0.60 nie zbierze
+          wystarczającej liczby ramek, akceptuje ramki voiced_prob >= 0.20 wyłącznie przy stabilnym konturze
+          (len >= min_voiced_frames, max(prob) >= 0.30, IQR/median <= 0.25, std <= 28.0 Hz).
         """
         if sr is not None:
             sample_rate = sr
@@ -2080,6 +2084,8 @@ class EpistemicAudioTriangulator:
         try:
             import librosa
             all_valid_f0 = []
+            bgm_valid_f0 = []
+            bgm_valid_probs = []
             total_samples = 0
             max_total_samples = int(sample_rate * max_total_sec)
 
@@ -2118,7 +2124,8 @@ class EpistemicAudioTriangulator:
                 if f0_arr is None or voiced_flag is None:
                     continue
 
-                mask = (voiced_flag == True) & ~np.isnan(f0_arr)  # Standard 9.0 Invariant
+                base_mask = (voiced_flag == True) & ~np.isnan(f0_arr)  # Standard 9.0 Invariant
+                mask = base_mask
                 if voiced_prob is not None:
                     mask = mask & (voiced_prob >= 0.60)
 
@@ -2126,24 +2133,85 @@ class EpistemicAudioTriangulator:
                 if len(valid_frames) > 0:
                     all_valid_f0.extend(valid_frames.tolist())
 
-            if len(all_valid_f0) < min_voiced_frames:
-                logger.debug(f"Niewystarczająca liczba ramek dźwięcznych: {len(all_valid_f0)} < {min_voiced_frames}")
-                return None
+                if allow_bgm_fallback:
+                    if voiced_prob is not None:
+                        bgm_mask = base_mask & (voiced_prob >= 0.20)
+                        bgm_frames = f0_arr[bgm_mask]
+                        bgm_probs = voiced_prob[bgm_mask]
+                        if len(bgm_frames) > 0:
+                            bgm_valid_f0.extend(bgm_frames.tolist())
+                            bgm_valid_probs.extend(bgm_probs.tolist())
+                    else:
+                        bgm_frames = f0_arr[base_mask]
+                        if len(bgm_frames) > 0:
+                            bgm_valid_f0.extend(bgm_frames.tolist())
+                            bgm_valid_probs.extend([1.0] * len(bgm_frames))
 
-            valid_f0_np = np.array(all_valid_f0, dtype=np.float32)  # Standard 9.0 Invariant
-            med_f0 = float(np.median(valid_f0_np))  # Standard 9.0 Invariant
-            std_f0 = float(np.std(valid_f0_np))  # Standard 9.0 Invariant
-            q75, q25 = np.percentile(valid_f0_np, [75, 25])  # Standard 9.0 Invariant
-            iqr_f0 = float(q75 - q25)
+            if len(all_valid_f0) >= min_voiced_frames:
+                valid_f0_np = np.array(all_valid_f0, dtype=np.float32)  # Standard 9.0 Invariant
+                med_f0 = float(np.median(valid_f0_np))  # Standard 9.0 Invariant
+                std_f0 = float(np.std(valid_f0_np))  # Standard 9.0 Invariant
+                q75, q25 = np.percentile(valid_f0_np, [75, 25])  # Standard 9.0 Invariant
+                iqr_f0 = float(q75 - q25)
 
-            dispersion_rel = iqr_f0 / max(med_f0, 1e-5)
-            if dispersion_rel > 0.35 and std_f0 > 50.0:
+                dispersion_rel = iqr_f0 / max(med_f0, 1e-5)
+                if not (dispersion_rel > 0.35 and std_f0 > 50.0):
+                    return med_f0
                 logger.debug(
                     f"Dyskwalifikacja próbki: IQR/median = {dispersion_rel:.2f} > 0.35 oraz std = {std_f0:.1f} Hz > 50.0 Hz"
                 )
-                return None
+            else:
+                logger.debug(f"Niewystarczająca liczba ramek dźwięcznych: {len(all_valid_f0)} < {min_voiced_frames}")
 
-            return med_f0
+            if allow_bgm_fallback and len(bgm_valid_f0) >= min_voiced_frames and bgm_valid_probs:
+                if max(bgm_valid_probs) >= 0.30:
+                    bgm_f0_np = np.array(bgm_valid_f0, dtype=np.float32)
+                    bgm_med = float(np.median(bgm_f0_np))
+                    bgm_std = float(np.std(bgm_f0_np))
+                    bgm_q75, bgm_q25 = np.percentile(bgm_f0_np, [75, 25])
+                    bgm_iqr = float(bgm_q75 - bgm_q25)
+                    bgm_disp_rel = bgm_iqr / max(bgm_med, 1e-5)
+                    if bgm_disp_rel <= 0.25 and bgm_std <= 28.0:
+                        # Subharmonic BGM-bass lock guard for low-confidence fallback (F0 <= 135 Hz):
+                        # reject when 3*f0 (or 2*f0) strongly dominates while intermediate harmonic is absent
+                        # (e.g. high female voice + low BGM bass creating a spurious f_voice/3 lock).
+                        is_subharmonic_artifact = False
+                        if bgm_med <= 135.0 and utterances:
+                            try:
+                                spec_y = np.concatenate([
+                                    np.asarray(u, dtype=np.float32) for u in utterances
+                                ])[:max_total_samples]
+                                if len(spec_y) >= 512:
+                                    spec_y = spec_y - float(np.mean(spec_y))
+                                    win = np.hanning(len(spec_y))
+                                    power = np.abs(np.fft.rfft(spec_y * win)) ** 2
+                                    freqs = np.fft.rfftfreq(len(spec_y), 1.0 / float(sample_rate))
+
+                                    def _band_power(fc: float) -> float:
+                                        tol = max(6.0, 0.08 * fc)
+                                        m_b = (freqs >= (fc - tol)) & (freqs <= (fc + tol))
+                                        return float(np.sum(power[m_b])) if np.any(m_b) else 0.0
+
+                                    e1 = _band_power(bgm_med)
+                                    e2 = _band_power(2.0 * bgm_med)
+                                    e3 = _band_power(3.0 * bgm_med)
+                                    if e3 > 2.5 * max(e1, 1e-12) and e2 < 0.05 * e3:
+                                        is_subharmonic_artifact = True
+                                    elif e2 > 2.5 * max(e1, 1e-12) and e3 < 0.05 * e2:
+                                        is_subharmonic_artifact = True
+                            except Exception:
+                                is_subharmonic_artifact = False
+                        if not is_subharmonic_artifact:
+                            return bgm_med
+                        logger.debug(
+                            f"Dyskwalifikacja fallback BGM: wykryto artefakt subharmoniczny przy {bgm_med:.1f} Hz"
+                        )
+                    else:
+                        logger.debug(
+                            f"Dyskwalifikacja fallback BGM: IQR/median = {bgm_disp_rel:.2f}, std = {bgm_std:.1f} Hz"
+                        )
+
+            return None
         except Exception as e:
             logger.debug(f"Wyjątek librosa.pyin: {e}")
             return None

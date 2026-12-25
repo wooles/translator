@@ -316,10 +316,10 @@ def test_16_0d_speaker_diarizer_adaptive_min_frames_thresholds(monkeypatch):
     from profiler import EpistemicAudioTriangulator
     from speaker_diarizer import SpeakerVoiceClassifier
 
-    seen_min_frames: List[int] = []
+    seen_calls: List[tuple] = []
 
-    def _spy_pyin(cls, clip, sample_rate=16000, sr=None, min_voiced_frames=25, **kwargs):
-        seen_min_frames.append(min_voiced_frames)
+    def _spy_pyin(cls, clip, sample_rate=16000, sr=None, min_voiced_frames=25, allow_bgm_fallback=False, **kwargs):
+        seen_calls.append((min_voiced_frames, allow_bgm_fallback))
         return 120.0
 
     monkeypatch.setattr(EpistemicAudioTriangulator, "estimate_f0_pyin", classmethod(_spy_pyin))
@@ -328,9 +328,9 @@ def test_16_0d_speaker_diarizer_adaptive_min_frames_thresholds(monkeypatch):
     for dur_s, expected_min in ((0.8, 12), (1.6, 16), (2.8, 20)):
         t = np.linspace(0, dur_s, int(sr * dur_s), endpoint=False)
         sig = (np.sin(2 * np.pi * 120.0 * t) * 10000.0).astype(np.float32)
-        seen_min_frames.clear()
+        seen_calls.clear()
         assert SpeakerVoiceClassifier.estimate_pitch_f0(sig, sample_rate=sr) == 120.0
-        assert seen_min_frames == [expected_min], f"dur={dur_s}s expected {expected_min}, got {seen_min_frames}"
+        assert seen_calls == [(expected_min, True)], f"dur={dur_s}s expected {(expected_min, True)}, got {seen_calls}"
 
 
 # ==============================================================================
@@ -455,4 +455,130 @@ def test_16_0d_verifier_list_wrapper_and_translator_wide_filter_wiring():
     # translator.py invokes extract_audio_slice with filter_profile="wide" and TypeError fallback
     src_tr = inspect.getsource(tr_mod.MultimodalTranslator)
     assert 'filter_profile="wide"' in src_tr
+
+
+# ==============================================================================
+# SECTION 5 (Standard 16.0d-1): Single-pass BGM F0 fallback & contour gates
+# ==============================================================================
+@pytest.mark.unit
+def test_16_0d1_bgm_fallback_recovers_male_125hz_over_bgm_and_preserves_safety():
+    import librosa
+    from profiler import EpistemicAudioTriangulator
+    from speaker_diarizer import SpeakerVoiceClassifier
+
+    sr = 16000
+    t = np.linspace(0, 1.5, int(sr * 1.5), endpoint=False)
+    rng = np.random.default_rng(16041)
+
+    # Synthetic 125 Hz male voice with harmonic + moderate BGM/noise where voiced_prob falls in [0.25, 0.50]
+    voice_125_bgm = (
+        np.sin(2 * np.pi * 125.0 * t) * 10000.0
+        + np.sin(2 * np.pi * 250.0 * t) * 4000.0
+        + np.sin(2 * np.pi * 500.0 * t) * 2000.0
+        + rng.normal(0.0, 1500.0, len(t))
+    ).astype(np.float32)
+
+    # Sanity-check real librosa.pyin falls into the target BGM regime (0 frames >= 0.60, voiced_prob in 0.25-0.55)
+    y_norm = voice_125_bgm / float(np.max(np.abs(voice_125_bgm)))
+    f0_raw, vf_raw, vp_raw = librosa.pyin(y_norm, fmin=60, fmax=400, sr=sr, frame_length=1024)
+    m60 = (vf_raw == True) & ~np.isnan(f0_raw) & (vp_raw >= 0.60)
+    m20 = (vf_raw == True) & ~np.isnan(f0_raw) & (vp_raw >= 0.20)
+    assert int(m60.sum()) < 16
+    assert int(m20.sum()) >= 16
+    assert 0.25 <= float(np.median(vp_raw[m20])) <= 0.55
+
+    # Default allow_bgm_fallback=False keeps strict 0.60 gate -> returns None
+    assert (
+        EpistemicAudioTriangulator.estimate_f0_pyin(
+            voice_125_bgm,
+            sample_rate=sr,
+            min_voiced_frames=16,
+            allow_bgm_fallback=False,
+        )
+        is None
+    )
+
+    # SpeakerVoiceClassifier passes allow_bgm_fallback=True -> recovers 115..135 Hz
+    f0_bgm_male = SpeakerVoiceClassifier.estimate_pitch_f0(voice_125_bgm, sample_rate=sr)
+    assert f0_bgm_male is not None and 115.0 <= f0_bgm_male <= 135.0, (
+        f"Expected 125 Hz male voice over BGM in [115, 135], got {f0_bgm_male}"
+    )
+
+    # Safety guards: white noise, chirp (80-380 Hz), and 240 Hz + 85 Hz BGM must NEVER yield false male F0 <= 135 Hz
+    t1 = np.linspace(0, 1.0, sr, endpoint=False)
+    rng_s = np.random.default_rng(1225)
+
+    white_noise = rng_s.normal(0.0, 5000.0, sr).astype(np.float32)
+    assert SpeakerVoiceClassifier.estimate_pitch_f0(white_noise, sample_rate=sr) is None
+
+    chirp = (
+        np.sin(2 * np.pi * (80.0 + 300.0 * t1) * t1) * 8000.0
+        + rng_s.normal(0.0, 3000.0, sr)
+    ).astype(np.float32)
+    f0_chirp = SpeakerVoiceClassifier.estimate_pitch_f0(chirp, sample_rate=sr)
+    assert f0_chirp is None or f0_chirp > 135.0
+
+    bgm_240_85 = (
+        np.sin(2 * np.pi * 240.0 * t1) * 12000.0
+        + np.sin(2 * np.pi * 85.0 * t1) * 6000.0
+        + rng_s.normal(0.0, 1500.0, sr)
+    ).astype(np.float32)
+    f0_bgm_240_85 = SpeakerVoiceClassifier.estimate_pitch_f0(bgm_240_85, sample_rate=sr)
+    assert f0_bgm_240_85 is None or f0_bgm_240_85 > 135.0, (
+        f"False low F0 on 240 Hz + 85 Hz BGM: {f0_bgm_240_85}"
+    )
+
+
+@pytest.mark.unit
+def test_16_0d1_bgm_fallback_single_pass_and_four_stability_gates(monkeypatch):
+    import librosa
+    from profiler import EpistemicAudioTriangulator
+
+    sr = 16000
+    t = np.linspace(0, 1.0, sr, endpoint=False)
+    clip_125 = (np.sin(2 * np.pi * 125.0 * t) * 10000.0).astype(np.float32)
+    pyin_calls = [0]
+
+    def _run_with_mock(f0_vals, prob_vals, allow_fallback=True, min_frames=16):
+        pyin_calls[0] = 0
+        vf = np.ones(len(f0_vals), dtype=bool)
+        f0 = np.array(f0_vals, dtype=np.float32)
+        vp = np.array(prob_vals, dtype=np.float32)
+
+        def _fake_pyin(*args, **kwargs):
+            pyin_calls[0] += 1
+            return f0, vf, vp
+
+        monkeypatch.setattr(librosa, "pyin", _fake_pyin)
+        res = EpistemicAudioTriangulator.estimate_f0_pyin(
+            clip_125,
+            sample_rate=sr,
+            min_voiced_frames=min_frames,
+            allow_bgm_fallback=allow_fallback,
+        )
+        assert pyin_calls[0] == 1, f"librosa.pyin must run exactly once, ran {pyin_calls[0]} times"
+        return res
+
+    # Valid BGM fallback: 20 frames around 125 Hz, prob 0.25..0.40, tight std & IQR -> ACCEPTED (single pass)
+    stable_f0 = [122.0 + (i % 6) for i in range(20)]
+    stable_vp = [0.25] * 15 + [0.40] * 5
+    res_ok = _run_with_mock(stable_f0, stable_vp, allow_fallback=True, min_frames=16)
+    assert res_ok is not None and 120.0 <= res_ok <= 130.0
+
+    # Same frames with allow_bgm_fallback=False -> REJECTED (preserves 0.60 threshold)
+    assert _run_with_mock(stable_f0, stable_vp, allow_fallback=False, min_frames=16) is None
+
+    # Gate 1 fail: fewer than min_voiced_frames
+    assert _run_with_mock(stable_f0[:12], stable_vp[:12], allow_fallback=True, min_frames=16) is None
+
+    # Gate 2 fail: max(voiced_prob) < 0.30
+    assert _run_with_mock(stable_f0, [0.25] * 20, allow_fallback=True, min_frames=16) is None
+
+    # Gate 3 fail: iqr / median > 0.25 (e.g. half at 90 Hz, half at 130 Hz -> med=110, iqr=40, iqr/med=0.36 > 0.25)
+    wide_iqr_f0 = [90.0] * 10 + [130.0] * 10
+    assert _run_with_mock(wide_iqr_f0, stable_vp, allow_fallback=True, min_frames=16) is None
+
+    # Gate 4 fail: std > 28.0 Hz (even if IQR is small: 16 frames at 125 Hz + 4 spikes at 290 Hz -> std ~ 66 Hz > 28)
+    high_std_f0 = [125.0] * 16 + [290.0] * 4
+    assert _run_with_mock(high_std_f0, stable_vp, allow_fallback=True, min_frames=16) is None
 

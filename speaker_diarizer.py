@@ -68,6 +68,7 @@ class SpeakerVoiceClassifier:
             centered,
             sample_rate=sample_rate,
             min_voiced_frames=eff_min_frames,
+            allow_bgm_fallback=True,
         )
 
     @classmethod
