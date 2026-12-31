@@ -2890,6 +2890,8 @@ def evaluate_episode_e1(
     degradation_warnings: List[Dict[str, Any]] = []
     acoustics_whisper_non_empty_count: int = 0
     batch_scene_diag: Dict[Any, str] = {}
+    cs_covered_orig_ids: set = set()
+    cs_covered_batch_locals: set = set()
     profiler_glossary_entries: List[Tuple[str, str]] = []
     profiler_domain_expertise: str = ""
     profiler_danger_lines: List[str] = []
@@ -2944,6 +2946,22 @@ def evaluate_episode_e1(
                     if sd_txt:
                         bid_p1 = payload.get("batch_id", rec.get("batch_id"))
                         batch_scene_diag[bid_p1] = sd_txt
+                _bid_cs = payload.get("batch_id", rec.get("batch_id"))
+                _csm_p1 = payload.get("contact_sheet_manifest")
+                if isinstance(_csm_p1, list):
+                    for _tile_p1 in _csm_p1:
+                        if not isinstance(_tile_p1, dict):
+                            continue
+                        if _tile_p1.get("orig_idx") is not None:
+                            try:
+                                cs_covered_orig_ids.add(int(_tile_p1["orig_idx"]))
+                            except (TypeError, ValueError):
+                                pass
+                        if _bid_cs is not None and _tile_p1.get("local_id") is not None:
+                            try:
+                                cs_covered_batch_locals.add((_bid_cs, int(_tile_p1["local_id"])))
+                            except (TypeError, ValueError):
+                                pass
             else:
                 f2_total_batches += 1
                 if tier_val == "flex":
@@ -5314,10 +5332,32 @@ def evaluate_episode_e1(
                                             _opp_has_we = True
                                             break
                                 _has_diag_group = bool(_diag_txt_sg and _SCENE_DIAG_GROUP_CUE_RE.search(_diag_txt_sg))
+                                _actor_is_collective_generic = bool(actor and is_generic_actor_or_category(actor))
+                                _line_covered_by_cs = False
+                                if le_entry:
+                                    _le_oid_cs = le_entry.get("line_id")
+                                    _le_loc_cs = le_entry.get("local_id")
+                                    if _le_oid_cs is not None:
+                                        try:
+                                            if int(_le_oid_cs) in cs_covered_orig_ids:
+                                                _line_covered_by_cs = True
+                                        except (TypeError, ValueError):
+                                            pass
+                                    if not _line_covered_by_cs and _bid_sg is not None and _le_loc_cs is not None:
+                                        try:
+                                            if (_bid_sg, int(_le_loc_cs)) in cs_covered_batch_locals:
+                                                _line_covered_by_cs = True
+                                        except (TypeError, ValueError):
+                                            pass
                                 _group_signal_src = ""
                                 if _opp_has_we:
                                     _group_signal_src = "local_we_reply"
-                                elif _prev_is_ordinal and _has_diag_group:
+                                elif (
+                                    _prev_is_ordinal
+                                    and _has_diag_group
+                                    and not _actor_is_collective_generic
+                                    and not _line_covered_by_cs
+                                ):
                                     _group_signal_src = "ordinal_speaker+scene_diagnosis"
                                 if _group_signal_src:
                                     amber_flags.append(

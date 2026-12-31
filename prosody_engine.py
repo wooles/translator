@@ -258,8 +258,8 @@ class AudioProsodyEngine:
                         if (
                             duration_s >= 1.2
                             and len(chunk_energies) >= 12
-                            and energy_std > 1.15
-                            and dbfs > -32.0
+                            and energy_std > 1.45
+                            and dbfs > -26.0
                             and "krzyk" not in str(tags)
                         ):
                             tags.append("emocjonalne drżenie głosu / płacz")
@@ -346,6 +346,11 @@ class AudioProsodyEngine:
         "uso", "dame", "itai",
     )
 
+    _SHORT_GASP_PANIC_TOKENS = {"うっ", "ひっ"}
+    _SHORT_GASP_PANIC_RE = re.compile(
+        r"(?:^|[\s、。,.!?！？…「『\(])(?:うっ|ひっ)(?=$|[\s、。,.!?！？…\-ー」』\)])"
+    )
+
     @classmethod
     def detect_emotional_breakdown(
         cls,
@@ -364,8 +369,11 @@ class AudioProsodyEngine:
         has_fonic_tremble = "płacz" in prosody_lower or "drżenie głosu" in prosody_lower or (energy_std is not None and energy_std > 1.15)
 
         # 1. HARD_PANIC_TOKENS: semantically unambiguous panic triggers
-        has_hard_panic = any(k in whisper_lower for k in cls.HARD_PANIC_TOKENS) or any(
-            whisper_lower.startswith(w) for w in ["h-hi", "h-h-", "u-wa", "a-a-", "k-kya"]
+        # Standard 16.1a: Short gasps ('うっ', 'ひっ') require standalone/interjection boundaries (never mid-word like どうってことなく)
+        has_hard_panic = (
+            any(k in whisper_lower for k in cls.HARD_PANIC_TOKENS if k not in cls._SHORT_GASP_PANIC_TOKENS)
+            or bool(cls._SHORT_GASP_PANIC_RE.search(whisper_lower))
+            or any(whisper_lower.startswith(w) for w in ["h-hi", "h-h-", "u-wa", "a-a-", "k-kya"])
         )
 
         # 2. CONTEXTUAL_PANIC_TOKENS: ambiguous words (sonna, nande, iya, dame)
@@ -407,7 +415,11 @@ class AudioProsodyEngine:
 
         if has_fonic_tremble and not has_hard_panic and not has_contextual_panic:
             whisper_stripped = whisper_lower.strip()
-            if whisper_stripped:
+            if not whisper_stripped:
+                # Standard 16.1a: Heuristic 'drżenie głosu' alone with empty Whisper and no explicit 'płacz' / energy_std > 1.15
+                if "płacz" not in prosody_lower and not (energy_std is not None and energy_std > 1.15):
+                    return None
+            else:
                 calm_filler_norm = whisper_stripped.strip(" \t\r\n.。,、~ー-")
                 has_panic_punct = bool(re.search(r"(?:\.{2,}|…|‥|[!！])", whisper_stripped))
                 if not has_panic_punct and calm_filler_norm in cls.NEUTRAL_CALM_FILLERS:

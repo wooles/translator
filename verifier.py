@@ -419,14 +419,32 @@ def _guard_phase2_regressions(
     if not refined_pl:
         return f1_pl or ""
 
-    # Standard 15.1 (DOM-3): Absolute priority of frozen KWESTIA-WIZYTÓWKA over F2 shortening / Mouth-Pacing
+    # Standard 15.1 (DOM-3) + 16.1a: Priority of frozen KWESTIA-WIZYTÓWKA with CPS > 22.0 condensation valve
     if locked_catchphrase:
         cp_norm = _normalize_catchphrase_for_compare(locked_catchphrase)
         if cp_norm:
             f1_cp_norm = _normalize_catchphrase_for_compare(f1_pl)
             ref_cp_norm = _normalize_catchphrase_for_compare(refined_pl)
             if cp_norm in f1_cp_norm and cp_norm not in ref_cp_norm:
-                return f1_pl
+                _allow_cp_cond = False
+                _dur_cp_raw = kwargs.get("duration_s")
+                if _dur_cp_raw is not None:
+                    try:
+                        _dur_cp = float(_dur_cp_raw)
+                        if _dur_cp > 0:
+                            _lit_cps = len(str(locked_catchphrase).strip()) / _dur_cp
+                            _ref_vis = re.sub(
+                                r"\s+",
+                                " ",
+                                re.sub(r"\{[^}]*\}", "", str(refined_pl)).replace(r"\N", " ").replace("\n", " "),
+                            ).strip()
+                            _ref_cps = len(_ref_vis) / _dur_cp
+                            if _lit_cps > 22.0 and 0.0 < _ref_cps <= 22.0:
+                                _allow_cp_cond = True
+                    except (TypeError, ValueError):
+                        _allow_cp_cond = False
+                if not _allow_cp_cond:
+                    return f1_pl
 
     # Standard 15.1 (DOM-5): Reject F2 regression introducing 3P plural '-ą' verb when EN is 1P singular and F1 was 1P singular
     if source_en and f1_pl and refined_pl:
@@ -1317,9 +1335,18 @@ class DialogueVerifier:
                     max_pl_chars = 15
                 directive_lines.append(f"    • BUDŻET ZNAKOWY AVT: Maksymalnie {max_pl_chars} znaków ze spacjami (optimum 14–15 CPS, pułap 17.0 z/s, limit 38 CPL, max 2 wiersze na ekranie) – NIE PRZEKRACZAJ!")
             if item_locked_cp:
-                directive_lines.append(
-                    f"    • OCHRONA KWESTII-WIZYTÓWKI: Zachowaj dosłownie frazę '{item_locked_cp}' w brzmieniu kanonicznym niezależnie od redukcji sylab / Mouth-Pacing."
-                )
+                _cp_dur = float(item.get("duration_s") or 0.0) if item.get("duration_s") is not None else 0.0
+                _cp_cps = (len(item_locked_cp) / _cp_dur) if _cp_dur > 0 else 0.0
+                if _cp_cps > 22.0:
+                    directive_lines.append(
+                        f"    • OCHRONA KWESTII-WIZYTÓWKI (TRYB KONDENSACJI CPS): Dosłowna fraza '{item_locked_cp}' "
+                        f"przekracza 22.0 CPS ({_cp_cps:.1f} z/s dla {_cp_dur:.2f}s) — dozwolona zwięzła kondensacja "
+                        f"(krótszy synonim z zachowaniem sensu i rytmu motywu przewodniego), aby zmieścić się <= 22.0 CPS."
+                    )
+                else:
+                    directive_lines.append(
+                        f"    • OCHRONA KWESTII-WIZYTÓWKI: Zachowaj dosłownie frazę '{item_locked_cp}' w brzmieniu kanonicznym niezależnie od redukcji sylab / Mouth-Pacing."
+                    )
             elif item.get('condensation_directive'):
                 directive_lines.append(f"    • Kondensacja: {item['condensation_directive'].strip()}")
             elif item.get('cps_warning'):

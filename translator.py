@@ -9697,20 +9697,27 @@ class MultimodalTranslator:
                 return "p1_bible"
         return None
 
-    def _is_verified_actor_gender_ssot(self, actor_name: Optional[str]) -> bool:
+    def _is_verified_actor_gender_ssot(
+        self,
+        actor_name: Optional[str],
+        *,
+        allow_inline_gender_tag: bool = True,
+    ) -> bool:
         """
-        Standard 16.1: Returns True ONLY when actor_name has verified gender provenance
-        (CharacterGenderSSOT P0, explicit (M)/(F) tag, inherent lexical role noun, or verified P0 SeriesBible).
-        Unverified P1 hypotheses (profiler, gemini_parametric, whisper_audio, f0_audio, relation/declension inference)
-        return False so LLM receives neutral '(płeć niezweryfikowana — weryfikuj z audio/kadru)'.
+        Standard 16.1 + 16.1a: Returns True ONLY when actor_name has verified gender provenance
+        (CharacterGenderSSOT P0, explicit .ass (M)/(F) tag when allow_inline_gender_tag=True,
+        inherent lexical role noun, or verified P0 SeriesBible).
+        Internally appended Polish suffixes '(Mężczyzna)' / '(Kobieta)' are NEVER treated as verified tags.
         """
         raw_name = str(actor_name or "").strip()
         if not raw_name:
             return False
-        from metadata import normalize_actor_tag
-        _, tag_g = normalize_actor_tag(raw_name)
-        if tag_g in ("MALE", "FEMALE"):
-            return True
+        _has_internal_pl_suffix = bool(re.search(r"\s*\(\s*(?:mężczyzna|kobieta)\s*\)\s*$", raw_name, re.IGNORECASE))
+        if allow_inline_gender_tag and not _has_internal_pl_suffix:
+            from metadata import normalize_actor_tag
+            _, tag_g = normalize_actor_tag(raw_name)
+            if tag_g in ("MALE", "FEMALE"):
+                return True
         clean_no_paren = re.sub(r"\s*\([^)]*\)", "", raw_name).strip()
         clean_name = extract_clean_speaker_name(clean_no_paren).strip() or clean_no_paren
         if not clean_name or is_generic_actor_or_category(clean_name):
@@ -10850,29 +10857,75 @@ class MultimodalTranslator:
                             return "mężczyzna", f"{cand_spk} (Mężczyzna)"
                         break
 
-        if prev_interlocutor:
-            p_res = resolve_actor_gender(prev_interlocutor, self.character_registry, getattr(self, "series_bible", None))
+        def _extract_hard_low_f0_male_tag(tag_str: str) -> Optional[str]:
+            tl = (tag_str or "").lower()
+            if not tl:
+                return None
+            # Standard 16.1a: Never infer FEMALE from neutral "tenor męski / alt żeński" or "alt"/"sopran"/"wysoki tembr"
+            if any(ex in tl for ex in ("alt", "ochrypł", "średni tembr", "wysoki tembr", "sopran", "dziecięcy")):
+                return None
+            hz_m = re.search(r"~?(\d+)\s*hz", tl)
+            if hz_m:
+                return "MALE" if int(hz_m.group(1)) <= 135 else None
+            if any(w in tl for w in ("baryton", "bas")):
+                return "MALE"
+            return None
+
+        def _is_explicit_male_only_scene(ev_obj: Any) -> bool:
+            eff_prof = getattr(self, "_active_episode_profile", None)
+            if eff_prof is None or ev_obj is None:
+                return False
+            seq_ev = _get_active_dramatic_sequence(eff_prof, ev_obj)
+            if seq_ev is None:
+                return False
+            is_m = bool(seq_ev.get("male_only_scene", False) if isinstance(seq_ev, dict) else getattr(seq_ev, "male_only_scene", False))
+            is_f = bool(seq_ev.get("female_only_scene", False) if isinstance(seq_ev, dict) else getattr(seq_ev, "female_only_scene", False))
+            return is_m and not is_f
+
+        def _resolve_verified_or_audited_interlocutor_gender(
+            cand_actor: str,
+            cand_ev: Any,
+            cand_orig_idx: Optional[int],
+            cand_local_tag_key: Optional[int],
+        ) -> Optional[str]:
+            if self._is_verified_actor_gender_ssot(cand_actor):
+                _ssot_addr = getattr(self, "episode_gender_ssot", None)
+                if _ssot_addr is not None:
+                    _ssot_rec = _ssot_addr.resolve(cand_actor)
+                    if _ssot_rec is not None and _ssot_rec.gender in ("MALE", "FEMALE"):
+                        return _ssot_rec.gender
+                return resolve_actor_gender(cand_actor, self.character_registry, getattr(self, "series_bible", None))
+
+            res_g = resolve_actor_gender(cand_actor, self.character_registry, getattr(self, "series_bible", None))
             if getattr(self, "series_bible", None) and hasattr(self.series_bible, "audit_speaker_metadata_against_audio"):
-                p_sc_g = None
-                p_orig_idx = getattr(prev_interlocutor_ev, "_orig_idx", None) if (prev_interlocutor_ev and getattr(prev_interlocutor_ev, "_orig_idx", None) is not None) else None
-                if p_orig_idx is None and 'b_off' in locals():
-                    p_orig_idx = event_idx - b_off
-                if p_orig_idx is not None and self._is_female_only_scene(p_orig_idx, event=prev_interlocutor_ev):
-                    p_sc_g = "FEMALE"
-                elif p_orig_idx is not None and hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
-                    raw_sc = self.episode_scene_genders.get(p_orig_idx)
-                    if raw_sc in ["mężczyzna", "male", "MALE"]:
-                        p_sc_g = "MALE"
-                p_audio_g = None
-                if speaker_tags and prev_interlocutor_batch_pos is not None:
-                    p_tag = (speaker_tags.get(prev_interlocutor_batch_pos + 1) or "").lower()
-                    if any(w in p_tag for w in ["żeński", "kobieta", "female", "alt", "sopran"]):
-                        p_audio_g = "FEMALE"
-                    elif any(w in p_tag for w in ["męski", "mężczyzna", "male", "baryton", "bas"]):
-                        p_audio_g = "MALE"
-                p_res_audited, is_cont = self.series_bible.audit_speaker_metadata_against_audio(prev_interlocutor, audio_gender=p_audio_g, scene_gender=p_sc_g)
+                sc_g = None
+                if cand_orig_idx is not None and self._is_female_only_scene(cand_orig_idx, event=cand_ev):
+                    sc_g = "FEMALE"
+                elif _is_explicit_male_only_scene(cand_ev):
+                    sc_g = "MALE"
+                audio_g = None
+                if speaker_tags and cand_local_tag_key is not None:
+                    audio_g = _extract_hard_low_f0_male_tag(speaker_tags.get(cand_local_tag_key) or "")
+                res_audited, is_cont = self.series_bible.audit_speaker_metadata_against_audio(
+                    cand_actor,
+                    audio_gender=audio_g,
+                    scene_gender=sc_g,
+                )
                 if is_cont:
-                    p_res = p_res_audited
+                    res_g = res_audited
+            return res_g
+
+        if prev_interlocutor:
+            p_orig_idx = getattr(prev_interlocutor_ev, "_orig_idx", None) if (prev_interlocutor_ev and getattr(prev_interlocutor_ev, "_orig_idx", None) is not None) else None
+            if p_orig_idx is None and 'b_off' in locals():
+                p_orig_idx = event_idx - b_off
+            p_tag_key = (prev_interlocutor_batch_pos + 1) if prev_interlocutor_batch_pos is not None else None
+            p_res = _resolve_verified_or_audited_interlocutor_gender(
+                prev_interlocutor,
+                prev_interlocutor_ev,
+                p_orig_idx,
+                p_tag_key,
+            )
             if p_res == "FEMALE":
                 return "kobieta", f"{prev_interlocutor} (Kobieta)"
             elif p_res == "MALE":
@@ -10973,26 +11026,13 @@ class MultimodalTranslator:
                 if not next_clean or next_clean in _NON_DIALOGUE_ACTORS:
                     continue
                 if next_clean and next_clean != curr_clean:
-                    next_res = resolve_actor_gender(next_spk, self.character_registry, getattr(self, "series_bible", None))
-                    if getattr(self, "series_bible", None) and hasattr(self.series_bible, "audit_speaker_metadata_against_audio"):
-                        next_sc_g = None
-                        next_orig_idx = getattr(next_ev, "_orig_idx", None) if getattr(next_ev, "_orig_idx", None) is not None else (event_idx + f_off)
-                        if self._is_female_only_scene(next_orig_idx, event=next_ev):
-                            next_sc_g = "FEMALE"
-                        elif hasattr(self, "episode_scene_genders") and self.episode_scene_genders:
-                            raw_sc = self.episode_scene_genders.get(next_orig_idx)
-                            if raw_sc in ["mężczyzna", "male", "MALE"]:
-                                next_sc_g = "MALE"
-                        next_audio_g = None
-                        if speaker_tags:
-                            n_tag = (speaker_tags.get(event_idx + f_off + 1) or "").lower()
-                            if any(w in n_tag for w in ["żeński", "kobieta", "female", "alt", "sopran"]):
-                                next_audio_g = "FEMALE"
-                            elif any(w in n_tag for w in ["męski", "mężczyzna", "male", "baryton", "bas"]):
-                                next_audio_g = "MALE"
-                        next_res_audited, is_cont = self.series_bible.audit_speaker_metadata_against_audio(next_spk, audio_gender=next_audio_g, scene_gender=next_sc_g)
-                        if is_cont:
-                            next_res = next_res_audited
+                    next_orig_idx = getattr(next_ev, "_orig_idx", None) if getattr(next_ev, "_orig_idx", None) is not None else (event_idx + f_off)
+                    next_res = _resolve_verified_or_audited_interlocutor_gender(
+                        next_spk,
+                        next_ev,
+                        next_orig_idx,
+                        event_idx + f_off + 1,
+                    )
                     if next_res == "FEMALE":
                         try:
                             setattr(event, "_addr_resolution_source", "forward_lookahead")
@@ -11678,6 +11718,18 @@ class MultimodalTranslator:
             st_lower = str(getattr(event, "style", "")).lower()
             italic_attr = getattr(event, "italic", 0)
             has_italic_style = any(k in st_lower for k in ["italic", "flashback_italic", "thoughts", "internal"]) or italic_attr in (1, -1)
+            # Standard 16.1a: Protect short internal monologues / narration (/NA, /ID, /THOUGHT, italics+is_internal_monologue)
+            has_internal_actor_tag = bool(
+                raw_ass_actor
+                and re.search(
+                    r"(?:^|[/\\_\s])(?:na|id|narration|narrator|thought|thoughts|mono|monologue|internal|inner)$",
+                    raw_ass_actor,
+                    re.IGNORECASE,
+                )
+            )
+            _ev_marked_internal = bool(getattr(event, "is_internal_monologue", False))
+            _has_dialog_quotes = bool(re.search(r'[「『"„”]', clean_text))
+            _is_voc_pre = _is_explicit_vocative_for_label(event, clean_text, line_addr_lbl)
             is_short_reply = is_short_spoken_reply(clean_text)
             has_target = bool(
                 disc_telem.get("target_actor")
@@ -11685,10 +11737,14 @@ class MultimodalTranslator:
             )
             is_spoken_style = any(st_lower == s or st_lower.startswith(s) for s in ["default", "normal", "main", "dialogue", "alt"])
             has_thought_brackets = ("(" in clean_text and ")" in clean_text) or ("（" in clean_text and "）" in clean_text)
-            if is_short_reply or has_target or (is_spoken_style and not has_thought_brackets):
+            if has_internal_actor_tag:
+                is_internal_monologue = True
+            elif has_italic_style and _ev_marked_internal and not _has_dialog_quotes and not _is_voc_pre:
+                is_internal_monologue = True
+            elif is_short_reply or has_target or (is_spoken_style and not has_thought_brackets):
                 is_internal_monologue = has_italic_style and not is_short_reply
             else:
-                is_internal_monologue = has_italic_style or bool(getattr(event, "is_internal_monologue", False))
+                is_internal_monologue = has_italic_style or _ev_marked_internal
 
             poly_ctx = _analyze_local_polylogue_window(
                 batch_events=batch_events,
@@ -12031,7 +12087,10 @@ class MultimodalTranslator:
             elif is_plural_or_dual_addr or you_grp_forced:
                 target_gender_verified = True
             elif target_actor_name and eff_tgt_conf >= 0.90 and contract_target_gender in ("MASCULINE", "FEMININE"):
-                target_gender_verified = self._is_verified_actor_gender_ssot(target_actor_name)
+                target_gender_verified = self._is_verified_actor_gender_ssot(
+                    target_actor_name,
+                    allow_inline_gender_tag=False,
+                )
             else:
                 target_gender_verified = False
 
