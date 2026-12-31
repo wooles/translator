@@ -163,7 +163,8 @@ class SceneShotSnapper:
             orig_end = ev.end
             is_sign = orig_timings[idx][3]
 
-            # Find earliest non-overlapping subsequent event on the same layer (<= 20 ms tolerance)
+            # Find earliest non-overlapping subsequent event & latest non-overlapping preceding event on the same layer (<= 20 ms tolerance)
+            prev_same_layer_end: Optional[int] = None
             next_same_layer_start: Optional[int] = None
             for other_i, other_start, other_end, other_is_sign in orig_timings:
                 if other_i == idx or other_start is None or other_end is None:
@@ -173,10 +174,20 @@ class SceneShotSnapper:
                 if other_start > orig_start and other_start >= orig_end - 20:
                     if next_same_layer_start is None or other_start < next_same_layer_start:
                         next_same_layer_start = other_start
+                if other_end <= orig_start + 20 and other_start < orig_start:
+                    eff_other_end = (
+                        max(other_end, int(getattr(events[other_i], "end", other_end) or other_end))
+                        if other_i < idx
+                        else other_end
+                    )
+                    if prev_same_layer_end is None or eff_other_end > prev_same_layer_end:
+                        prev_same_layer_end = eff_other_end
 
-            # 1. Snap start timestamp
+            # 1. Snap start timestamp (Standard 16.1: never snap backward across prev_same_layer_end)
             for cut in scene_cuts_ms:
                 if abs(ev.start - cut) <= snap_window_ms:
+                    if prev_same_layer_end is not None and cut < prev_same_layer_end:
+                        continue
                     # Ensure subtitle duration does not drop below minimum
                     if (ev.end - cut) >= min_duration_ms:
                         ev.start = cut

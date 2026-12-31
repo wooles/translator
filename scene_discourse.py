@@ -2343,18 +2343,7 @@ def _resolve_character_canonical_and_gender(
 
             def _eval_candidate_list(cand_list: List[str], allow_bible_gender_fallback: bool = True) -> Optional[Tuple[str, Optional[str], float]]:
                 for cand in cand_list:
-                    if hasattr(series_bible, "get_character_identity"):
-                        try:
-                            ident = series_bible.get_character_identity(cand)
-                            if ident:
-                                tg = getattr(ident, "true_gender", "")
-                                if tg in ("MASCULINE", "MALE"):
-                                    return (getattr(ident, "canonical_id", cand) or cand, "MALE", 1.0)
-                                elif tg in ("FEMININE", "FEMALE"):
-                                    return (getattr(ident, "canonical_id", cand) or cand, "FEMALE", 1.0)
-                        except Exception:
-                            pass
-
+                    # Standard 16.1: Inspect raw chars dict FIRST so P1/non-P0 confidence (<=0.80) is NEVER masked by get_character_identity()
                     if isinstance(chars, dict):
                         c_val = chars.get(cand)
                         matched_k = cand if c_val is not None else None
@@ -2367,14 +2356,36 @@ def _resolve_character_canonical_and_gender(
                                     break
                         if isinstance(c_val, dict):
                             g = c_val.get("gender")
-                            conf = float(c_val.get("confidence", 1.0))
+                            prio_u = str(c_val.get("priority") or "").strip().upper()
+                            default_c = 0.80 if prio_u == "P1" else 1.0
+                            conf = float(c_val.get("confidence", default_c))
                             verified = bool(c_val.get("has_verified_gender", False))
-                            effective_conf = 1.0 if verified else conf
+                            try:
+                                from series_memory import _is_non_p0_provenance_record
+                                is_non_p0_prov = _is_non_p0_provenance_record(c_val)
+                            except Exception:
+                                is_non_p0_prov = False
+                            if is_non_p0_prov or prio_u == "P1":
+                                effective_conf = min(conf, 0.80)
+                            else:
+                                effective_conf = 1.0 if verified else conf
                             g_l = (g or "").lower()
                             if g_l in ("male", "mężczyzna", "masculine"):
                                 return (matched_k or cand, "MALE", effective_conf)
                             elif g_l in ("female", "kobieta", "feminine"):
                                 return (matched_k or cand, "FEMALE", effective_conf)
+
+                    if hasattr(series_bible, "get_character_identity"):
+                        try:
+                            ident = series_bible.get_character_identity(cand)
+                            if ident:
+                                tg = getattr(ident, "true_gender", "")
+                                if tg in ("MASCULINE", "MALE"):
+                                    return (getattr(ident, "canonical_id", cand) or cand, "MALE", 1.0)
+                                elif tg in ("FEMININE", "FEMALE"):
+                                    return (getattr(ident, "canonical_id", cand) or cand, "FEMALE", 1.0)
+                        except Exception:
+                            pass
 
                     if allow_bible_gender_fallback and hasattr(series_bible, "get_character_gender"):
                         try:
@@ -2647,6 +2658,41 @@ def is_character_female(
     return g == "FEMALE"
 
 
+def is_character_confirmed_male(
+    name: str,
+    series_bible: Optional[Any] = None,
+    context_item: Optional[Any] = None,
+    min_confidence: float = 0.90
+) -> bool:
+    """
+    Standard 16.1: Sprawdza deterministycznie, czy postać jest potwierdzonym mężczyzną
+    (jawny tag (M), fizyczne F0 <= 135 Hz w context_item albo potwierdzona płeć MALE o conf >= min_confidence).
+    Niezweryfikowane wpisy P1 (conf=0.80) zwracają False, chroniąc klasyfikację VIRILE.
+    """
+    if not name:
+        return False
+    clean_name, tag_g = _normalize_event_actor(name)
+    if tag_g == "MALE":
+        return True
+    if tag_g == "FEMALE":
+        return False
+    target_name = (clean_name or name).strip()
+    if context_item is not None:
+        c_spk = getattr(context_item, "speaker", getattr(context_item, "name", "")) or ""
+        if c_spk and _is_same_character(target_name, c_spk, series_bible=series_bible):
+            if bool(getattr(context_item, "f0_hard_masculine", False)):
+                return True
+            _f0_val = getattr(context_item, "f0_hz", None)
+            if _f0_val is not None:
+                try:
+                    if 0.0 < float(_f0_val) <= 135.0:
+                        return True
+                except (TypeError, ValueError):
+                    pass
+    _, g, conf = _resolve_character_canonical_and_gender(target_name, series_bible=series_bible, context_item=context_item)
+    return g == "MALE" and conf >= min_confidence
+
+
 def is_character_confirmed_female(
     name: str,
     series_bible: Optional[Any] = None,
@@ -2683,15 +2729,21 @@ _SIGN_ACTOR_LABELS_EXACT: frozenset[str] = frozenset({
 })
 
 
+_SIGN_TOKEN_BOUNDARY_RE = re.compile(
+    r"(?:^|[\s/_\-\(\)\[\]])(?:sign\w*|title\w*|eptitle\w*|szyld\w*|napis\w*|card\d*|titlecard|eyecatch)(?:$|[\s/_\-\(\)\[\]])",
+    re.IGNORECASE,
+)
+
+
 def is_sign_or_title_item(item: Any) -> bool:
-    """Sprawdza, czy element jest szyldem lub tytułem."""
+    """Sprawdza, czy element jest szyldem lub tytułem (z dopasowaniem tokenowym dla 'card' / krótkich etykiet)."""
     if getattr(item, "is_sign", False):
         return True
     s = (getattr(item, "style", "") or "").lower().strip()
     spk = (getattr(item, "speaker", getattr(item, "name", "")) or "").lower().strip()
     s_no_sub = re.sub(r"\bsubtitles?\b", "", s)
     spk_no_sub = re.sub(r"\bsubtitles?\b", "", spk)
-    if any(k in s_no_sub or k in spk_no_sub for k in ["sign", "title", "szyld", "card", "napis"]):
+    if _SIGN_TOKEN_BOUNDARY_RE.search(s_no_sub) or _SIGN_TOKEN_BOUNDARY_RE.search(spk_no_sub):
         return True
     if spk in _SIGN_ACTOR_LABELS_EXACT or s in _SIGN_ACTOR_LABELS_EXACT:
         return True
@@ -2800,7 +2852,7 @@ def classify_we_group_gender(
     unknown_count = 0
 
     for member in we_group:
-        if is_character_male(member, series_bible=series_bible, context_item=context_item):
+        if is_character_confirmed_male(member, series_bible=series_bible, context_item=context_item):
             has_male = True
             break
         elif is_character_confirmed_female(member, series_bible=series_bible, context_item=context_item):
@@ -2867,7 +2919,7 @@ def classify_you_group_gender(
     unknown_count = 0
 
     for member in you_group:
-        if is_character_male(member, series_bible=series_bible, context_item=context_item):
+        if is_character_confirmed_male(member, series_bible=series_bible, context_item=context_item):
             has_male = True
             break
         elif is_character_confirmed_female(member, series_bible=series_bible, context_item=context_item):
@@ -4492,7 +4544,18 @@ class SceneDiscourseGraph:
                 g = char_rec.get("gender")
                 if g and str(g).upper() != "UNKNOWN":
                     p0_gender = str(g).upper()
-                    has_ver = bool(char_rec.get("has_verified_gender", False)) or char_rec.get("priority") in ("P0", "P1")
+                    try:
+                        from series_memory import _is_non_p0_provenance_record
+                        _is_non_p0_prov = _is_non_p0_provenance_record(char_rec)
+                    except Exception:
+                        _is_non_p0_prov = False
+                    _rec_prio = str(char_rec.get("priority") or "").strip().upper()
+                    # Standard 16.1: Never treat P1 or heuristic provenance records as verified P0
+                    has_ver = (
+                        (bool(char_rec.get("has_verified_gender", False)) or _rec_prio == "P0")
+                        and _rec_prio != "P1"
+                        and not _is_non_p0_prov
+                    )
                     if has_ver:
                         speaker_p0_verified = True
                 # Operacja 2B.5: Zachowanie kanonicznej nazwy jawnego aktora .ass
@@ -4507,8 +4570,9 @@ class SceneDiscourseGraph:
                     g = getattr(cd, "gender", None) or getattr(cd, "apparent_gender", None)
                     if g and str(g).upper() != "UNKNOWN":
                         p0_gender = str(g).upper()
-                        has_ver = True
-                        speaker_p0_verified = True
+                        # Standard 16.1: Profiler dossiers are NEVER verified P0
+                        has_ver = False
+                        speaker_p0_verified = False
                         break
 
         if not p0_gender and explicit_spk_g:

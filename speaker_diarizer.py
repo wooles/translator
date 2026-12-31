@@ -196,7 +196,15 @@ class SpeakerVoiceClassifier:
                 if nchannels > 1:
                     full_audio = full_audio.reshape(-1, nchannels).mean(axis=1)
 
+            try:
+                from whisper_engine import _is_sign_whisper_event
+            except Exception:
+                def _is_sign_whisper_event(ev_obj: Any) -> bool:  # type: ignore[misc]
+                    return bool(getattr(ev_obj, "is_sign", False))
+
             for b_id, ev in events:
+                if getattr(ev, "is_sign", False) or getattr(ev, "is_song", False) or _is_sign_whisper_event(ev):
+                    continue
                 rel_start = max(0, ev.start - batch_start_ms)
                 rel_end = max(rel_start + 200, ev.end - batch_start_ms)
 

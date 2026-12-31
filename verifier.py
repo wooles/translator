@@ -563,7 +563,7 @@ def _guard_phase2_regressions(
     elif spk_norm in ("FEMALE", "FEMININE"):
         if ref_has_1st_masc and not ref_has_1st_fem:
             return f1_pl
-    else:
+    elif kwargs.get("speaker_gender_verified", True):
         if f1_has_1st_masc and not f1_has_1st_fem and ref_has_1st_fem and not ref_has_1st_masc:
             return f1_pl
         elif f1_has_1st_fem and not f1_has_1st_masc and ref_has_1st_masc and not ref_has_1st_fem:
@@ -581,7 +581,7 @@ def _guard_phase2_regressions(
     elif tgt_norm in ("FEMALE", "FEMININE"):
         if ref_has_2nd_masc and not ref_has_2nd_fem:
             return f1_pl
-    elif not kwargs.get("has_intra_turn_2p_gender_drift", False):
+    elif kwargs.get("target_gender_verified", True) and not kwargs.get("has_intra_turn_2p_gender_drift", False):
         if f1_has_2nd_masc and not f1_has_2nd_fem and ref_has_2nd_fem and not ref_has_2nd_masc:
             return f1_pl
         elif f1_has_2nd_fem and not f1_has_2nd_masc and ref_has_2nd_masc and not ref_has_2nd_fem:
@@ -997,6 +997,7 @@ class DialogueVerifier:
         self.keep_honorifics = keep_honorifics
         self.lean = lean
         self.system_prompt = get_verifier_system_prompt(keep_honorifics=keep_honorifics, lean=lean)
+        self._base_system_prompt = self.system_prompt
         self.current_episode_tokens: Dict[str, Any] = {"prompt": 0, "cached": 0, "output": 0, "model": self.model}
         import threading
         self.lock = threading.Lock()
@@ -1745,9 +1746,22 @@ class DialogueVerifier:
                         elif is_monologue_it and not _is_whole_line_italic(r.refined_pl):
                             if not r.refined_pl.startswith(r"{\i1}"):
                                 r.refined_pl = r"{\i1}" + r.refined_pl + (r"{\i0}" if not r.refined_pl.endswith(r"{\i0}") else "")
-                        spk_g = orig_it.get("speaker_gender") or orig_it.get("speaker_p0_gender")
-                        tgt_g = orig_it.get("target_gender") or orig_it.get("addressee_gender")
-                        addr_rec = orig_it.get("addressee_p0_record")
+                        _spk_verified_flag = orig_it.get("speaker_gender_verified", True)
+                        spk_g = (
+                            (orig_it.get("speaker_gender") or orig_it.get("speaker_p0_gender"))
+                            if _spk_verified_flag is not False
+                            else None
+                        )
+                        _tgt_verified_flag = orig_it.get("target_gender_verified", True)
+                        _tgt_conf_raw = orig_it.get("target_confidence", None)
+                        _tgt_conf_ok = (_tgt_conf_raw is None) or (float(_tgt_conf_raw or 0.0) >= 0.90)
+                        _allow_tgt_p0 = (_tgt_verified_flag is not False) and _tgt_conf_ok
+                        tgt_g = (
+                            (orig_it.get("target_gender") or orig_it.get("addressee_gender"))
+                            if _allow_tgt_p0
+                            else None
+                        )
+                        addr_rec = orig_it.get("addressee_p0_record") if _allow_tgt_p0 else None
                         prev_txt = orig_it.get("prev_line_f1") or ""
                         prev_en = orig_it.get("prev_line_en") or ""
                         if not prev_txt:
@@ -1802,6 +1816,8 @@ class DialogueVerifier:
                             has_intra_turn_2p_number_drift=orig_it.get("has_intra_turn_2p_number_drift", False),
                             has_intra_turn_2p_gender_drift=orig_it.get("has_intra_turn_2p_gender_drift", False),
                             has_sign_truncation=orig_it.get("has_sign_truncation", False),
+                            speaker_gender_verified=(_spk_verified_flag is not False),
+                            target_gender_verified=_allow_tgt_p0,
                         )
                         if guarded != r.refined_pl:
                             r.refined_pl = guarded

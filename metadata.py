@@ -554,6 +554,15 @@ W sekcji 'characters' wymień WSZYSTKICH znanych bohaterów z kanonu tej serii, 
         )
         data = json.loads(resp.text)
         if data and data.get("characters"):
+            # Standard 16.1: Parametric LLM fallback is NEVER verified P0 (explicit P1 provenance)
+            data["source"] = "gemini_parametric"
+            data["is_parametric_fallback"] = True
+            for c_item in data.get("characters", []):
+                if isinstance(c_item, dict):
+                    c_item["has_verified_gender"] = False
+                    c_item["priority"] = "P1"
+                    c_item["confidence"] = 0.70
+                    c_item["gender_source"] = "gemini_parametric"
             return data
         return None
     except Exception:

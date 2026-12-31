@@ -7,6 +7,7 @@ translation directly from the original voice track without reliance on flawed En
 """
 
 import os
+import re
 import sys
 import wave
 import warnings
@@ -86,12 +87,23 @@ def _load_pcm16_wav_as_float32(wav_path: str) -> Optional[np.ndarray]:
         return None
 
 
+_SIGN_WHISPER_STYLE_RE = re.compile(
+    r"(?:^|[\s_\-/\(\)\[\]])(?:sign|signs|sign_basic|ep\s*title|eptitle|title|titles|caption|captions|typeset|typesetting|overlay|credits|staff|napis|napisy|szyld|szyldy)(?:$|[\s_\-/\(\)\[\]])",
+    re.IGNORECASE,
+)
+
+
 def _is_sign_whisper_event(ev: Any) -> bool:
-    """Returns True for on-screen sign events that should not be transcribed as spoken dialogue."""
-    return bool(
-        getattr(ev, "is_sign", False)
-        or str(getattr(ev, "style", "")).lower() in ("sign", "signs", "napis", "napisy")
-    )
+    """Returns True for on-screen sign, title, caption, or credits events excluded from spoken ASR."""
+    if getattr(ev, "is_sign", False):
+        return True
+    st_clean = re.sub(r"\bsubtitles?\b", "", str(getattr(ev, "style", "") or ""), flags=re.IGNORECASE).strip()
+    nm_clean = re.sub(r"\bsubtitles?\b", "", str(getattr(ev, "name", None) or getattr(ev, "actor", None) or ""), flags=re.IGNORECASE).strip()
+    if st_clean and _SIGN_WHISPER_STYLE_RE.search(st_clean):
+        return True
+    if nm_clean and _SIGN_WHISPER_STYLE_RE.search(nm_clean):
+        return True
+    return False
 
 
 def _build_whisper_subwindows(
@@ -239,14 +251,14 @@ class JapaneseWhisperEngine:
                     except Exception:
                         pass
 
-                # Fallback 2: If Kotoba model cannot be loaded, fallback to large-v3-turbo
+                # Fallback 2: If Kotoba model cannot be loaded, fallback to large-v3-turbo on CPU INT8
                 if self.model_size != "large-v3-turbo":
                     try:
-                        logger.info("[Whisper Engine]: Fallback to standard large-v3-turbo model...")
+                        logger.info("[Whisper Engine]: Fallback to standard large-v3-turbo model (CPU INT8)...")
                         self.model = WhisperModel(
                             "large-v3-turbo",
-                            device=selected_device if selected_device == "cpu" else "cuda",
-                            compute_type=selected_compute,
+                            device="cpu",
+                            compute_type="int8",
                             download_root=self.download_root
                         )
                         self.model_size = "large-v3-turbo"
@@ -417,6 +429,7 @@ class JapaneseWhisperEngine:
                                 if (ev.start - 120 <= w_mid_abs <= ev.end + 120) or (overlap_w_dur / w_dur >= 0.5):
                                     result_words[b_id].append(w_text)
                     else:
+                        matched_candidates: List[Tuple[int, Any, int, float, str]] = []
                         for b_id, ev in chunk_events:
                             # Sign isolation: signs receive empty ASR transcription
                             if _is_sign_whisper_event(ev):
@@ -427,6 +440,15 @@ class JapaneseWhisperEngine:
                             overlap_end = min(ev.end, seg_end_abs)
                             overlap_dur = overlap_end - overlap_start
                             if overlap_dur > 80 and (overlap_dur >= 0.25 * event_dur or overlap_dur >= 0.35 * seg_dur or (ev.start <= seg_start_abs and ev.end >= seg_end_abs)):
+                                raw_spk = str(getattr(ev, "name", None) or getattr(ev, "actor", None) or "")
+                                norm_spk = re.sub(r"\s*\([^)]*\)", "", raw_spk).strip().lower()
+                                matched_candidates.append((b_id, ev, overlap_dur, overlap_dur / float(event_dur), norm_spk))
+                        if len(matched_candidates) > 1 and len({c[4] for c in matched_candidates}) > 1:
+                            best_cand = max(matched_candidates, key=lambda c: (c[2], c[3]))
+                            if seg_text not in result_segs[best_cand[0]]:
+                                result_segs[best_cand[0]].append(seg_text)
+                        else:
+                            for b_id, _, _, _, _ in matched_candidates:
                                 if seg_text not in result_segs[b_id]:
                                     result_segs[b_id].append(seg_text)
 

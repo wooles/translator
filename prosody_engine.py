@@ -147,15 +147,63 @@ class AudioProsodyEngine:
         if not wav_path or not os.path.exists(wav_path):
             return {}
 
+        try:
+            from whisper_engine import _is_sign_whisper_event
+        except Exception:
+            def _is_sign_whisper_event(ev_obj: Any) -> bool:  # type: ignore[misc]
+                return bool(getattr(ev_obj, "is_sign", False))
+
+        # Load full PCM audio ONCE into RAM (avoids 2*N disk opens per batch)
+        try:
+            with wave.open(wav_path, "rb") as wf:
+                framerate = wf.getframerate()
+                nchannels = wf.getnchannels()
+                sampwidth = wf.getsampwidth()
+                total_frames = wf.getnframes()
+                raw_bytes = wf.readframes(total_frames)
+                if not raw_bytes:
+                    return {}
+                if sampwidth == 2:
+                    full_audio = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32)
+                elif sampwidth == 1:
+                    full_audio = (np.frombuffer(raw_bytes, dtype=np.uint8).astype(np.float32) - 128) * 256.0
+                else:
+                    return {}
+                if nchannels > 1:
+                    full_audio = full_audio.reshape(-1, nchannels).mean(axis=1)
+        except Exception as exc:
+            cls.last_error = f"{type(exc).__name__}: {exc}"
+            cls.error_count += 1
+            report_degradation("prosody_engine", type(exc).__name__, str(exc))
+            logger.warning("Błąd odczytu pliku WAV w analyze_scene_prosody (%s): %s", type(exc).__name__, exc)
+            return {}
+
+        def _slice_pcm(rel_start_ms: int, rel_end_ms: int) -> Optional[np.ndarray]:
+            s_idx = int((rel_start_ms / 1000.0) * framerate)
+            e_idx = int((rel_end_ms / 1000.0) * framerate)
+            if e_idx <= s_idx or s_idx >= len(full_audio):
+                return None
+            seg = full_audio[s_idx:min(e_idx, len(full_audio))]
+            return seg if len(seg) > 0 else None
+
+        def _is_non_dialogue_ev(ev_obj: Any) -> bool:
+            return bool(
+                getattr(ev_obj, "is_sign", False)
+                or getattr(ev_obj, "is_song", False)
+                or _is_sign_whisper_event(ev_obj)
+            )
+
         results = {}
         prev_dbfs: Optional[float] = None
 
-        # Compute median RMS across scene events for relative dynamics
+        # Compute median RMS across spoken dialogue events for relative dynamics
         scene_rms_vals = []
         for _, ev_item in events:
+            if _is_non_dialogue_ev(ev_item):
+                continue
             r_start = max(0, ev_item.start - batch_start_ms)
             r_end = max(r_start + 200, ev_item.end - batch_start_ms)
-            seg_s = cls.read_wav_segment(wav_path, r_start, r_end)
+            seg_s = _slice_pcm(r_start, r_end)
             if seg_s is not None and len(seg_s) >= 400:
                 seg_rms = float(np.sqrt(np.mean(seg_s ** 2)))
                 if seg_rms > 1.0:
@@ -163,11 +211,13 @@ class AudioProsodyEngine:
         median_rms = float(np.median(scene_rms_vals)) if scene_rms_vals else 0.0
 
         for b_id, ev in events:
+            if _is_non_dialogue_ev(ev):
+                continue
             # Relative timestamp in WAV slice
             rel_start = max(0, ev.start - batch_start_ms)
             rel_end = max(rel_start + 200, ev.end - batch_start_ms)
 
-            samples = cls.read_wav_segment(wav_path, rel_start, rel_end)
+            samples = _slice_pcm(rel_start, rel_end)
             if samples is None or len(samples) < 400:
                 continue
 
@@ -311,7 +361,7 @@ class AudioProsodyEngine:
         prosody_lower = (prosody_tag or "").lower()
         whisper_lower = (whisper_text or "").lower()
 
-        has_fonic_tremble = "płacz" in prosody_lower or "drżenie głosu" in prosody_lower or (energy_std is not None and energy_std > 0.90)
+        has_fonic_tremble = "płacz" in prosody_lower or "drżenie głosu" in prosody_lower or (energy_std is not None and energy_std > 1.15)
 
         # 1. HARD_PANIC_TOKENS: semantically unambiguous panic triggers
         has_hard_panic = any(k in whisper_lower for k in cls.HARD_PANIC_TOKENS) or any(

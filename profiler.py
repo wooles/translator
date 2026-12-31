@@ -497,6 +497,7 @@ def format_lean_episode_brief(
     character_audio_transcriptions: Optional[Dict[str, str]] = None,
     include_glossary: bool = True,
     bible_declensions: Optional[Dict[str, Any]] = None,
+    gender_ssot: Optional[Any] = None,
     **kwargs,
 ) -> str:
     """Formats episode profile into a lean, ultra-focused brief (< 400-500 words) to prevent cognitive saturation."""
@@ -559,6 +560,36 @@ def format_lean_episode_brief(
                     lines.append(f"  - Idiom {t_en} = {t_pl}")
 
     # Characters with confirmed gender and appositions
+    def _resolve_ssot_brief_gender(char_name: str, fallback_g: Any) -> Tuple[str, bool]:
+        """Standard 16.1: When gender_ssot is supplied, emit ONLY verified P0 gender; hide Profiler guesses for non-P0."""
+        if gender_ssot is None:
+            return str(fallback_g or ""), True
+        rec = None
+        if hasattr(gender_ssot, "resolve"):
+            try:
+                rec = gender_ssot.resolve(char_name)
+            except Exception:
+                rec = None
+        is_ver_p0 = False
+        if hasattr(gender_ssot, "is_verified_p0"):
+            try:
+                is_ver_p0 = bool(gender_ssot.is_verified_p0(char_name))
+            except Exception:
+                is_ver_p0 = False
+        elif rec is not None:
+            is_ver_p0 = bool(
+                getattr(rec, "is_verified_p0", False)
+                or (
+                    str(getattr(rec, "priority", "") or "").upper() == "P0"
+                    and bool(getattr(rec, "has_verified_gender", False))
+                )
+            )
+        if is_ver_p0 and rec is not None:
+            rec_g = str(getattr(rec, "gender", "") or "").strip().upper()
+            if rec_g in ("MALE", "FEMALE"):
+                return rec_g, True
+        return "(płeć niezweryfikowana — weryfikuj z audio/kadru)", False
+
     dossiers = _get(profile, "character_dossiers")
     rels = _get(profile, "characters")
     if dossiers or rels:
@@ -573,11 +604,15 @@ def format_lean_episode_brief(
                     g = _get(cd, "gender", "")
                     role = _get(cd, "age_and_role", "")
                     voc = _get(cd, "vocal_profile", "")
-                    if any(w in str(role).lower() for w in ["cesarzowa", "chatun", "żona", "córka", "matka", "księżniczka"]):
-                        g = "kobieta"
                     from series_memory import is_inherently_female_name
-                    if not g and is_inherently_female_name(name):
-                        g = "kobieta"
+                    if gender_ssot is not None:
+                        g, is_ssot_verified = _resolve_ssot_brief_gender(name, g)
+                    else:
+                        is_ssot_verified = True
+                        if any(w in str(role).lower() for w in ["cesarzowa", "chatun", "żona", "córka", "matka", "księżniczka"]):
+                            g = "kobieta"
+                        if not g and is_inherently_female_name(name):
+                            g = "kobieta"
                     lines.append(f"  - {name}: {g} ({role})")
                     dial_cat = _get(cd, "dialect_category", "")
                     speech_style = _get(cd, "speech_style_pl", "")
@@ -603,14 +638,17 @@ def format_lean_episode_brief(
                         lines.append(f"    Styl i idiolekt: {combined_style}")
                     if has_dialect_indicator:
                         lines.append("    Rejestr: wyrazista gwara / stylizacja środowiskowa")
-                    if str(g).lower() in ("female", "kobieta") and (is_inherently_female_name(name) or any(w in (str(role) + " " + str(voc)).lower() for w in ["alt", "starsza", "dojrzała", "ochrypł", "babci", "matron", "cesarzow", "chatun", "służąc", "niewolnic", "powiernicz", "kobieta", "dziewczyn"])):
+                    if is_ssot_verified and str(g).lower() in ("female", "kobieta") and (is_inherently_female_name(name) or any(w in (str(role) + " " + str(voc)).lower() for w in ["alt", "starsza", "dojrzała", "ochrypł", "babci", "matron", "cesarzow", "chatun", "służąc", "niewolnic", "powiernicz", "kobieta", "dziewczyn"])):
                         lines.append(f"    OCHRONA PŁCI ({name}): KOBIETA – konsekwentne stosowanie żeńskich końcówek czasu przeszłego i trybu przypuszczającego (-łam, -łabym, -łaś).") # Standard 9.0 Invariant
         if rels:
             if isinstance(rels, dict):
+                from series_memory import is_inherently_female_name
                 for spk, info in list(rels.items())[:20]:
                     role = _get(info, "role", "") or _get(info, "age_and_role", "")
                     g = _get(info, "gender", "")
-                    if not g and is_inherently_female_name(spk):
+                    if gender_ssot is not None:
+                        g, _ = _resolve_ssot_brief_gender(spk, g)
+                    elif not g and is_inherently_female_name(spk):
                         g = "kobieta"
                     lines.append(f"  - {spk}: {g} ({role})")
                     spk_audio = character_audio_transcriptions.get(spk, "") if character_audio_transcriptions and isinstance(character_audio_transcriptions, dict) else ""
@@ -1976,7 +2014,7 @@ def extract_japanese_audio_track(video_path: Union[str, Path], output_wav: Union
         str(o_path),
     ]
     if execute and v_path.exists():
-        subprocess.run(cmd, capture_output=True, check=True)
+        subprocess.run(cmd, capture_output=True, check=True, timeout=120)
     return cmd
 
 

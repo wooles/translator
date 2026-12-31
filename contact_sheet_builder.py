@@ -100,16 +100,21 @@ def select_2p_contact_sheet_targets(
         if pos >= len(line_metadata):
             break
         meta = line_metadata[pos] or {}
-        is_mixed = bool(meta.get("is_mixed_scene"))
-        is_uncertain_num = bool(meta.get("is_uncertain_2p_number"))
         if (
             meta.get("is_sign")
             or meta.get("is_song")
             or meta.get("is_internal_monologue")
-            or (not is_mixed and not is_uncertain_num)
-            or not meta.get("is_2p_line")
-            or meta.get("is_generic_2p")
         ):
+            continue
+        is_mixed = bool(meta.get("is_mixed_scene"))
+        is_uncertain_num = bool(meta.get("is_uncertain_2p_number"))
+        is_unverified_gender = bool(meta.get("is_unverified_gender_line"))
+        is_2p_eligible = (
+            (is_mixed or is_uncertain_num)
+            and bool(meta.get("is_2p_line"))
+            and not bool(meta.get("is_generic_2p"))
+        )
+        if not is_2p_eligible and not is_unverified_gender:
             continue
 
         orig_idx = int(entry[0])
@@ -118,13 +123,17 @@ def select_2p_contact_sheet_targets(
         end_ms = int(getattr(ev, "end", start_ms) or start_ms)
         ts_ms = (start_ms + end_ms) // 2
         speaker = str(meta.get("speaker") or getattr(ev, "name", "") or "").strip()
-        is_uncertain_mixed = is_mixed and bool(meta.get("is_uncertain_2p"))
-        is_priority_uncertain = is_uncertain_mixed or is_uncertain_num
-        reason = (
-            "uncertain_2p_mixed"
-            if is_uncertain_mixed
-            else ("uncertain_2p_number" if is_uncertain_num else "all_2p_mixed_c_plus")
-        )
+        is_uncertain_mixed = is_2p_eligible and is_mixed and bool(meta.get("is_uncertain_2p"))
+        is_uncertain_num_eff = is_2p_eligible and is_uncertain_num
+        is_priority_uncertain = is_uncertain_mixed or is_uncertain_num_eff or is_unverified_gender
+        if is_uncertain_mixed:
+            reason = "uncertain_2p_mixed"
+        elif is_uncertain_num_eff:
+            reason = "uncertain_2p_number"
+        elif is_unverified_gender:
+            reason = "unverified_gender_visual"
+        else:
+            reason = "all_2p_mixed_c_plus"
         target = ContactSheetTarget(
             local_id=pos + 1,
             orig_idx=orig_idx,

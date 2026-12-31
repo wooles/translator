@@ -2858,6 +2858,7 @@ def evaluate_episode_e1(
     flash_batches: List[Tuple[str, Any, str]] = []
     profiler_genders: Dict[str, Tuple[str, str]] = {}
     bible_genders: Dict[str, Tuple[str, str]] = {}
+    bible_verified_p0_keys: set = set()
     bible_records: Dict[str, Dict[str, Any]] = {}
     bible_declensions: Dict[str, Any] = {}
     bible_alias_p0_gender: Dict[str, str] = {}
@@ -3047,6 +3048,21 @@ def evaluate_episode_e1(
                     bible_summary_slug = _bslug
             reg = payload.get("character_registry") or {}
             if isinstance(reg, dict):
+                _e1_non_p0_sources = frozenset({
+                    "whisper_audio",
+                    "f0_audio",
+                    "profiler_inference",
+                    "whisper",
+                    "lexical_role",
+                    "gemini_parametric",
+                    "declension_inference",
+                    "relation_inference",
+                    "contradicted_by_en_script",
+                })
+                _e1_audio_desc_re = re.compile(
+                    r"(?:zweryfikowano\s+z\s+audio|audio\s+seiy[uū]|whisper|f0_audio)",
+                    re.IGNORECASE,
+                )
                 _e1_non_var_p0_al: Dict[str, str] = {}
                 for char_name, char_data in reg.items():
                     if not isinstance(char_data, dict):
@@ -3054,7 +3070,10 @@ def evaluate_episode_e1(
                     cname = str(char_name).strip()
                     gen = str(char_data.get("gender") or "").strip().upper()
                     bible_records[cname.lower()] = char_data
-                    is_p0_rec = (char_data.get("priority") == "P0") or bool(char_data.get("has_verified_gender"))
+                    _prov_src = str(char_data.get("gender_source") or char_data.get("source") or "").strip().lower()
+                    _prov_desc = str(char_data.get("description") or "")
+                    _is_heur_prov = (_prov_src in _e1_non_p0_sources) or bool(_e1_audio_desc_re.search(_prov_desc))
+                    is_p0_rec = ((char_data.get("priority") == "P0") or bool(char_data.get("has_verified_gender"))) and not _is_heur_prov
                     _c_toks = cname.split()
                     _is_age_var_c = (len(_c_toks) >= 2 and _c_toks[0].lower() in _AGE_VARIANT_PREFIXES)
                     if cname and gen in ("MALE", "FEMALE"):
@@ -3067,6 +3086,7 @@ def evaluate_episode_e1(
                                     continue
                                 bible_alias_gender_set.setdefault(al_str, set()).add(gen)
                         if is_p0_rec:
+                            bible_verified_p0_keys.add(cname.lower())
                             bible_alias_p0_gender[cname.lower()] = gen
                             if not _is_age_var_c:
                                 _e1_non_var_p0_al[cname.lower()] = gen
@@ -3340,6 +3360,7 @@ def evaluate_episode_e1(
                         if _ov_gen in ("MALE", "FEMALE"):
                             _ov_low = str(_ov_name).strip().lower()
                             g4_explicit_override_keys.add(_ov_low)
+                            bible_verified_p0_keys.add(_ov_low)
                             g4_and_age_synced_genders[_ov_low] = _ov_gen
                             bible_genders[_ov_low] = (_ov_name, _ov_gen)
                             bible_alias_p0_gender[_ov_low] = _ov_gen
@@ -3420,20 +3441,31 @@ def evaluate_episode_e1(
             bible_alias_p0_gender[_base_low] = _base_g
             bible_alias_gender_set[_base_low] = {_base_g}
 
-    # RED 9: PROFILER_BIBLE_GENDER_CONTRADICTION
+    # RED 9: PROFILER_BIBLE_GENDER_CONTRADICTION (Standard 16.1: RED ONLY for verified P0 / G4 override)
     for key_low in sorted(set(profiler_genders) & set(bible_genders)):
         p_name, p_gen = profiler_genders[key_low]
         b_name, b_gen = bible_genders[key_low]
         if p_gen != b_gen:
-            red_flags.append(
-                {
-                    "code": "PROFILER_BIBLE_GENDER_CONTRADICTION",
-                    "line_id": None,
-                    "ass_idx": None,
-                    "snippet": f"{p_name}: profiler={p_gen} vs bible={b_gen}",
-                    "detail": f"Gender contradiction for '{b_name}': profile_prepass={p_gen} != series_bible={b_gen}.",
-                }
-            )
+            if key_low in bible_verified_p0_keys or key_low in g4_explicit_override_keys:
+                red_flags.append(
+                    {
+                        "code": "PROFILER_BIBLE_GENDER_CONTRADICTION",
+                        "line_id": None,
+                        "ass_idx": None,
+                        "snippet": f"{p_name}: profiler={p_gen} vs bible={b_gen}",
+                        "detail": f"Gender contradiction for '{b_name}': profile_prepass={p_gen} != series_bible={b_gen}.",
+                    }
+                )
+            else:
+                info_flags.append(
+                    {
+                        "code": "PROFILER_BIBLE_P1_GENDER_DISAGREEMENT",
+                        "line_id": None,
+                        "ass_idx": None,
+                        "snippet": f"{p_name}: profiler={p_gen} vs bible_p1={b_gen}",
+                        "detail": f"Unverified P1 gender disagreement for '{b_name}': profile_prepass={p_gen} != series_bible(P1)={b_gen}.",
+                    }
+                )
 
     # Build post-sort aligned line_evolution map ONCE and reverse-index orig line_id -> (pl_idx, pl_ev)
     aligned_le_map = _align_line_evolutions(pl_dialogues, line_evolutions)

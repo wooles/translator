@@ -104,7 +104,31 @@ class WhisperDisambiguator:
         "君": r"(?<![\u4e00-\u9fff\u3040-\u30ff])君(?=[はがのもにをと、,\s]|$)",
         "手前": r"手前(?=[はがも！!…\s、,]|$)",
         "皆": r"皆(?!無|既|殺)",
+        "うち": r"うち(?=[はがもをだっ、。！？])",
+        "uchi": r"(?<![A-Za-z])uchi\s+(?:wa|ga|mo|o|wo|da|tte)\b",
     }
+
+    _SELF_ID_YOUNG_BOY_EN_RE = re.compile(
+        r"\b(?:i\s+am|i['’]m)\s+(?:just\s+|only\s+|still\s+|a\s+|an\s+|the\s+|your\s+)*"
+        r"(?:boy|lad|kiddo|son|little\s+guy|young\s+master|schoolboy|young\s+man)\b",
+        re.IGNORECASE,
+    )
+    _SELF_ID_YOUNG_GIRL_EN_RE = re.compile(
+        r"\b(?:i\s+am|i['’]m)\s+(?:just\s+|only\s+|still\s+|a\s+|an\s+|the\s+|your\s+)*"
+        r"(?:little\s+girl|girl|lass|missy|young\s+lady|daughter|little\s+lady|schoolgirl)\b",
+        re.IGNORECASE,
+    )
+    _FEMALE_IMPERATIVE_RE = re.compile(
+        r"(?:(?:nasai|choudai)(?=$|[\s.,!?…\]\)~])|(?:なさい|ちょうだい)(?=$|[\s.,。、!?！？…」』\)\]~〜]))",
+        re.IGNORECASE,
+    )
+    _MALE_IMPERATIVE_RE = re.compile(
+        r"(?:\b(?:tamae|kure|shiro|koi|koiyo|miro|yare)\b(?=\s*(?:[!?.…,\]]|$))|"
+        r"(?:たまえ|くれ|(?<!う)しろ|来い|見ろ|やれ)(?=\s*(?:[!！?？.。、…‥,\]]|$)))",
+        re.IGNORECASE,
+    )
+    _FEMALE_CHAN_VOC_RE = re.compile(r"(?:(?:^|[\s\-])chan\b|ちゃん|チャン)", re.IGNORECASE)
+    _MALE_KUN_VOC_RE = re.compile(r"(?:(?:^|[\s\-])kun\b|くん|クン|[\u4e00-\u9fff\u3040-\u30ff]君(?=$|[\s.,。、!?！？…]))", re.IGNORECASE)
 
     @classmethod
     def _match_jp_token(cls, m: str, text: str) -> bool:
@@ -171,15 +195,15 @@ class WhisperDisambiguator:
     ]
     MALE_1ST_PERSON = [
         "ore", "俺", "おれ", "オレ", "boku", "僕", "ぼく", "ボク", "oira", "おいら", "オイラ", "washi", "わし",
-        "sessha", "拙者", "ware", "我", "wagahai", "吾輩", "jibun", "自分"
+        "sessha", "拙者", "ware", "我", "wagahai", "吾輩"
     ]
     FEMALE_1ST_PERSON = [
-        "atashi", "あたし", "アタシ", "atai", "あtai", "アタイ", "atakushi",
+        "atashi", "あたし", "アタシ", "atai", "あたい", "アタイ", "atakushi",
         "warawa", "妾", "uchi", "うち"
     ]
     FEMALE_SENTENCE_PARTICLES = [
         "kashira", "かしら", "wa yo", "わよ", "none", "のね",
-        "no yo", "のよ", "te yo", "てよ", "koto", "こと", "wa", "わ", "mono", "もの"
+        "no yo", "のよ", "te yo", "てよ", "wa", "わ"
     ]
     MALE_SENTENCE_PARTICLES = [
         "da zo", "だぞ", "da ze", "だぜ", "zo", "ぜ", "ぞ", "kai", "かい"
@@ -295,12 +319,15 @@ class WhisperDisambiguator:
             for m in cls.MALE_SENTENCE_PARTICLES
         )
 
-        has_young_boy_jp = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.YOUNG_BOY_JP_MARKERS)
-        has_young_boy_en = any(re.search(rf"\b{re.escape(m)}\b", en_lower) for m in cls.YOUNG_BOY_EN_MARKERS)
-        has_young_girl_jp = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.YOUNG_GIRL_JP_MARKERS)
-        has_young_girl_en = any(re.search(rf"\b{re.escape(m)}\b", en_lower) for m in cls.YOUNG_GIRL_EN_MARKERS)
-        has_female_imperatives = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.FEMALE_IMPERATIVES)
-        has_male_imperatives = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.MALE_IMPERATIVES)
+        has_young_boy_jp = any(
+            cls._match_jp_token(m, jp_lower)
+            for m in ("boku", "僕", "ぼく", "ボク", "oira", "おいら", "オイラ")
+        )
+        has_young_boy_en = bool(cls._SELF_ID_YOUNG_BOY_EN_RE.search(en_lower))
+        has_young_girl_jp = False
+        has_young_girl_en = bool(cls._SELF_ID_YOUNG_GIRL_EN_RE.search(en_lower))
+        has_female_imperatives = bool(cls._FEMALE_IMPERATIVE_RE.search(jp_lower))
+        has_male_imperatives = bool(cls._MALE_IMPERATIVE_RE.search(jp_lower))
 
         spk_is_boy_role = False
         spk_is_girl_role = False
@@ -309,12 +336,25 @@ class WhisperDisambiguator:
         if speaker and (character_registry or series_bible):
             clean_spk = re.sub(r"\s*\(.*?\)", "", speaker).strip().lower()
             spk_desc = ""
-            if character_registry and clean_spk in character_registry:
-                c_val = character_registry[clean_spk]
-                spk_desc = (c_val.get("description", "") if isinstance(c_val, dict) else str(c_val)).lower()
-            elif series_bible and hasattr(series_bible, "data") and "characters" in series_bible.data:
-                b_val = series_bible.data["characters"].get(clean_spk, {})
-                spk_desc = (b_val.get("description", "") if isinstance(b_val, dict) else str(b_val)).lower()
+            if character_registry:
+                c_val = character_registry.get(clean_spk)
+                if c_val is None:
+                    for rk, rv in character_registry.items():
+                        if re.sub(r"\s*\(.*?\)", "", str(rk)).strip().lower() == clean_spk:
+                            c_val = rv
+                            break
+                if c_val is not None:
+                    spk_desc = (c_val.get("description", "") if isinstance(c_val, dict) else str(c_val)).lower()
+            if not spk_desc and series_bible and hasattr(series_bible, "data") and "characters" in series_bible.data:
+                sb_chars = series_bible.data["characters"]
+                b_val = sb_chars.get(clean_spk)
+                if b_val is None:
+                    for bk, bv in sb_chars.items():
+                        if re.sub(r"\s*\(.*?\)", "", str(bk)).strip().lower() == clean_spk:
+                            b_val = bv
+                            break
+                if b_val is not None:
+                    spk_desc = (b_val.get("description", "") if isinstance(b_val, dict) else str(b_val)).lower()
             if any(k in spk_desc for k in ["chłopiec", "chłopak", "boy", "syn", "młodzieniec", "książę", "dziecko płci męskiej", "uczeń", "schoolboy", "lad"]):
                 spk_is_boy_role = True
             if any(k in spk_desc for k in ["dziewczynka", "girl", "córka", "panienka", "mała dziewczynka", "uczennica", "schoolgirl", "lass"]):
@@ -372,11 +412,11 @@ class WhisperDisambiguator:
         ))
 
         # Adresatywne znaczniki tytularne i wiekowe
-        has_chan = any(m in jp_lower for m in cls.FEMALE_HONORIFIC_VOCATIVES)
-        has_kun = any(m in jp_lower for m in cls.MALE_HONORIFIC_VOCATIVES)
-        has_boy_addr_jp = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in ["bocchan", "坊ちゃん", "bozu", "坊主", "kozo", "小僧", "shounen", "少年", "otouto", "弟"])
+        has_chan = bool(cls._FEMALE_CHAN_VOC_RE.search(jp_lower))
+        has_kun = bool(cls._MALE_KUN_VOC_RE.search(jp_lower))
+        has_boy_addr_jp = any(cls._match_jp_token(m, jp_lower) for m in ["bocchan", "坊ちゃん", "bozu", "坊主", "kozo", "小僧", "shounen", "少年", "otouto", "弟"])
         has_boy_addr_en = any(re.search(rf"\b{re.escape(m)}\b", en_lower) for m in ["boy", "lad", "kiddo", "son", "young master"])
-        has_girl_addr_jp = any(re.search(rf"\b{re.escape(m)}\b", jp_lower) or m in jp_lower for m in cls.YOUNG_GIRL_JP_MARKERS)
+        has_girl_addr_jp = any(cls._match_jp_token(m, jp_lower) for m in cls.YOUNG_GIRL_JP_MARKERS)
         has_girl_addr_en = any(re.search(rf"\b{re.escape(m)}\b", en_lower) for m in cls.YOUNG_GIRL_EN_MARKERS)
 
         if has_dual_jp or has_dual_en:
@@ -390,7 +430,7 @@ class WhisperDisambiguator:
             # Liczbę pojedynczą adresata przypisujemy wyłącznie przy twardym dowodzie obecności zaimka 2. os.,
             # wołacza lub tytulatury adresatywnej. W przeciwnym razie liczba adresata pozostaje None (Zero-Evidence Invariance Gate).
             has_2nd_person = any(cls._match_jp_token(m, jp_lower) for m in cls.MASC_INFORMAL_2ND_PERSON + cls.EQUAL_JUNIOR_2ND_PERSON + ["anata", "あなた"]) or bool(re.search(r"\b(?:you|your|yours|yourself)\b", en_lower))
-            if has_2nd_person or has_boy_addr_jp or has_boy_addr_en or has_girl_addr_jp or has_girl_addr_en:
+            if has_2nd_person or has_boy_addr_jp or has_boy_addr_en or has_girl_addr_jp or has_girl_addr_en or has_chan or has_kun:
                 tag.addressee_number = "SINGULAR"
             else:
                 tag.addressee_number = None
@@ -500,7 +540,7 @@ class WhisperDisambiguator:
                 "nai", "ない", "masen", "ません", "nakatta", "なかった", "janai", "じゃない"
             ]) or bool(re.search(r"\bnie\s+[a-ząćęłńóśźż]+", prev_pl, re.IGNORECASE))
         )
-        curr_is_affirmative_jp = any(re.search(rf"\b{re.escape(t)}\b", jp_lower) or t in jp_lower for t in cls.AFFIRMATIVE_JP_TOKENS)
+        curr_is_affirmative_jp = any(cls._match_jp_token(t, jp_lower) for t in cls.AFFIRMATIVE_JP_TOKENS)
 
         if time_gap_ms < 6000 and is_prev_neg_q and curr_is_affirmative_jp:
             tag.polar_response = "NEGATIVE_CONFIRM"

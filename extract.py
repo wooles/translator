@@ -27,13 +27,13 @@ def get_video_streams_info(video_path: str) -> Dict[str, Any]:
         video_path
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=30)
         return json.loads(result.stdout)
     except Exception as e:
         logger.debug(f"ffprobe stream probe failed for {video_path}: {e}")
         # Standard 11.1 (LUKA-E1-03): Fallback parsing ffmpeg -i output
         try:
-            ff_res = subprocess.run(["ffmpeg", "-i", video_path], capture_output=True, text=True)
+            ff_res = subprocess.run(["ffmpeg", "-i", video_path], capture_output=True, text=True, timeout=30)
             streams = []
             for line in (ff_res.stderr or "").splitlines():
                 if "Stream #0:" in line and "Audio:" in line:
@@ -106,7 +106,7 @@ def extract_embedded_subtitles(video_path: str, sub_index: int = 0, output_path:
         "-map", f"0:s:{sub_index}",
         output_path
     ]
-    subprocess.run(cmd, capture_output=True, text=True, check=True)
+    subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
     return output_path
 
 def extract_frame_at_timestamp(
@@ -137,7 +137,7 @@ def extract_frame_at_timestamp(
         output_path
     ]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=30)
     except Exception:
         # Fallback if scale filter has syntax variance
         fallback_cmd = [
@@ -149,7 +149,7 @@ def extract_frame_at_timestamp(
             "-q:v", "3",
             output_path
         ]
-        subprocess.run(fallback_cmd, capture_output=True, text=True, check=True)
+        subprocess.run(fallback_cmd, capture_output=True, text=True, check=True, timeout=30)
 
     # Frame optimization with Pillow (progressive slim JPEG for sub-20ms upload)
     try:
@@ -219,7 +219,7 @@ def extract_audio_slice(
         output_path
     ])
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
         return output_path
     except Exception as e:
         if os.path.exists(output_path):
@@ -230,13 +230,19 @@ def extract_audio_slice(
         raise e
 
 
+_SRT_NON_DIALOGUE_TOKEN_RE = re.compile(
+    r"(?:^|[\s_\-\(\)\[\]])(?:sign|signs|title|titles|caption|captions|song|songs|op\d*|ed\d*|lyrics?|screen|szyld|napis)(?:$|[\s_\-\(\)\[\]])",
+    re.IGNORECASE,
+)
+
+
 def _is_srt_non_dialogue_event(ev: Any) -> bool:
     """Determines whether a segmented subtitle event is an on-screen sign or song."""
     if getattr(ev, "is_sign", False) or getattr(ev, "is_song", False):
         return True
     style_low = str(getattr(ev, "style", "") or "").lower()
     name_low = str(getattr(ev, "name", "") or "").lower()
-    if any(k in style_low or k in name_low for k in ("sign", "title", "caption", "song", "op", "ed", "lyric", "screen", "szyld", "napis")):
+    if _SRT_NON_DIALOGUE_TOKEN_RE.search(style_low) or _SRT_NON_DIALOGUE_TOKEN_RE.search(name_low):
         return True
     raw = str(getattr(ev, "text", "") or "")
     if re.search(r"\\(?:pos|move|clip|iclip|org|fad|t)\(", raw) or r"\p1" in raw:

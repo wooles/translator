@@ -306,7 +306,8 @@ Zwróć wynik w formacie JSON zgodnym ze schematem DetectedSign."""
                 if not frame_path or not os.path.exists(frame_path):
                     continue
 
-                pil_img = Image.open(frame_path)
+                with Image.open(frame_path) as raw_im:
+                    pil_img = raw_im.copy()
                 
                 try:
                     gen_cfg_kwargs = {

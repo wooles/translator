@@ -66,6 +66,9 @@ _NON_P0_PROVENANCE_SOURCES: FrozenSet[str] = frozenset({
     "profiler_inference",
     "whisper",
     "lexical_role",
+    "gemini_parametric",
+    "declension_inference",
+    "relation_inference",
 })
 _ORDINAL_EXTRA_ACTOR_RE = re.compile(
     r"^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+(?:\s+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż\-]+){0,3}(?:\s+(?:[A-Z]|\d+)|\d+)$"
@@ -7006,7 +7009,14 @@ class SeriesBible:
         z danymi z metadanych serii (Krok 3) oraz profilera odcinka (Krok 5).
         Zapewnia pełne pokrycie postaci obecnych i wspominanych oraz priorytet P0.
         """
-        if anilist_meta:
+        is_parametric_src = bool(
+            anilist_meta
+            and (
+                str(anilist_meta.get("source") or "").strip().lower() == "gemini_parametric"
+                or bool(anilist_meta.get("is_parametric_fallback"))
+            )
+        )
+        if anilist_meta and not is_parametric_src:
             self.register_anilist_meta(anilist_meta)
         with self._lock:
             # 1. Postacie z anilist_meta
@@ -7036,10 +7046,20 @@ class SeriesBible:
                             gen_norm = "MALE"
                             break
 
-                    # Standard 15.0 (U-3): Never promote unverified P1/P2 local_series_bible records to P0
-                    c_has_ver = bool(c.get("has_verified_gender")) if ("has_verified_gender" in c or is_local_bible_src) else bool(gen_norm)
-                    c_priority = str(c.get("priority") or ("P0" if (c_has_ver and gen_norm) else ("P1" if gen_norm else "P2")))
-                    c_conf = float(c.get("confidence")) if c.get("confidence") is not None else (0.95 if (c_has_ver and gen_norm) else (0.85 if gen_norm else 0.50))
+                    # Standard 15.0 (U-3) + 16.1: Never promote parametric fallback or unverified P1/P2 local_series_bible records to P0
+                    c_item_is_parametric = (
+                        is_parametric_src
+                        or str(c.get("gender_source") or "").strip().lower() == "gemini_parametric"
+                    )
+                    if c_item_is_parametric:
+                        c_has_ver = False
+                        c_priority = "P1" if gen_norm else "P2"
+                        raw_p_conf = float(c.get("confidence")) if c.get("confidence") is not None else 0.70
+                        c_conf = min(raw_p_conf, 0.75) if gen_norm else 0.50
+                    else:
+                        c_has_ver = bool(c.get("has_verified_gender")) if ("has_verified_gender" in c or is_local_bible_src) else bool(gen_norm)
+                        c_priority = str(c.get("priority") or ("P0" if (c_has_ver and gen_norm) else ("P1" if gen_norm else "P2")))
+                        c_conf = float(c.get("confidence")) if c.get("confidence") is not None else (0.95 if (c_has_ver and gen_norm) else (0.85 if gen_norm else 0.50))
 
                     existing = self.data["characters"].get(c_name)
                     if not existing or not isinstance(existing, dict):
@@ -7047,18 +7067,23 @@ class SeriesBible:
                             name=c_name,
                             gender=gen_norm or "UNKNOWN",
                             description=c_desc,
-                            has_verified_gender=bool(c_has_ver and gen_norm),
+                            has_verified_gender=bool(c_has_ver and gen_norm and not c_item_is_parametric),
                             priority=c_priority,
                             role=c_role
                         )
                         if c_name in self.data["characters"] and isinstance(self.data["characters"][c_name], dict):
                             self.data["characters"][c_name]["confidence"] = c_conf
+                            if c_item_is_parametric:
+                                self.data["characters"][c_name]["has_verified_gender"] = False
+                                self.data["characters"][c_name]["priority"] = c_priority
+                                self.data["characters"][c_name]["gender_source"] = "gemini_parametric"
+                                self.data["characters"][c_name]["source"] = "gemini_parametric"
                             if isinstance(c.get("aliases"), list) and c["aliases"]:
                                 existing_al = self.data["characters"][c_name].setdefault("aliases", [])
                                 for al in c["aliases"]:
                                     if al and al not in existing_al:
                                         existing_al.append(al)
-                    elif not is_local_bible_src:
+                    elif not is_local_bible_src and not c_item_is_parametric:
                         existing_src = str(existing.get("source") or "").strip().lower()
                         existing_desc = str(existing.get("description") or "").lower()
                         is_stale_qg = (
@@ -8550,9 +8575,10 @@ class SeriesBible:
                                     "gender": g,
                                     "grammatical_gender": "MASCULINE" if g == "MALE" else "FEMININE",
                                     "description": f"{'kobieta' if g == 'FEMALE' else 'mężczyzna'} (postać)",
-                                    "has_verified_gender": True,
-                                    "confidence": 0.95,
-                                    "priority": "P0"
+                                    "has_verified_gender": False,
+                                    "confidence": 0.80,
+                                    "priority": "P1",
+                                    "gender_source": "declension_inference",
                                 }
 
             # Reconstruct missing ANTHROPONYM characters from relationships / relations
@@ -8618,9 +8644,10 @@ class SeriesBible:
                                         "gender": "FEMALE",
                                         "grammatical_gender": "FEMININE",
                                         "description": "kobieta (postać)",
-                                        "has_verified_gender": True,
-                                        "confidence": 0.95,
-                                        "priority": "P0",
+                                        "has_verified_gender": False,
+                                        "confidence": 0.80,
+                                        "priority": "P1",
+                                        "gender_source": "relation_inference",
                                         "aliases": [cand_clean],
                                         "entity_category": EntityCategory.ANTHROPONYM.value
                                     }
@@ -8629,9 +8656,10 @@ class SeriesBible:
                                         "gender": "MALE",
                                         "grammatical_gender": "MASCULINE",
                                         "description": "mężczyzna (postać)",
-                                        "has_verified_gender": True,
-                                        "confidence": 0.95,
-                                        "priority": "P0",
+                                        "has_verified_gender": False,
+                                        "confidence": 0.80,
+                                        "priority": "P1",
+                                        "gender_source": "relation_inference",
                                         "aliases": [cand_clean],
                                         "entity_category": EntityCategory.ANTHROPONYM.value
                                     }
@@ -10448,32 +10476,40 @@ class SeriesBible:
                     words_a = set(re.findall(r"\b[a-ząćęłńóśźż]+\b", role_a))
                     words_b = set(re.findall(r"\b[a-ząćęłńóśźż]+\b", role_b))
 
+                    def _apply_rel_role_gender(char_rec: Dict[str, Any], g_val: str) -> None:
+                        _was_ver_non_heur_p0 = (
+                            (
+                                bool(char_rec.get("has_verified_gender"))
+                                or str(char_rec.get("priority") or "").strip().upper() == "P0"
+                            )
+                            and not _is_non_p0_provenance_record(char_rec)
+                        )
+                        char_rec["gender"] = g_val
+                        char_rec["grammatical_gender"] = "FEMININE" if g_val == "FEMALE" else "MASCULINE"
+                        if _was_ver_non_heur_p0:
+                            char_rec["has_verified_gender"] = True
+                            char_rec["confidence"] = 0.95
+                            char_rec["priority"] = "P0"
+                        else:
+                            char_rec["has_verified_gender"] = False
+                            char_rec["confidence"] = 0.80
+                            char_rec["priority"] = "P1"
+                            char_rec["gender_source"] = "relation_inference"
+
                     if (words_a & FEMALE_ROLE_NOUNS) and not (words_a & MALE_ROLE_NOUNS):
                         char_a = chars.get(name_a) or next((v for k, v in chars.items() if k.lower() == name_a.lower()), None)
                         if char_a and isinstance(char_a, dict):
-                            char_a["gender"] = "FEMALE"
-                            char_a["grammatical_gender"] = "FEMININE"
-                            char_a["has_verified_gender"] = True
-                            char_a["confidence"] = 0.95
-                            char_a["priority"] = "P0"
+                            _apply_rel_role_gender(char_a, "FEMALE")
                     elif (words_a & MALE_ROLE_NOUNS) and not (words_a & FEMALE_ROLE_NOUNS):
                         char_a = chars.get(name_a) or next((v for k, v in chars.items() if k.lower() == name_a.lower()), None)
                         if char_a and isinstance(char_a, dict):
-                            char_a["gender"] = "MALE"
-                            char_a["grammatical_gender"] = "MASCULINE"
-                            char_a["has_verified_gender"] = True
-                            char_a["confidence"] = 0.95
-                            char_a["priority"] = "P0"
+                            _apply_rel_role_gender(char_a, "MALE")
 
                     has_fem_address = any(addr in desc_str.lower() for addr in ["'mała'", "'pani ", "'panienko "])
                     if ((words_b & FEMALE_ROLE_NOUNS) or has_fem_address) and not (words_b & MALE_ROLE_NOUNS):
                         char_b = chars.get(name_b) or next((v for k, v in chars.items() if k.lower() == name_b.lower()), None)
                         if char_b and isinstance(char_b, dict):
-                            char_b["gender"] = "FEMALE"
-                            char_b["grammatical_gender"] = "FEMININE"
-                            char_b["has_verified_gender"] = True
-                            char_b["confidence"] = 0.95
-                            char_b["priority"] = "P0"
+                            _apply_rel_role_gender(char_b, "FEMALE")
 
                         fem_tag = "[KOBIETA (Adresat) - W 2. os. lp. 'ty' wymóg form żeńskich: byłaś / zrobiłaś / jesteś pewna]"
                         new_desc = re.sub(
@@ -10490,11 +10526,7 @@ class SeriesBible:
                     elif (words_b & MALE_ROLE_NOUNS) and not (words_b & FEMALE_ROLE_NOUNS):
                         char_b = chars.get(name_b) or next((v for k, v in chars.items() if k.lower() == name_b.lower()), None)
                         if char_b and isinstance(char_b, dict):
-                            char_b["gender"] = "MALE"
-                            char_b["grammatical_gender"] = "MASCULINE"
-                            char_b["has_verified_gender"] = True
-                            char_b["confidence"] = 0.95
-                            char_b["priority"] = "P0"
+                            _apply_rel_role_gender(char_b, "MALE")
 
             if hasattr(self, "_inherit_age_variant_gender_from_base"):
                 self._inherit_age_variant_gender_from_base()
@@ -10575,6 +10607,7 @@ class SeriesBible:
 
                 resolved_gender = None
                 resolved_from_profiler_only = False
+                resolved_from_external_verified = False
                 if is_canonical_anilist:
                     canon_g = char_val.get("gender")
                     if rel_indicated_gender and rel_indicated_gender != canon_g:
@@ -10633,6 +10666,7 @@ class SeriesBible:
                                 )
                             if ext_gender in ("FEMALE", "MALE"):
                                 resolved_gender = ext_gender
+                                resolved_from_external_verified = True
 
                 if resolved_gender:
                     # Standard 16.0e: Protect verified non-heuristic P0 records from Profiler-only overwrites
@@ -10640,22 +10674,39 @@ class SeriesBible:
                         continue
                     char_val["gender"] = resolved_gender
                     char_val["grammatical_gender"] = "FEMININE" if resolved_gender == "FEMALE" else "MASCULINE"
-                    if resolved_from_profiler_only:
-                        char_val["has_verified_gender"] = False
-                        char_val["confidence"] = 0.80
-                        char_val["priority"] = "P1"
-                        char_val["gender_source"] = "profiler_inference"
-                    else:
+                    if resolved_from_external_verified:
                         char_val["has_verified_gender"] = True
                         char_val["confidence"] = 0.95
                         char_val["priority"] = "P0"
-                        if str(char_val.get("gender_source") or "").strip().lower() == "profiler_inference":
+                        if str(char_val.get("gender_source") or "").strip().lower() in _NON_P0_PROVENANCE_SOURCES:
                             char_val.pop("gender_source", None)
                         if isinstance(char_val.get("description"), str) and char_val["description"]:
                             if resolved_gender == "FEMALE":
                                 char_val["description"] = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", char_val["description"], flags=re.IGNORECASE)
                             elif resolved_gender == "MALE":
                                 char_val["description"] = re.sub(r"\bKOBIETA\b", "MĘŻCZYZNA", char_val["description"], flags=re.IGNORECASE)
+                    elif resolved_from_profiler_only:
+                        char_val["has_verified_gender"] = False
+                        char_val["confidence"] = 0.80
+                        char_val["priority"] = "P1"
+                        char_val["gender_source"] = "profiler_inference"
+                    elif is_verified_non_heuristic_p0:
+                        # Preserve existing verified non-heuristic P0 record when reconciling against explicit relations
+                        char_val["has_verified_gender"] = True
+                        char_val["confidence"] = 0.95
+                        char_val["priority"] = "P0"
+                        if isinstance(char_val.get("description"), str) and char_val["description"]:
+                            if resolved_gender == "FEMALE":
+                                char_val["description"] = re.sub(r"\bMĘŻCZYZNA\b", "KOBIETA", char_val["description"], flags=re.IGNORECASE)
+                            elif resolved_gender == "MALE":
+                                char_val["description"] = re.sub(r"\bKOBIETA\b", "MĘŻCZYZNA", char_val["description"], flags=re.IGNORECASE)
+                    else:
+                        # Standard 16.1: Relation/variant inference NEVER promotes non-P0 or heuristic records to P0
+                        char_val["has_verified_gender"] = False
+                        char_val["confidence"] = 0.80
+                        char_val["priority"] = "P1"
+                        if str(char_val.get("gender_source") or "").strip().lower() not in _NON_P0_PROVENANCE_SOURCES:
+                            char_val["gender_source"] = "relation_inference"
                     if "declensions" in self.data and isinstance(self.data["declensions"], dict):
                         keys_to_update = [char_name] + char_val.get("aliases", [])
                         for k_to_up in keys_to_update:
@@ -13029,17 +13080,24 @@ class SeriesBible:
                 continue
             mv = int(male_votes.get(canon_name, 0))
             fv = int(female_votes.get(canon_name, 0))
+            is_degradable = (
+                rec.priority != "P0"
+                or not rec.has_verified_gender
+                or rec.source in _NON_P0_PROVENANCE_SOURCES
+            )
             en_gender: Optional[str] = None
-            if (mv >= 2 and fv == 0) or (mv >= 3 and mv >= 4 * fv):
-                en_gender = "MALE"
-            elif (fv >= 2 and mv == 0) or (fv >= 3 and fv >= 4 * mv):
-                en_gender = "FEMALE"
+            if is_degradable:
+                # Standard 16.1: For unverified P1 provenance, >= 1 unambiguous conflict-free EN 3P vote degrades to UNKNOWN
+                if (mv >= 1 and fv == 0) or (mv >= 3 and mv >= 4 * fv):
+                    en_gender = "MALE"
+                elif (fv >= 1 and mv == 0) or (fv >= 3 and fv >= 4 * mv):
+                    en_gender = "FEMALE"
+            else:
+                if (mv >= 2 and fv == 0) or (mv >= 3 and mv >= 4 * fv):
+                    en_gender = "MALE"
+                elif (fv >= 2 and mv == 0) or (fv >= 3 and fv >= 4 * mv):
+                    en_gender = "FEMALE"
             if en_gender and en_gender != rec.gender:
-                is_degradable = (
-                    rec.priority != "P0"
-                    or not rec.has_verified_gender
-                    or rec.source in _NON_P0_PROVENANCE_SOURCES
-                )
                 contradictions.append({
                     "character": canon_name,
                     "bible_gender": rec.gender,

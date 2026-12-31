@@ -17,8 +17,62 @@ import logging
 import threading
 from pathlib import Path
 from typing import Dict, Any, Optional, List
+from urllib.parse import urlparse
 
 logger = logging.getLogger("manga_canon")
+
+TRUSTED_CANON_DOMAINS = (
+    "waneko.pl",
+    "jpf.com.pl",
+    "studiojg.pl",
+    "kotori.pl",
+    "hanami.pl",
+    "dango.pl",
+    "yatta.pl",
+    "egmont.pl",
+    "tanuki.pl",
+    "fandom.com",
+    "alejakomiksu.com",
+    "komikspec.pl",
+    "gildia.pl",
+)
+
+
+def _is_trusted_canon_url(url: str) -> bool:
+    """Validates that a manga canon source_url is an http(s) URL on a trusted Polish publisher/wiki domain."""
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    return any(host == dom or host.endswith(f".{dom}") for dom in TRUSTED_CANON_DOMAINS)
+
+
+def _has_valid_grounding_evidence(resp: Any) -> bool:
+    """If Gemini response exposes candidates with grounding_metadata, requires >= 1 chunk with non-empty web.uri."""
+    candidates = getattr(resp, "candidates", None)
+    if not candidates or not isinstance(candidates, (list, tuple)):
+        return True
+    saw_gm = False
+    for cand in candidates:
+        gm = getattr(cand, "grounding_metadata", None)
+        if gm is None:
+            continue
+        saw_gm = True
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            uri = getattr(web, "uri", None) if web is not None else None
+            if isinstance(uri, str) and uri.strip():
+                return True
+    return not saw_gm
 
 
 def _write_json_atomic(target_path: Path, payload: Any) -> None:
@@ -252,6 +306,21 @@ ZWRÓĆ WYŁĄCZNIE CZYSTY KOD JSON BEZ ZBĘDNYCH KOMENTARZY.
             data = json.loads(raw_text.strip())
 
             if data.get("has_polish_edition") and data.get("title") and data.get("publisher"):
+                source_url = str(data.get("source_url") or "").strip()
+                if not _is_trusted_canon_url(source_url):
+                    logger.warning(
+                        "[MangaCanon] Odrzucono niezweryfikowany source_url='%s' dla serii '%s' (brak zaufanej domeny).",
+                        source_url,
+                        primary_title,
+                    )
+                    return None
+                if not _has_valid_grounding_evidence(resp):
+                    logger.warning(
+                        "[MangaCanon] Odrzucono odkrycie kanonu dla '%s': grounding_metadata nie zawiera żadnych grounding_chunks z web.uri.",
+                        primary_title,
+                    )
+                    return None
+
                 raw_glossary = data.get("glossary", {})
                 clean_glossary = {}
                 for k, v in raw_glossary.items():
@@ -269,7 +338,7 @@ ZWRÓĆ WYŁĄCZNIE CZYSTY KOD JSON BEZ ZBĘDNYCH KOMENTARZY.
                     "title": data["title"],
                     "aliases": list(set(data.get("aliases", []) + [slug, primary_title.lower()])),
                     "publisher": data["publisher"],
-                    "source_url": str(data.get("source_url") or "").strip(),
+                    "source_url": source_url,
                     "glossary": clean_glossary,
                     "glossary_sources": clean_sources,
                     "character_forms": data.get("character_forms", {})
