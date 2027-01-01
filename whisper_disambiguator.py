@@ -169,6 +169,26 @@ class WhisperDisambiguator:
         "minna", "みんな", "皆", "mina-san", "minasan", "皆さん",
         "mina-sama", "minasama", "皆様", "shokun", "諸君", "zen'in", "全員",
     ]
+    # Standard 16.1c: Ambiguous 3P/2P collective markers require context check (not blind 2P PLURAL)
+    _AMBIGUOUS_COLLECTIVE_JP_MARKERS = {"minna", "みんな", "皆", "zen'in", "全員"}
+    HARD_2P_PLURAL_MARKERS = (
+        lambda _pl, _amb: [m for m in _pl if m not in _amb]
+    )(PLURAL_MARKERS, _AMBIGUOUS_COLLECTIVE_JP_MARKERS)
+    _JP_3P_COLLECTIVE_CTX_RE = re.compile(
+        r"(?:のみんな|の皆|全員の|人全員|の全員"
+        r"|(?:みんな|皆|全員)(?:を|に|の|が|は|勘違い|引き返)"
+        r"|\bno\s+minna\b|\bzen'in\s+no\b|\b(?:minna|zen'in)\s+(?:wo|o|ni|no|ga|wa)\b)",
+        re.IGNORECASE,
+    )
+    _EN_3P_COLLECTIVE_REF_RE = re.compile(
+        r"\b(?:everyone|everybody|villagers|people|they|them|their|all\s+the\s+\w+)\b",
+        re.IGNORECASE,
+    )
+    _EN_EXPLICIT_GROUP_VOC_RE = re.compile(
+        r"(?:^[\s\"'„«–—\-]*(?:everyone|everybody|all\s+of\s+you|you\s+guys|guys)\s*[,!?…]"
+        r"|,\s*(?:everyone|everybody|all\s+of\s+you|guys)\s*[.!?…\"'”»]*$)",
+        re.IGNORECASE,
+    )
 
     # --- K3: Zaimki 1. osoby (Mówca), Cząstki płciowe & Rodzajowe imperatywy ---
     FEMALE_IMPERATIVES = [
@@ -402,7 +422,21 @@ class WhisperDisambiguator:
         # -------------------------------------------------------------
         has_dual_jp = any(cls._match_jp_token(m, jp_lower) for m in cls.DUAL_MARKERS)
         has_dual_en = bool(re.search(r"\b(?:both\s+of\s+you|you\s+two|two\s+of\s+you|the\s+two\s+of\s+you)\b", en_lower))
-        has_jp_plural = any(cls._match_jp_token(m, jp_lower) for m in cls.PLURAL_MARKERS)
+        has_hard_jp_plural = any(cls._match_jp_token(m, jp_lower) for m in cls.HARD_2P_PLURAL_MARKERS)
+        has_ambiguous_jp_collective = any(
+            cls._match_jp_token(m, jp_lower) for m in cls._AMBIGUOUS_COLLECTIVE_JP_MARKERS
+        )
+        has_explicit_en_group_voc = bool(cls._EN_EXPLICIT_GROUP_VOC_RE.search(en_lower))
+        has_ambiguous_jp_2p_plural = False
+        if has_ambiguous_jp_collective:
+            if has_explicit_en_group_voc:
+                has_ambiguous_jp_2p_plural = True
+            else:
+                jp_is_3p_ctx = bool(cls._JP_3P_COLLECTIVE_CTX_RE.search(jp_lower))
+                en_has_3p_ref = bool(cls._EN_3P_COLLECTIVE_REF_RE.search(en_lower))
+                if not jp_is_3p_ctx and not en_has_3p_ref:
+                    has_ambiguous_jp_2p_plural = True
+        has_jp_plural = has_hard_jp_plural or has_ambiguous_jp_2p_plural
         has_collective_vocative = bool(re.search(
             r"^(?:everyone|everybody|guys|team|class|all of you|ladies and gentlemen|people|soldiers|warriors|troops|men|you guys|you all(?!\s+right\b))[,!\?]|"
             r"\b(?:you\s+guys|you\s+all(?!\s+right\b)|your\s+futures)\b|"

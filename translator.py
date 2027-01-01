@@ -5179,9 +5179,9 @@ def _propagate_turn_addressee_number(
         has_2p_sg_jp = any(
             WhisperDisambiguator._match_jp_token(m, jp_l)
             for m in (WhisperDisambiguator.MASC_INFORMAL_2ND_PERSON + WhisperDisambiguator.EQUAL_JUNIOR_2ND_PERSON + ["anata", "あなた"])
-        ) and not any(
+        ) and wdd.addressee_number not in ("PLURAL", "DUAL") and not any(
             WhisperDisambiguator._match_jp_token(m, jp_l)
-            for m in (WhisperDisambiguator.PLURAL_MARKERS + WhisperDisambiguator.DUAL_MARKERS)
+            for m in (WhisperDisambiguator.HARD_2P_PLURAL_MARKERS + WhisperDisambiguator.DUAL_MARKERS)
         )
         has_sg_voc = _has_singular_name_vocative(en_txt)
         node = {
@@ -7854,6 +7854,79 @@ def _format_local_addressee_candidates(candidates: List[Dict[str, Any]]) -> str:
     return ", ".join(parts)
 
 
+def _is_verified_p0_bible_rec(rec: Any) -> bool:
+    """
+    Standard 16.1c: Returns True ONLY for verified P0 SeriesBible records
+    (never P1/P2 or heuristic f0_audio / whisper_audio / relation_inference / gemini_parametric).
+    """
+    if rec is None:
+        return False
+    from series_memory import _is_non_p0_provenance_record
+    if isinstance(rec, dict):
+        g_u = str(rec.get("gender") or "").strip().upper()
+        if g_u not in ("MALE", "FEMALE"):
+            return False
+        prio = str(rec.get("priority") or "").strip().upper()
+        has_v = bool(rec.get("has_verified_gender", False))
+        if prio == "P1" or not (has_v or prio == "P0"):
+            return False
+        return not _is_non_p0_provenance_record(rec)
+    g_u = str(getattr(rec, "gender", "") or "").strip().upper()
+    if g_u not in ("MALE", "FEMALE"):
+        return False
+    prio = str(getattr(rec, "priority", "") or "").strip().upper()
+    has_v = bool(getattr(rec, "has_verified_gender", False))
+    return prio != "P1" and (has_v or prio == "P0")
+
+
+def _resolve_verified_p0_candidate_gender(
+    cand_name: str,
+    series_bible: Any = None,
+    episode_profile: Any = None,
+    character_registry: Any = None,
+) -> str:
+    """
+    Standard 16.1c: Resolves grammatical gender for CHECK_2P_GENDER addressee candidates.
+    When a candidate exists in series_bible as an unverified P1/P2 or heuristic provenance
+    record (f0_audio / whisper_audio / relation_inference / gemini_parametric / profiler_inference),
+    strictly returns 'UNKNOWN' instead of leaking unverified MASCULINE/FEMININE tags.
+    """
+    cl_n = extract_clean_speaker_name(str(cand_name or "")).strip() or str(cand_name or "").strip()
+    if not cl_n:
+        return "UNKNOWN"
+    if series_bible is not None:
+        sb_rec = None
+        if hasattr(series_bible, "resolve_character_record"):
+            sb_rec = series_bible.resolve_character_record(cl_n) or series_bible.resolve_character_record(str(cand_name).strip())
+        if sb_rec is None:
+            chars_m = getattr(series_bible, "characters", None)
+            if not isinstance(chars_m, dict):
+                sb_d = getattr(series_bible, "data", None)
+                chars_m = sb_d.get("characters", {}) if isinstance(sb_d, dict) else {}
+            if isinstance(chars_m, dict):
+                cl_low = cl_n.lower()
+                for ck, cv in chars_m.items():
+                    if "->" in str(ck) or not isinstance(cv, dict):
+                        continue
+                    if str(ck).strip().lower() == cl_low:
+                        sb_rec = cv
+                        break
+        if sb_rec is not None:
+            if not _is_verified_p0_bible_rec(sb_rec):
+                return "UNKNOWN"
+            raw_g = sb_rec.get("gender") or sb_rec.get("grammatical_gender") if isinstance(sb_rec, dict) else (getattr(sb_rec, "gender", None) or getattr(sb_rec, "grammatical_gender", None))
+            return _norm_gram_gender_k15(raw_g) or "UNKNOWN"
+    return (
+        _resolve_k15_participant_gender(
+            cl_n,
+            series_bible=series_bible,
+            episode_profile=episode_profile,
+            character_registry=character_registry,
+        )
+        or "UNKNOWN"
+    )
+
+
 def _merge_weak_obs13c_hypothesis(
     candidates: List[Dict[str, Any]],
     raw_hyp_name: Optional[str],
@@ -7877,14 +7950,11 @@ def _merge_weak_obs13c_hypothesis(
         if _same_k15_character(cleaned, str(c.get("name") or ""), series_bible):
             c["low_hypothesis"] = True
             return cands[:max_candidates]
-    hyp_g = (
-        _resolve_k15_participant_gender(
-            cleaned,
-            series_bible=series_bible,
-            episode_profile=episode_profile,
-            character_registry=character_registry,
-        )
-        or "UNKNOWN"
+    hyp_g = _resolve_verified_p0_candidate_gender(
+        cleaned,
+        series_bible=series_bible,
+        episode_profile=episode_profile,
+        character_registry=character_registry,
     )
     new_entry = {"name": cleaned, "gender": hyp_g, "source": "low_hypothesis", "low_hypothesis": True}
     if len(cands) < max_candidates:
@@ -7988,8 +8058,7 @@ def _collect_local_addressee_candidates(
                     cat_s = str(getattr(cat_r, "value", cat_r) or "").strip().upper()
                     if cat_s and cat_s != "ANTHROPONYM":
                         continue
-                g_r = (rec.get("gender") if isinstance(rec, dict) else getattr(rec, "gender", None)) or ""
-                if str(g_r).strip().upper() not in ("MALE", "FEMALE"):
+                if not _is_verified_p0_bible_rec(rec):
                     continue
                 als_r = (rec.get("aliases") if isinstance(rec, dict) else getattr(rec, "aliases", None)) or []
                 _register_mention_entity(str(ck), als_r)
@@ -8029,14 +8098,11 @@ def _collect_local_addressee_candidates(
         for ex in all_candidates:
             if _same_k15_character(cl_n, ex["name"], series_bible):
                 return
-        g_gram = (
-            _resolve_k15_participant_gender(
-                cl_n,
-                series_bible=series_bible,
-                episode_profile=episode_profile,
-                character_registry=character_registry,
-            )
-            or "UNKNOWN"
+        g_gram = _resolve_verified_p0_candidate_gender(
+            cl_n,
+            series_bible=series_bible,
+            episode_profile=episode_profile,
+            character_registry=character_registry,
         )
         all_candidates.append({"name": cl_n, "gender": g_gram, "source": source})
 
@@ -10562,9 +10628,10 @@ class MultimodalTranslator:
         clean_lower = clean_text.lower()
         jp_lower = whisper_text.lower()
         wdd_tag = WhisperDisambiguator.disambiguate_line(clean_en=clean_text, jp_audio=whisper_text)
+        # Standard 16.1c: Ambiguous 3P/2P collective markers (minna/zen'in) rely solely on contextual wdd_tag
         has_jp_plural = any(
             WhisperDisambiguator._match_jp_token(m, jp_lower)
-            for m in WhisperDisambiguator.PLURAL_MARKERS
+            for m in WhisperDisambiguator.HARD_2P_PLURAL_MARKERS
         )
 
         # Strict collective vocative check: requires a direct group vocative or explicit group address syntax.
@@ -15684,9 +15751,18 @@ class MultimodalTranslator:
 
         _pre_sign_ids = getattr(self, "_pre_translated_sign_ids", None) or set()
         if _pre_sign_ids:
+            # Standard 16.1c: Match _pre_translated_sign_ids strictly by global orig_idx (id fallback only when orig_idx absent);
+            # never exclude explicit dialogue lines (is_sign is False).
             pass1_items = [
                 it for it in pass1_items
-                if (it.get("orig_idx") not in _pre_sign_ids) and (it.get("id") not in _pre_sign_ids)
+                if (
+                    it.get("is_sign") is False
+                    or (
+                        it.get("orig_idx") not in _pre_sign_ids
+                        if ("orig_idx" in it and it.get("orig_idx") is not None)
+                        else (it.get("id") not in _pre_sign_ids)
+                    )
+                )
             ]
             if not pass1_items:
                 return []

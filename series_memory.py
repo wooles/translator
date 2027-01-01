@@ -186,21 +186,35 @@ class CharacterGenderSSOT:
         self._contradictions: Tuple[Dict[str, Any], ...] = tuple(dict(c) for c in (contradictions or ()))
 
         alias_index: Dict[str, str] = {}
-        # Pass 1: exact canonical names take precedence
+        # Pass 1: exact canonical names take precedence (Standard 16.1c: single characters never overwritten by multi-speaker duet keys)
         for canon_name, rec in self._records.items():
-            for key_cand in (
-                canon_name.strip().lower(),
-                extract_clean_speaker_name(canon_name).strip().lower(),
-                normalize_ascii_diacritics(extract_clean_speaker_name(canon_name).strip().lower()),
-            ):
-                if key_cand:
-                    alias_index[key_cand] = canon_name
-        # Pass 2: aliases (avoid overwriting exact canonical keys; track collisions)
+            is_multi_c = _is_multi_speaker_delimited_tag(canon_name)
+            if is_multi_c:
+                cands = (
+                    canon_name.strip().lower(),
+                    normalize_ascii_diacritics(canon_name.strip().lower()),
+                )
+            else:
+                cands = (
+                    canon_name.strip().lower(),
+                    extract_clean_speaker_name(canon_name).strip().lower(),
+                    normalize_ascii_diacritics(extract_clean_speaker_name(canon_name).strip().lower()),
+                )
+            for key_cand in cands:
+                if not key_cand:
+                    continue
+                if is_multi_c and key_cand in alias_index and not _is_multi_speaker_delimited_tag(alias_index[key_cand]):
+                    continue
+                alias_index[key_cand] = canon_name
+        # Pass 2: aliases (avoid overwriting exact canonical keys; track collisions; skip multi-speaker records for single aliases)
         alias_owners: Dict[str, Set[str]] = defaultdict(set)
         for canon_name, rec in self._records.items():
+            is_multi_c = _is_multi_speaker_delimited_tag(canon_name)
             for al in rec.aliases:
                 al_s = str(al or "").strip()
                 if not al_s:
+                    continue
+                if is_multi_c and not _is_multi_speaker_delimited_tag(al_s) and al_s.lower() != canon_name.strip().lower():
                     continue
                 for key_cand in (
                     al_s.lower(),
@@ -1535,6 +1549,41 @@ def _is_multi_speaker_delimited_tag(tag: str) -> bool:
         if len(alpha_parts) >= 2:
             return True
     return False
+
+
+def _scrub_single_name_aliases_on_multi_speaker_records(chars: Optional[Dict[str, Any]]) -> bool:
+    """
+    Standard 16.1c: Multi-speaker / duet records (containing '&', '/', ';', '+', ' and ', ' i ')
+    must never retain single-person proper names as aliases; keeps only collective labels.
+    """
+    if not isinstance(chars, dict):
+        return False
+    modified = False
+    for k, rec in list(chars.items()):
+        if not k or "->" in str(k) or not isinstance(rec, dict):
+            continue
+        if not _is_multi_speaker_delimited_tag(str(k)):
+            continue
+        raw_als = rec.get("aliases")
+        if not isinstance(raw_als, list):
+            rec["aliases"] = [str(k)]
+            modified = True
+            continue
+        clean_als: List[str] = []
+        k_low = str(k).strip().lower()
+        for al in raw_als:
+            al_s = str(al or "").strip()
+            if not al_s:
+                continue
+            if al_s.lower() == k_low or _is_multi_speaker_delimited_tag(al_s):
+                if al_s not in clean_als:
+                    clean_als.append(al_s)
+        if not clean_als:
+            clean_als = [str(k)]
+        if clean_als != raw_als:
+            rec["aliases"] = clean_als
+            modified = True
+    return modified
 
 
 def resolve_possessive_relation_gender(
@@ -7061,6 +7110,8 @@ class SeriesBible:
         if anilist_meta and not is_parametric_src:
             self.register_anilist_meta(anilist_meta)
         with self._lock:
+            # Standard 16.1c: Strip polluted single-name aliases from pre-existing duet/multi-speaker records in RAM
+            _scrub_single_name_aliases_on_multi_speaker_records(self.data.get("characters"))
             # 1. Postacie z anilist_meta
             if anilist_meta and isinstance(anilist_meta.get("characters"), list):
                 is_local_bible_src = (str(anilist_meta.get("source") or "").strip().lower() == "local_series_bible")
@@ -9788,10 +9839,17 @@ class SeriesBible:
                 # 3. Zbudowanie pełnego indeksu tożsamości w polu aliases
                 aliases_set = set(c_val.get("aliases", []))
                 aliases_set.add(char_name)
-                aliases_set.add(clean_c)
+                if _is_multi_speaker_delimited_tag(char_name):
+                    aliases_set = {
+                        a for a in aliases_set
+                        if str(a).strip().lower() == char_name.strip().lower() or _is_multi_speaker_delimited_tag(str(a))
+                    }
+                    aliases_set.add(char_name)
+                else:
+                    aliases_set.add(clean_c)
                 is_age_var_c = (_extract_age_variant_base(clean_c) is not None)
                 is_kin_rel_c = _is_possessive_kinship_label(clean_c)
-                if len(c_tokens) > 1 and not is_age_var_c and not is_kin_rel_c:
+                if len(c_tokens) > 1 and not is_age_var_c and not is_kin_rel_c and not _is_multi_speaker_delimited_tag(char_name):
                     first_tok = c_tokens[0]
                     # Automatycznie dodaj pierwszy człon (FirstName) do aliases gdy jednoznacznie identyfikuje postać w serii
                     if (
@@ -10044,7 +10102,7 @@ class SeriesBible:
             # 8a. Deduplikacja kolizji aliasów wspólnych nazwisk
             surname_map = {}
             for k, v in list(chars.items()):
-                if "->" in k or not isinstance(v, dict):
+                if "->" in k or not isinstance(v, dict) or _is_multi_speaker_delimited_tag(k):
                     continue
                 toks = k.split()
                 if len(toks) >= 2:
@@ -10069,8 +10127,9 @@ class SeriesBible:
                             bible_modified = True
 
             # 8b. Unifikacja rekordów jedno- i wieloczłonowych (skrócone miano -> pełny rekord)
+            # Standard 16.1c: Never merge/delete a single character into a multi-speaker duet record (A & B, A / B, A and B)
             for k in list(chars.keys()):
-                if "->" in k or not isinstance(chars[k], dict):
+                if "->" in k or not isinstance(chars[k], dict) or _is_multi_speaker_delimited_tag(k):
                     continue
                 k_toks = k.split()
                 if len(k_toks) == 1 and k in chars:
@@ -10081,6 +10140,7 @@ class SeriesBible:
                             full_k != k
                             and "->" not in full_k
                             and isinstance(full_val, dict)
+                            and not _is_multi_speaker_delimited_tag(full_k)
                             and _extract_age_variant_base(full_k) is None
                             and not _is_possessive_kinship_label(full_k)
                         ):
@@ -10167,7 +10227,7 @@ class SeriesBible:
             for k, v in list(chars.items()):
                 if "->" in k or not isinstance(v, dict):
                     continue
-                if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k):
+                if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k) or _is_multi_speaker_delimited_tag(k):
                     continue
                 is_p0 = bool(v.get("has_verified_gender") or v.get("priority") in ("P0", "P1"))
                 g = str(v.get("gender") or "").upper()
@@ -10241,6 +10301,10 @@ class SeriesBible:
                     clean_pa = self._strip_hierarchical_relation_leaks(pa_v, only_orphaned_or_nested=True)
                     if clean_pa != pa_v:
                         self.data["plot_anchors"][pa_k] = clean_pa
+
+            # Standard 16.1c: Ensure duet/multi-speaker records retain zero single-person aliases in RAM
+            if _scrub_single_name_aliases_on_multi_speaker_records(chars):
+                bible_modified = True
 
             # Zero-Cosmetic (RAM-only): _sanitize_loaded_bible_in_ram nigdy nie nadpisuje plikow *_bible.json na dysku
             _ = bible_modified
@@ -11914,6 +11978,10 @@ class SeriesBible:
         if len(q_tokens) >= 2 and q_tokens[0].lower() in TITLE_STOPWORDS:
             clean_q = " ".join(q_tokens[1:]).strip()
 
+        query_is_multi = (
+            _is_multi_speaker_delimited_tag(str(query_name))
+            or _is_multi_speaker_delimited_tag(clean_q)
+        )
         q_low = clean_q.lower()
         q_norm = normalize_ascii_diacritics(q_low)
         q_norm_f = q_norm.replace("ph", "f")
@@ -11938,9 +12006,10 @@ class SeriesBible:
                 if is_p0 and g in ("MALE", "FEMALE"):
                     p0_candidates.append((k, v))
 
-            # Standard 10.6.1 (Operacja 2B.2, FIX-A.1b): Deterministyczny ranking kandydatów P0/P1
-            def _p0_sort_key(cand: Tuple[str, Dict[str, Any]]) -> Tuple[int, int, int, int, int, float]:
+            # Standard 10.6.1 + 16.1c: Deterministyczny ranking kandydatów P0/P1 (pojedyncze postacie zawsze przed duetami)
+            def _p0_sort_key(cand: Tuple[str, Dict[str, Any]]) -> Tuple[int, int, int, int, int, int, float]:
                 k_c, v_c = cand
+                not_multi = 0 if _is_multi_speaker_delimited_tag(k_c) else 1
                 desc_c = str(v_c.get("description", "") or "").lower()
                 not_bg = 0 if ("postać epizodyczna / tło" in desc_c or "epizodyczn" in desc_c) else 1
                 not_var = 0 if (
@@ -11952,12 +12021,14 @@ class SeriesBible:
                 p0_sc = 2 if v_c.get("priority") == "P0" else (1 if v_c.get("priority") == "P1" else 0)
                 ver_sc = 1 if v_c.get("has_verified_gender") else 0
                 conf_sc = float(v_c.get("confidence", 0.0) or 0.0)
-                return (not_bg, not_var, multi_tok, p0_sc, ver_sc, conf_sc)
+                return (not_multi, not_bg, not_var, multi_tok, p0_sc, ver_sc, conf_sc)
 
             p0_candidates.sort(key=_p0_sort_key, reverse=True)
 
             # 1a. Dokładne dopasowanie do klucza lub czystego klucza P0
             for k, v in p0_candidates:
+                if not query_is_multi and _is_multi_speaker_delimited_tag(k):
+                    continue
                 k_low = k.lower()
                 k_clean = extract_clean_speaker_name(k).strip().lower()
                 if q_low in (k_low, k_clean) or q_norm in (normalize_ascii_diacritics(k_low), normalize_ascii_diacritics(k_clean)):
@@ -11968,6 +12039,8 @@ class SeriesBible:
             # 1b. Dopasowanie do listy aliases P0
             if not is_q_poisoned:
                 for k, v in p0_candidates:
+                    if not query_is_multi and _is_multi_speaker_delimited_tag(k):
+                        continue
                     aliases = v.get("aliases", [])
                     for al in aliases:
                         al_s = str(al).strip().lower()
@@ -11978,10 +12051,10 @@ class SeriesBible:
                             return res
 
             # 1c. Dopasowanie pierwszego tokena (FirstName) do P0
-            if not is_q_poisoned and len(clean_q.split()) == 1 and len(clean_q) >= 2:
+            if not is_q_poisoned and not query_is_multi and len(clean_q.split()) == 1 and len(clean_q) >= 2:
                 matching_p0_fn = []
                 for k, v in p0_candidates:
-                    if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k):
+                    if _extract_age_variant_base(k) is not None or _is_possessive_kinship_label(k) or _is_multi_speaker_delimited_tag(k):
                         continue
                     k_toks = extract_clean_speaker_name(k).strip().split()
                     if k_toks:
@@ -12005,6 +12078,8 @@ class SeriesBible:
             # Krok 2: Fallback do niezweryfikowanych wpisów P2
             for k, v in chars.items():
                 if "->" in k or not isinstance(v, dict):
+                    continue
+                if not query_is_multi and _is_multi_speaker_delimited_tag(k):
                     continue
                 if v.get("priority") == "P2" or not v.get("has_verified_gender"):
                     k_low = k.lower()
@@ -13220,7 +13295,17 @@ class SeriesBible:
                         else:
                             src_tag = "unknown"
                 raw_aliases = c_val.get("aliases") if isinstance(c_val.get("aliases"), (list, tuple, set)) else []
-                alias_tuple = tuple(dict.fromkeys([str(char_k), clean_k] + [str(a).strip() for a in raw_aliases if a and str(a).strip()]))
+                if _is_multi_speaker_delimited_tag(str(char_k)):
+                    alias_tuple = tuple(dict.fromkeys(
+                        [str(char_k)]
+                        + [
+                            str(a).strip()
+                            for a in raw_aliases
+                            if a and str(a).strip() and _is_multi_speaker_delimited_tag(str(a).strip())
+                        ]
+                    ))
+                else:
+                    alias_tuple = tuple(dict.fromkeys([str(char_k), clean_k] + [str(a).strip() for a in raw_aliases if a and str(a).strip()]))
             else:
                 norm_g = "UNKNOWN"
                 gram_g = "UNKNOWN"
