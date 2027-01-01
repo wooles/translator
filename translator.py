@@ -3348,6 +3348,115 @@ def _analyze_local_polylogue_window(
     }
 
 
+_STRICT_VOC_TITLE_BEFORE_RE = re.compile(
+    r"(?:^|(?<=[\s,;:–—\-\(\[\"'„«]))"
+    r"(?:master|lady|lord|miss|mrs?\.?|ms\.?|sir|madam|ma'am|captain|commander|general|"
+    r"doctor|dr\.?|professor|prof\.?|chief|elder|brother|sister|prince|princess|king|queen|"
+    r"duke|duchess|count|countess|panie|pani|panno|panu|pan|mistrzu|mistrzyni|kapitanie|"
+    r"doktorze|profesorze|lordzie|księżniczko|książę|królu|królowo)\s+$",
+    re.IGNORECASE,
+)
+
+_STRICT_VOC_INTERJ_BEFORE_RE = re.compile(
+    r"(?:^|[.!?…—–:\-\(\[\"'„«]\s*)"
+    r"(?:hey|oi|oy|yo|say|listen|wait|look|sorry|please|excuse\s+me|pardon\s+me|"
+    r"hej|ej|słuchaj|czekaj|wybacz|przepraszam|proszę|patrz|spójrz)\s+$",
+    re.IGNORECASE,
+)
+
+_STRICT_VOC_3P_BEFORE_RE = re.compile(
+    r"\b(?:seen|saw|see|seeing|find|found|finding|know|knew|known|met|meet|meeting|"
+    r"told|tell|telling|ask|asked|asking|called|call|calling|hear|heard|hearing|"
+    r"like|liked|love|loved|hate|hated|kill|killed|save|saved|protect|protected|"
+    r"help|helped|hurt|hit|trust|trusted|bring|brought|take|took|taken|leave|left|"
+    r"give|gave|given|send|sent|watch|watched|watching|follow|followed|beat|defeat|defeated|"
+    r"miss|missed|remember|remembered|forget|forgot|forgotten|need|needed|want|wanted|"
+    r"is|was|are|were|am|be|been|being|"
+    r"about|for|to|of|from|with|without|by|at|than|not|only|as|into|onto|toward|towards|after|against|"
+    r"my|your|his|her|our|their|and|or)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _match_strict_vocative_name(
+    text: str,
+    name: str,
+    current_speaker: Optional[str] = None,
+) -> bool:
+    """
+    Standard 16.1d: Strict structural vocative matcher shared by _is_explicit_vocative_for_label
+    and _resolve_line_addressee (Steps 1 & 1b).
+    Requires a genuine direct-address boundary (sentence/clause-initial or standalone with punctuation,
+    or comma-preceded) and rejects 3rd-person syntactic complements and self-vocatives.
+    """
+    if not text or not name:
+        return False
+    cand = re.sub(r"\s*\([^)]*\)\s*", "", str(name)).strip()
+    if len(cand) < 2:
+        return False
+
+    if current_speaker:
+        from series_memory import extract_clean_speaker_name
+        spk_cl = extract_clean_speaker_name(str(current_speaker)).strip().lower()
+        cand_cl = extract_clean_speaker_name(cand).strip().lower()
+        if spk_cl and cand_cl:
+            if spk_cl == cand_cl:
+                return False
+            spk_toks = spk_cl.split()
+            cand_toks = cand_cl.split()
+            if len(cand_toks) == 1 and len(cand_cl) >= 3 and cand_cl in spk_toks:
+                return False
+            if len(spk_toks) == 1 and len(spk_cl) >= 3 and spk_cl in cand_toks:
+                return False
+
+    cleaned = re.sub(r"\{[^}]*\}", "", str(text))
+    cleaned = cleaned.replace(r"\N", " ").replace(r"\n", " ").replace("\r\n", " ").replace("\n", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return False
+
+    try:
+        from scene_discourse import _is_third_person_syntactic_context as _sd_is_3p_ctx
+    except Exception:
+        _sd_is_3p_ctx = None
+
+    hon_suf = r"(?:-(?:san|kun|chan|sama|senpai|sensei|dono|tan|pyon))?"
+    cand_pat = re.compile(rf"(?<!\w)({re.escape(cand)}{hon_suf})(?!\w)", re.IGNORECASE)
+
+    for m in cand_pat.finditer(cleaned):
+        start, end = m.start(1), m.end(1)
+        raw_prefix = cleaned[:start]
+        suffix = cleaned[end:]
+
+        eff_start = start
+        m_title = _STRICT_VOC_TITLE_BEFORE_RE.search(raw_prefix)
+        if m_title:
+            eff_start = m_title.start()
+        eff_prefix = cleaned[:eff_start]
+
+        if _STRICT_VOC_3P_BEFORE_RE.search(eff_prefix):
+            continue
+        if _sd_is_3p_ctx is not None and _sd_is_3p_ctx(cleaned, eff_start, end):
+            continue
+
+        has_right_punct = bool(re.match(r"^(?:[\"'”»\)\]]\s*)?(?:[,!?…]|\.)", suffix))
+        has_right_punct_or_eos = has_right_punct or bool(re.match(r"^(?:[\"'”»\)\]]\s*)?$", suffix))
+
+        if re.search(r",\s*$", eff_prefix) and has_right_punct_or_eos:
+            return True
+
+        if has_right_punct:
+            if (
+                not eff_prefix
+                or bool(re.match(r"^[\s\"'„«\(\[\-–—]+$", eff_prefix))
+                or bool(re.search(r"[.!?…—–:„\"(\[]\s*$", eff_prefix))
+                or bool(_STRICT_VOC_INTERJ_BEFORE_RE.search(eff_prefix))
+            ):
+                return True
+
+    return False
+
+
 def _is_explicit_vocative_for_label(
     event: Any,
     clean_text: str,
@@ -3358,8 +3467,8 @@ def _is_explicit_vocative_for_label(
     lbl_actor = re.sub(r"\s*\([^)]*\)\s*", "", str(line_addr_lbl or "")).strip()
     if len(lbl_actor) < 3:
         return False
-    stripped = re.sub(r"\{[^}]*\}", "", str(clean_text or ""))
-    return bool(re.search(rf"(?<!\w){re.escape(lbl_actor)}(?:[,!?]|\.\.\.|…)", stripped, re.IGNORECASE))
+    curr_spk = (getattr(event, "name", None) or getattr(event, "actor", None) or "").strip()
+    return _match_strict_vocative_name(clean_text, lbl_actor, current_speaker=curr_spk)
 
 
 def _compute_effective_target_confidence(
@@ -10716,29 +10825,46 @@ class MultimodalTranslator:
             else:
                 return "grupa_mieszana", "Grupa Mieszana (Zbiorowość/L. mnoga męskoosobowa)"
 
-        # 1. Textual Vocative Check (Calling someone by name in line text)
+        # 1. Textual Vocative Check (Standard 16.1d: strict vocative boundary + 3rd-person & self-vocative guard)
+        curr_spk_voc = (getattr(event, "name", None) or getattr(event, "actor", None) or "").strip()
         for cname in list(self.character_registry.keys()):
-            if len(cname) >= 3 and re.search(rf"\b{re.escape(cname)}[,!?]", clean_text, re.IGNORECASE):
-                cdesc = self.character_registry.get(cname, "").lower()
+            if len(cname) >= 3 and _match_strict_vocative_name(clean_text, cname, current_speaker=curr_spk_voc):
+                cdesc_raw = self.character_registry.get(cname, "")
+                cdesc = (
+                    (str(cdesc_raw.get("description", "")) + " " + str(cdesc_raw.get("gender", "")))
+                    if isinstance(cdesc_raw, dict)
+                    else str(cdesc_raw or "")
+                ).lower()
                 if any(k in cdesc for k in self.FEMALE_ROLE_KEYWORDS):
                     return "kobieta", f"{cname} (Kobieta)"
                 elif any(k in cdesc for k in self.MALE_ROLE_KEYWORDS):
                     return "mężczyzna", f"{cname} (Mężczyzna)"
 
-        # 1b. Onomastic Vocative Check (Direct address in English/Polish script, vocative address)
+        # 1b. Onomastic Vocative Check (Standard 16.1d: scan all candidates with strict vocative boundary)
         from series_memory import is_inherently_female_name, MALE_EXCEPTIONS_ON_A, is_generic_actor_or_category
-        voc_m = re.search(r"(?<!\b[Pp]anie\s)(?<!\b[Pp]ani\s)(?<!\b[Pp]anno\s)(?<!\b[Pp]anu\s)(?<!\b[Mm]istrzu\s)(?<!\b[Ll]ordzie\s)\b([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})[,?!]", clean_text)
-        if voc_m:
+        _VOC_STOPWORDS_1B = {
+            "wait", "look", "what", "why", "stop", "sorry", "excuse", "listen", "hey", "please",
+            "master", "lady", "lord", "miss", "mister", "sir", "captain", "doctor", "professor",
+            "proszę", "przepraszam", "zaraz", "chwila", "czekaj", "słuchaj", "patrz", "widzisz", "hej", "wybacz",
+        }
+        _voc_pat_1b = re.compile(
+            r"(?<!\b[Pp]anie\s)(?<!\b[Pp]ani\s)(?<!\b[Pp]anno\s)(?<!\b[Pp]anu\s)(?<!\b[Mm]istrzu\s)(?<!\b[Ll]ordzie\s)"
+            r"\b([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]{2,})(?:-(?:san|kun|chan|sama|senpai|sensei|dono))?(?=[,?!.…]|$)"
+        )
+        for voc_m in _voc_pat_1b.finditer(clean_text):
             cand_name = voc_m.group(1)
             cand_lower = cand_name.lower()
-            if not is_generic_actor_or_category(cand_lower) and cand_lower not in ["wait", "look", "what", "why", "stop", "sorry", "excuse", "proszę", "przepraszam", "zaraz", "chwila", "czekaj", "słuchaj", "patrz", "widzisz"]:
-                bible_gen = "UNKNOWN"
-                if getattr(self, "series_bible", None) and hasattr(self.series_bible, "get_character_gender"):
-                    bible_gen = self.series_bible.get_character_gender(cand_name, allow_generic_nouns=False)
-                if bible_gen == "FEMALE" or is_inherently_female_name(cand_name):
-                    return "kobieta", f"{cand_name} (Kobieta)"
-                elif bible_gen == "MALE" or cand_lower in MALE_EXCEPTIONS_ON_A:
-                    return "mężczyzna", f"{cand_name} (Mężczyzna)"
+            if is_generic_actor_or_category(cand_lower) or cand_lower in _VOC_STOPWORDS_1B:
+                continue
+            if not _match_strict_vocative_name(clean_text, cand_name, current_speaker=curr_spk_voc):
+                continue
+            bible_gen = "UNKNOWN"
+            if getattr(self, "series_bible", None) and hasattr(self.series_bible, "get_character_gender"):
+                bible_gen = self.series_bible.get_character_gender(cand_name, allow_generic_nouns=False)
+            if bible_gen == "FEMALE" or is_inherently_female_name(cand_name):
+                return "kobieta", f"{cand_name} (Kobieta)"
+            elif bible_gen == "MALE" or cand_lower in MALE_EXCEPTIONS_ON_A:
+                return "mężczyzna", f"{cand_name} (Mężczyzna)"
 
         # Standard 11.2.25 (Residual DEF-02): Poszanowanie resetu UNSPECIFIED z scene_discourse.py
         # oraz jednolity rygor cięć scen (>= 3500 ms lub >= 2500 ms z granicą FFmpeg)
@@ -11784,8 +11910,11 @@ class MultimodalTranslator:
 
             st_lower = str(getattr(event, "style", "")).lower()
             italic_attr = getattr(event, "italic", 0)
-            has_italic_style = any(k in st_lower for k in ["italic", "flashback_italic", "thoughts", "internal"]) or italic_attr in (1, -1)
-            # Standard 16.1a: Protect short internal monologues / narration (/NA, /ID, /THOUGHT, italics+is_internal_monologue)
+            has_explicit_italic_style_name = any(
+                k in st_lower for k in ["italic", "flashback_italic", "thoughts", "internal"]
+            )
+            has_italic_style = has_explicit_italic_style_name or italic_attr in (1, -1)
+            # Standard 16.1a + 16.1d: Protect short internal monologues in explicit italic/thought styles and /NA /ID tags
             has_internal_actor_tag = bool(
                 raw_ass_actor
                 and re.search(
@@ -11802,14 +11931,17 @@ class MultimodalTranslator:
                 disc_telem.get("target_actor")
                 or (line_addr_cat and line_addr_cat.lower() not in ("unknown", "unknown_individual", "monologue", "unknown_plural", "monolog"))
             )
-            is_spoken_style = any(st_lower == s or st_lower.startswith(s) for s in ["default", "normal", "main", "dialogue", "alt"])
+            is_spoken_style = (
+                any(st_lower == s or st_lower.startswith(s) for s in ["default", "normal", "main", "dialogue", "alt"])
+                and not has_explicit_italic_style_name
+            )
             has_thought_brackets = ("(" in clean_text and ")" in clean_text) or ("（" in clean_text and "）" in clean_text)
             if has_internal_actor_tag:
                 is_internal_monologue = True
-            elif has_italic_style and _ev_marked_internal and not _has_dialog_quotes and not _is_voc_pre:
+            elif has_italic_style and not is_spoken_style and not _has_dialog_quotes and not _is_voc_pre:
                 is_internal_monologue = True
             elif is_short_reply or has_target or (is_spoken_style and not has_thought_brackets):
-                is_internal_monologue = has_italic_style and not is_short_reply
+                is_internal_monologue = has_italic_style and not is_short_reply and not _has_dialog_quotes and not _is_voc_pre
             else:
                 is_internal_monologue = has_italic_style or _ev_marked_internal
 
@@ -14235,10 +14367,14 @@ class MultimodalTranslator:
                 cps_val, _ = calculate_cps(clean_txt, ev.start, ev.end)
                 style_str = ev.style or ""
                 is_th = "italic" in style_str.lower() or _is_whole_line_italic(ev.text or "")
-                is_internal_monologue = getattr(ev, "is_internal_monologue", False) or is_th
-                if is_internal_monologue and not ("italic" in style_str.lower() or "thoughts" in style_str.lower()):
-                    if is_short_spoken_reply(clean_txt):
-                        is_internal_monologue = False
+                _dec_rule = batch_telemetry_ssot.get(idx) if isinstance(batch_telemetry_ssot, dict) else None
+                if _dec_rule is not None:
+                    is_internal_monologue = bool(_dec_rule.is_internal_monologue)
+                else:
+                    is_internal_monologue = getattr(ev, "is_internal_monologue", False) or is_th
+                    if is_internal_monologue and not ("italic" in style_str.lower() or "thoughts" in style_str.lower()):
+                        if is_short_spoken_reply(clean_txt):
+                            is_internal_monologue = False
                 vtype_info = detect_event_visual_type(ev, ts_pref, style_report=getattr(self, "style_report", None))
                 spk_ev_name = ev.name or ""
                 sp_style = ""
@@ -14798,10 +14934,8 @@ class MultimodalTranslator:
             dur_s = max(0.05, (event.end - event.start) / 1000.0)
             style_str = event.style or ""
             is_th = "italic" in style_str.lower() or _is_whole_line_italic(event.text or "")
-            is_internal_monologue = getattr(event, "is_internal_monologue", False) or is_th
-            if is_internal_monologue and not ("italic" in style_str.lower() or "thoughts" in style_str.lower()):
-                if is_short_spoken_reply(clean_en):
-                    is_internal_monologue = False
+            # Standard 16.1d: Keep is_internal_monologue 100% consistent with LineTelemetrySSOT (F1 == F2 == line_evolution)
+            is_internal_monologue = bool(dec_f2.is_internal_monologue)
 
             # Bariera Zmiany Mówcy i Stylu (Thought-to-Speech Firewall)
             if prev_is_thought and not is_th and audio_jp_str and not vtype["is_sign"]:
