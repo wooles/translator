@@ -350,6 +350,15 @@ class AudioProsodyEngine:
     _SHORT_GASP_PANIC_RE = re.compile(
         r"(?:^|[\s、。,.!?！？…「『\(])(?:うっ|ひっ)(?=$|[\s、。,.!?！？…\-ー」』\)])"
     )
+    _VERB_TE_PANIC_TOKENS = {
+        "助けて", "たすけて", "タスケテ", "tasukete",
+        "やめて", "ヤメテ", "yamete",
+    }
+    _VERB_TE_PANIC_RE = re.compile(
+        r"(?:(?:助けて|たすけて|タスケテ|やめて|ヤメテ)|\b(?:tasukete|yamete))"
+        r"(?!\s*(?:やる|やり|やら|やっ|あげ|上げ|もら|貰|くれ|呉れ|ほし|欲し|おき|おく|おい|おこ|おか|おけ|しま|い[るたて]|み[るたて]|yaru|yari|yatte|age|mora|kure|hoshi|oku|oki|oko|oi|shima))"
+    )
+    _SPECIAL_HARD_PANIC_TOKENS = _SHORT_GASP_PANIC_TOKENS | _VERB_TE_PANIC_TOKENS
 
     @classmethod
     def detect_emotional_breakdown(
@@ -369,10 +378,12 @@ class AudioProsodyEngine:
         has_fonic_tremble = "płacz" in prosody_lower or "drżenie głosu" in prosody_lower or (energy_std is not None and energy_std > 1.15)
 
         # 1. HARD_PANIC_TOKENS: semantically unambiguous panic triggers
-        # Standard 16.1a: Short gasps ('うっ', 'ひっ') require standalone/interjection boundaries (never mid-word like どうってことなく)
+        # Standard 16.1a: Short gasps require standalone/interjection boundaries (never mid-word substrings)
+        # Standard 16.1b: -te verb forms exclude benefactive/aspectual auxiliaries via negative lookahead
         has_hard_panic = (
-            any(k in whisper_lower for k in cls.HARD_PANIC_TOKENS if k not in cls._SHORT_GASP_PANIC_TOKENS)
+            any(k in whisper_lower for k in cls.HARD_PANIC_TOKENS if k not in cls._SPECIAL_HARD_PANIC_TOKENS)
             or bool(cls._SHORT_GASP_PANIC_RE.search(whisper_lower))
+            or bool(cls._VERB_TE_PANIC_RE.search(whisper_lower))
             or any(whisper_lower.startswith(w) for w in ["h-hi", "h-h-", "u-wa", "a-a-", "k-kya"])
         )
 

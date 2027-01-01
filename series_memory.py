@@ -660,13 +660,18 @@ def find_unique_p0_typo_match(
     chars_map: Optional[Dict[str, Any]],
 ) -> Optional[Tuple[str, Any]]:
     """
-    Standard 15.0b-2 (RC-OFF-8a/8b, Z1-pure): Finds a UNIQUE verified P0 character
-    in chars_map within Damerau-Levenshtein distance == 1 (len >= 5, same first letter).
-    Returns (canonical_key, record) or None if exact match exists, 0 matches, or tie (>= 2).
+    Standard 15.0b-2 (RC-OFF-8a/8b, Z1-pure) + Standard 16.1b:
+    Finds a UNIQUE verified P0 character in chars_map within Damerau-Levenshtein
+    distance == 1 (len >= 5, same first letter).
+    Returns (canonical_key, record) or None if exact match exists, 0 matches, tie (>= 2),
+    generic label, or indexed ordinal extra collision (e.g. ROLE1/ROLE2, ROLE A/ROLE B,
+    uppercase ordinal suffixes, or >=2 indexed keys sharing the same prefix).
     """
     if not name or not isinstance(chars_map, dict) or not chars_map:
         return None
     if is_technical_non_person_label(name):
+        return None
+    if is_generic_actor_or_category(name):
         return None
     raw_clean = re.sub(r"\s*\([^)]*\)", "", str(name)).strip()
     raw_clean = re.sub(r"\s+", " ", raw_clean)
@@ -678,11 +683,29 @@ def find_unique_p0_typo_match(
     except Exception:
         fold = low
 
+    # Standard 16.1b: Precompute indexed-extra prefix families (>=2 distinct keys sharing prefix + 1 alnum suffix)
+    prefix_family: Dict[str, Set[str]] = {}
+    for k_all in chars_map.keys():
+        if not k_all or "->" in str(k_all):
+            continue
+        k_cl = re.sub(r"\s*\([^)]*\)", "", str(k_all)).strip()
+        k_cl = re.sub(r"\s+", " ", k_cl).lower()
+        if len(k_cl) < 5:
+            continue
+        try:
+            k_fl = normalize_ascii_diacritics(k_cl)
+        except Exception:
+            k_fl = k_cl
+        if len(k_fl) >= 5 and k_fl[-1].isalnum():
+            prefix_family.setdefault(k_fl[:-1], set()).add(k_fl)
+
     matched_canon_keys: List[str] = []
     seen_canon_low: Set[str] = set()
 
     for c_k, c_v in chars_map.items():
         if not c_k or "->" in str(c_k) or not isinstance(c_v, dict):
+            continue
+        if is_generic_actor_or_category(str(c_k)):
             continue
         ent_cat = str(c_v.get("entity_category") or c_v.get("category") or "ANTHROPONYM").strip().upper()
         if ent_cat and ent_cat != "ANTHROPONYM":
@@ -718,6 +741,25 @@ def find_unique_p0_typo_match(
                 return None
             if cf_low[0] != low[0] and cf_fold[0] != fold[0]:
                 continue
+            # Standard 16.1b: Guard against colliding distinct ordinal extra labels differing only on final character
+            if len(fold) == len(cf_fold) and fold[:-1] == cf_fold[:-1] and fold[-1] != cf_fold[-1]:
+                if fold[-1].isdigit() or cf_fold[-1].isdigit():
+                    continue
+                if re.search(r"[\s_-][a-z0-9]$", fold) or re.search(r"[\s_-][a-z0-9]$", cf_fold):
+                    continue
+                cf_upper_base = re.sub(r"\s*\([^)]*\)", "", cf_clean).strip()
+                if (
+                    raw_clean.isupper()
+                    and cf_upper_base.isupper()
+                    and len(raw_clean) >= 6
+                    and len(cf_upper_base) >= 6
+                    and fold[-1] in "abcdefgh"
+                    and cf_fold[-1] in "abcdefgh"
+                    and (fold[-1] in "bcdfgh" or cf_fold[-1] in "bcdfgh")
+                ):
+                    continue
+                if len(prefix_family.get(fold[:-1], ())) >= 2:
+                    continue
             if (
                 (cf_low[0] == low[0] and damerau_levenshtein_distance(low, cf_low, max_dist=1) == 1)
                 or (cf_fold[0] == fold[0] and damerau_levenshtein_distance(fold, cf_fold, max_dist=1) == 1)
