@@ -5986,7 +5986,12 @@ def _resolve_k15_participant_gender(
 
 
 def _same_k15_character(a: str, b: str, series_bible: Any = None) -> bool:
-    """Checks whether two speaker/participant identifiers refer to the same character."""
+    """
+    Checks whether two speaker/participant identifiers refer to the same character.
+    Standard 16.1e: Resolves canonical names/genders from SeriesBible so a single-token
+    surname/given-name record matches its multi-token full-name record when genders do not
+    conflict, while keeping distinct siblings sharing a surname separate.
+    """
     ca = extract_clean_speaker_name(str(a or "")).strip()
     cb = extract_clean_speaker_name(str(b or "")).strip()
     if not ca or not cb:
@@ -5994,11 +5999,110 @@ def _same_k15_character(a: str, b: str, series_bible: Any = None) -> bool:
     ca_low, cb_low = ca.lower(), cb.lower()
     if ca_low == cb_low:
         return True
+
+    def _rec_norm_gender(rec: Any) -> str:
+        if rec is None:
+            return ""
+        raw_g = rec.get("gender") if isinstance(rec, dict) else getattr(rec, "gender", None)
+        g_up = str(raw_g or "").strip().upper()
+        if g_up in ("MALE", "MASCULINE"):
+            return "MALE"
+        if g_up in ("FEMALE", "FEMININE"):
+            return "FEMALE"
+        return ""
+
+    def _rec_canon_name(rec: Any, fallback: str) -> str:
+        if isinstance(rec, dict):
+            n = str(rec.get("name") or "").strip()
+            if n:
+                return extract_clean_speaker_name(n).strip() or n
+            if series_bible is not None:
+                ch_map = getattr(series_bible, "characters", None)
+                if not isinstance(ch_map, dict):
+                    sb_d = getattr(series_bible, "data", None)
+                    ch_map = sb_d.get("characters", {}) if isinstance(sb_d, dict) else {}
+                if isinstance(ch_map, dict):
+                    for ck, cv in ch_map.items():
+                        if cv is rec:
+                            return extract_clean_speaker_name(str(ck)).strip() or str(ck)
+        elif rec is not None:
+            n = str(getattr(rec, "name", "") or getattr(rec, "canonical_name", "") or "").strip()
+            if n:
+                return extract_clean_speaker_name(n).strip() or n
+        return fallback
+
+    def _rec_aliases(rec: Any) -> List[str]:
+        if isinstance(rec, dict):
+            als = rec.get("aliases") or []
+        elif rec is not None:
+            als = getattr(rec, "aliases", None) or []
+        else:
+            als = []
+        out: List[str] = []
+        for al in als:
+            al_c = extract_clean_speaker_name(str(al or "")).strip()
+            if al_c:
+                out.append(al_c)
+        return out
+
     if series_bible is not None and hasattr(series_bible, "resolve_character_record"):
         ra = series_bible.resolve_character_record(ca)
         rb = series_bible.resolve_character_record(cb)
-        if ra is not None and rb is not None and ra is rb:
-            return True
+        if ra is not None and rb is not None:
+            if ra is rb:
+                return True
+            name_a = _rec_canon_name(ra, ca)
+            name_b = _rec_canon_name(rb, cb)
+            if name_a.lower() == name_b.lower():
+                return True
+            ga = _rec_norm_gender(ra)
+            gb = _rec_norm_gender(rb)
+            if ga in ("MALE", "FEMALE") and gb in ("MALE", "FEMALE") and ga != gb:
+                return False
+
+            toks_canon_a = name_a.lower().split()
+            toks_canon_b = name_b.lower().split()
+            if len(toks_canon_a) >= 2 and len(toks_canon_b) >= 2:
+                return False
+
+            from series_memory import is_generic_actor_or_category
+            names_a = [name_a] + _rec_aliases(ra)
+            names_b = [name_b] + _rec_aliases(rb)
+            if len(toks_canon_a) == 1 and len(toks_canon_a[0]) >= 3 and not is_generic_actor_or_category(name_a):
+                if len(toks_canon_b) >= 2 and toks_canon_a[0] in toks_canon_b:
+                    return True
+                for nb in names_b:
+                    nb_toks = nb.lower().split()
+                    if len(nb_toks) >= 2 and toks_canon_a[0] in nb_toks:
+                        return True
+            if len(toks_canon_b) == 1 and len(toks_canon_b[0]) >= 3 and not is_generic_actor_or_category(name_b):
+                if len(toks_canon_a) >= 2 and toks_canon_b[0] in toks_canon_a:
+                    return True
+                for na in names_a:
+                    na_toks = na.lower().split()
+                    if len(na_toks) >= 2 and toks_canon_b[0] in na_toks:
+                        return True
+            return False
+        elif ra is not None or rb is not None:
+            rec_known = ra if ra is not None else rb
+            other_raw = cb if ra is not None else ca
+            name_known = _rec_canon_name(rec_known, ca if ra is not None else cb)
+            if name_known.lower() == other_raw.lower():
+                return True
+            from series_memory import is_generic_actor_or_category
+            toks_known = name_known.lower().split()
+            toks_other = other_raw.lower().split()
+            if len(toks_other) == 1 and len(toks_other[0]) >= 3 and not is_generic_actor_or_category(other_raw):
+                if len(toks_known) >= 2 and toks_other[0] in toks_known:
+                    return True
+                for nk in _rec_aliases(rec_known):
+                    nk_toks = nk.lower().split()
+                    if len(nk_toks) >= 2 and toks_other[0] in nk_toks:
+                        return True
+            if len(toks_known) == 1 and len(toks_known[0]) >= 3 and not is_generic_actor_or_category(name_known):
+                if len(toks_other) >= 2 and toks_known[0] in toks_other:
+                    return True
+
     toks_a = ca_low.split()
     toks_b = cb_low.split()
     if len(toks_a) == 1 and len(toks_a[0]) >= 3 and toks_a[0] in toks_b:
@@ -16285,9 +16389,57 @@ class MultimodalTranslator:
                 if hint_spk not in existing_notes:
                     it_copy["notes"] = f"{existing_notes} {hint_spk}".strip()
             if pos_sel in high_cps_positions:
-                hint_cps = "[Kondensacja AVT: przekroczono 22 CPS]"
                 existing_notes = str(it_copy.get("notes") or "").strip()
-                if hint_cps not in existing_notes:
+                if "[Kondensacja AVT: przekroczono 22 CPS]" not in existing_notes:
+                    _pl_vis_cps = re.sub(
+                        r"\s+",
+                        " ",
+                        re.sub(r"\{[^}]*\}", "", str(it_copy.get("pl") or ""))
+                        .replace(r"\N", " ")
+                        .replace(r"\n", " ")
+                        .replace("\n", " "),
+                    ).strip()
+                    _curr_len_cps = len(_pl_vis_cps)
+                    _dur_s_cps = 0.0
+                    _raw_dur_cps = it_copy.get("duration_s")
+                    if _raw_dur_cps is not None:
+                        try:
+                            _dur_s_cps = float(_raw_dur_cps)
+                        except (TypeError, ValueError):
+                            _dur_s_cps = 0.0
+                    if _dur_s_cps <= 0.0:
+                        _s_ms_cps = it_copy.get("start_ms")
+                        _e_ms_cps = it_copy.get("end_ms")
+                        if _s_ms_cps is not None and _e_ms_cps is not None:
+                            try:
+                                if float(_e_ms_cps) > float(_s_ms_cps):
+                                    _dur_s_cps = (float(_e_ms_cps) - float(_s_ms_cps)) / 1000.0
+                            except (TypeError, ValueError):
+                                _dur_s_cps = 0.0
+                    if _dur_s_cps <= 0.0:
+                        _ev_cps = it_copy.get("event")
+                        if _ev_cps is not None:
+                            try:
+                                _ev_s = int(getattr(_ev_cps, "start", 0) or 0)
+                                _ev_e = int(getattr(_ev_cps, "end", 0) or 0)
+                                if _ev_e > _ev_s:
+                                    _dur_s_cps = (_ev_e - _ev_s) / 1000.0
+                            except (TypeError, ValueError):
+                                _dur_s_cps = 0.0
+                    if _dur_s_cps > 0.0 and _curr_len_cps > 0:
+                        _hard_cap_22 = int(_dur_s_cps * 22.0)
+                        _target_max_chars = (
+                            max(1, min(_hard_cap_22, max(8, int(_dur_s_cps * 21.0))))
+                            if _hard_cap_22 >= 1
+                            else 8
+                        )
+                        hint_cps = (
+                            f"[Kondensacja AVT: przekroczono 22 CPS] "
+                            f"[Limit znaków: obecnie {_curr_len_cps} zn. / {_dur_s_cps:.2f}s "
+                            f"— skróć OBOWIĄZKOWO do <= {_target_max_chars} zn.]"
+                        )
+                    else:
+                        hint_cps = "[Kondensacja AVT: przekroczono 22 CPS]"
                     it_copy["notes"] = f"{existing_notes} {hint_cps}".strip()
             if it_copy.get("is_uncertain_2p_gender"):
                 existing_notes = str(it_copy.get("notes") or "").strip()
