@@ -825,14 +825,37 @@ def _is_en_leak_candidate(
     return bool(_EN_LEAK_SIGNAL_WORD_RE.search(pl_pure))
 
 
+_EN_SIGN_TRANSLATABLE_WORD_RE = re.compile(
+    r"\b(?:"
+    r"school|high|middle|elementary|academy|university|college|club|team|room|class|hall|"
+    r"office|station|street|road|park|hospital|clinic|hotel|shop|store|cafe|restaurant|"
+    r"market|bank|police|entrance|exit|open|closed|welcome|warning|caution|danger|stop|"
+    r"enter|keep|free|sale|new|old|day|night|time|next|episode|part|chapter|volume|floor|"
+    r"building|center|centre|tournament|championship|match|game|round|final|semifinal|"
+    r"quarterfinal|prefectural|national|stadium|committee|council|student|staff|only|menu|"
+    r"price|hours|today|tomorrow|yesterday|summer|winter|spring|autumn|festival|notice|"
+    r"rules|schedule|map|guide|information|toilet|restroom|push|pull|north|south|east|west|"
+    r"city|town|village|district|prefecture|ward|kingdom|empire|guild|quest|level|score|"
+    r"points|total|winner|champion|member|members|captain|coach|director|president|manager|"
+    r"teacher|doctor|report|file|case|record|log|system|error|loading|complete|start|end|"
+    r"press|button|magic|sword|castle|tower|temple|shrine|forest|mountain|river|bridge|"
+    r"gate|door|house|home|family|world|story|tale|legend|chronicle|diary|letter|message|"
+    r"note|sign|board|list|ranking|order|lineup|batting|field"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def _is_untranslated_sign_candidate(
     pl_pure: str,
     en_pure: str,
     locked_verbatim_catchphrases: Optional[Sequence[str]] = None,
 ) -> bool:
     """
-    Standard 15.0a-1 (RC-H1, Z1-pure): Detects long on-screen signs (>= 4 English alphabetic words,
-    no Polish diacritics) left verbatim in English after normalizing spaces and ASS linebreaks.
+    Standard 15.0a-1 (RC-H1, Z1-pure) + Standard 16.1f: Detects long on-screen signs
+    (>= 4 English alphabetic words, no Polish diacritics) left verbatim in English after
+    normalizing spaces and ASS linebreaks, while excluding pure ALL-CAPS/Title-Case
+    proper-name rosters lacking any translatable English common/sign word.
     """
     if not pl_pure or not en_pure:
         return False
@@ -846,9 +869,13 @@ def _is_untranslated_sign_candidate(
         return False
     if re.search(r"(?:https?://|www\.)", pl_norm, re.IGNORECASE):
         return False
-    alpha_words = re.findall(r"[A-Za-z]+", pl_norm)
+    pl_scan = re.sub(r"\\[Nn]|\r?\n", " ", pl_norm)
+    alpha_words = re.findall(r"[A-Za-z]+", pl_scan)
     if len(alpha_words) < 4 or sum(1 for w in alpha_words if len(w) >= 2) < 3:
         return False
+    if all(w[0].isupper() for w in alpha_words):
+        if not _EN_LEAK_SIGNAL_WORD_RE.search(pl_scan) and not _EN_SIGN_TRANSLATABLE_WORD_RE.search(pl_scan):
+            return False
     if locked_verbatim_catchphrases:
         pl_cp_norm = _normalize_catchphrase_key(pl_norm)
         if pl_cp_norm and any(
@@ -2884,6 +2911,7 @@ def evaluate_episode_e1(
     retry_count = 0
     pricing_net_pln: Optional[float] = None
     pricing_savings_ratio: Optional[float] = None
+    sign_detector_added_count: int = 0
     scene_discourse_turns_raw: List[Any] = []
     scene_boundaries_ms: List[int] = []
     subsystem_health_payload: Optional[Dict[str, Any]] = None
@@ -2987,6 +3015,11 @@ def evaluate_episode_e1(
                         pricing_savings_ratio = float(ps.get("savings_ratio"))
                     except (TypeError, ValueError):
                         pass
+            sde = payload.get("sign_detector_events") or []
+            if isinstance(sde, list):
+                sign_detector_added_count += sum(
+                    1 for x in sde if isinstance(x, dict) and str(x.get("text") or "").strip()
+                )
         elif stage == "profile_prepass":
             prof_p = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
             if isinstance(payload.get("glossary_provenance"), dict):
@@ -3235,17 +3268,21 @@ def evaluate_episode_e1(
     if srt_dedup_extra > 0:
         valid_expected_counts.add(expected_pl_base - srt_dedup_extra)
         valid_expected_counts.add(expected_pl_count - srt_dedup_extra)
+    if sign_detector_added_count > 0:
+        for _base_cnt in list(valid_expected_counts):
+            valid_expected_counts.add(_base_cnt + sign_detector_added_count)
     is_count_ok = len(pl_dialogues) in valid_expected_counts
     if not is_count_ok:
+        _sd_snip = f", sign_detector={sign_detector_added_count}" if sign_detector_added_count > 0 else ""
         red_flags.append(
             {
                 "code": "LINE_COUNT_MISMATCH",
                 "line_id": None,
                 "ass_idx": None,
-                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)} (clutter_dropped={dropped_clutter_count}, srt_split={srt_split_extra})",
+                "snippet": f"PL={len(pl_dialogues)} vs EN={len(en_dialogues)} (clutter_dropped={dropped_clutter_count}, srt_split={srt_split_extra}{_sd_snip})",
                 "detail": (
                     f"Dialogue event count mismatch between PL ({len(pl_dialogues)}) and "
-                    f"EN ({len(en_dialogues)}, expected={expected_pl_count} after clutter_dropped={dropped_clutter_count}, srt_split={srt_split_extra})."
+                    f"EN ({len(en_dialogues)}, expected={expected_pl_count + sign_detector_added_count} after clutter_dropped={dropped_clutter_count}, srt_split={srt_split_extra}{_sd_snip})."
                 ),
             }
         )

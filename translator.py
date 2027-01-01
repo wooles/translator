@@ -4919,6 +4919,31 @@ _GENERIC_2P_PATTERNS = (
     re.compile(r"\bthe\s+\w+(?:\s+\w+)?\s+you\s+get\b", re.IGNORECASE),
     re.compile(r"\bmakes\s+your\s+\w+", re.IGNORECASE),
     re.compile(r"\bit(?:'s|\s+is)\s+hard\s+when\s+you\b", re.IGNORECASE),
+    # Standard 16.1f: Extended gnomic/impersonal 'you' constructions
+    re.compile(
+        r"\bit(?:['’]s|\s+is|\s+has)\s+(?:gotta|got\s+to)\s+(?:hurt|suck|sting|be\s+(?:hard|tough|rough|painful))\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\bwhether\s+you(?:['’]re|\s+are)\b", re.IGNORECASE),
+    re.compile(r"\b(?:if|when|once)\s+you\s+(?:truly|really|actually|ever|just)\s+[a-z]+\b", re.IGNORECASE),
+    re.compile(r"\bsomeone(?:\s+else)?\b.{0,45}\bwhat\s+you\b", re.IGNORECASE),
+)
+
+_JP_GNOMIC_JIBUN_RE = re.compile(r"(?:自分が|\bjibun\s+ga\b)", re.IGNORECASE)
+_JP_DIRECT_2P_PRON_RE = re.compile(
+    r"(?:お前|あんた|君|あなた|貴様|てめえ|\b(?:omae|anta|kimi|anata|kisama|temee)\b)",
+    re.IGNORECASE,
+)
+_EMBEDDED_PAST_2P_PLURAL_REF_RE = re.compile(
+    r"\b(?:what|how|why|when|where|that|which|everything|all|things?)\s+"
+    r"(?:you\s+guys|you\s+all|y['’]all)\s+"
+    r"(?:said|told|did|were|had|thought|meant|wanted|asked|mentioned|talked)\b",
+    re.IGNORECASE,
+)
+_CROWD_CALLOUT_TURN_RE = re.compile(
+    r"^(?:everyone|everybody|guys|team|class|all\s+of\s+you|ladies\s+and\s+gentlemen)[,!?]"
+    r"|\b(?:listen\s+up|attention\s+everyone)\b",
+    re.IGNORECASE,
 )
 
 _NON_VOCATIVE_STARTERS = frozenset({
@@ -5157,7 +5182,12 @@ def is_generic_impersonal_you(clean_en: str, jp_audio: str = "") -> bool:
     wdd = WhisperDisambiguator.disambiguate_line(clean_en=txt, jp_audio=jp_audio or "")
     if wdd.addressee_number in ("PLURAL", "DUAL"):
         return False
-    return any(pat.search(txt) for pat in _GENERIC_2P_PATTERNS)
+    if any(pat.search(txt) for pat in _GENERIC_2P_PATTERNS):
+        return True
+    jp_s = str(jp_audio or "").strip()
+    if jp_s and _JP_GNOMIC_JIBUN_RE.search(jp_s) and not _JP_DIRECT_2P_PRON_RE.search(jp_s):
+        return True
+    return False
 
 
 def _collect_vocal_batch_speakers(events_iterable: Any, style_report: Any = None) -> set:
@@ -5299,6 +5329,9 @@ def _propagate_turn_addressee_number(
             "has_2p": _has_en_2p_or_imperative(en_txt) or (wdd.addressee_number in ("SINGULAR", "DUAL", "PLURAL")),
             "has_sg_voc": has_sg_voc,
             "has_sg_hard": bool(has_sg_voc or has_2p_sg_jp),
+            "is_embedded_plural_ref": bool(_EMBEDDED_PAST_2P_PLURAL_REF_RE.search(en_txt)),
+            "is_crowd_callout": bool(_CROWD_CALLOUT_TURN_RE.search(en_txt)),
+            "is_generic": is_generic_impersonal_you(en_txt, jp_audio=jp_txt),
         }
 
         can_continue = (
@@ -5323,8 +5356,23 @@ def _propagate_turn_addressee_number(
 
     for grp in turns:
         has_dual = any(n["num"] == "DUAL" for n in grp)
-        has_plural = any(n["num"] == "PLURAL" for n in grp)
-        if has_dual or has_plural:
+        plural_nodes = [n for n in grp if n["num"] == "PLURAL"]
+        has_plural = bool(plural_nodes)
+        has_sg_voc_in_turn = any(n["has_sg_voc"] for n in grp)
+        all_plural_embedded_only = (
+            has_plural
+            and not has_dual
+            and has_sg_voc_in_turn
+            and all(n["is_embedded_plural_ref"] and not n["is_crowd_callout"] for n in plural_nodes)
+        )
+        if all_plural_embedded_only:
+            # Standard 16.1f: Do not bleed embedded past-group 'what you guys said' across a singular-vocative turn
+            for n in grp:
+                if n["num"] == "PLURAL":
+                    result[n["oid"]] = "PLURAL"
+                elif not n["is_generic"] and (n["has_2p"] or n["has_sg_hard"]):
+                    result[n["oid"]] = "SINGULAR"
+        elif has_dual or has_plural:
             target_num = "DUAL" if has_dual else "PLURAL"
             for n in grp:
                 if n["num"] in ("DUAL", "PLURAL"):
@@ -7515,8 +7563,15 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
                         poss_only_singular.add(pos)
 
         if plural_pos and singular_pos:
+            turn_has_sg_voc = any(
+                bool(pass1_items[tp].get("vocative_lock"))
+                or _has_singular_name_vocative(str(pass1_items[tp].get("en") or ""))
+                for tp in turn_positions
+            )
             for p_pos in plural_pos:
                 p_en = str(pass1_items[p_pos].get("en") or "")
+                if turn_has_sg_voc and _EMBEDDED_PAST_2P_PLURAL_REF_RE.search(p_en):
+                    continue
                 p_has_explicit_en_pl = bool(_EN_EXPLICIT_2P_PLURAL_MARKER_DRIFT_RE.search(p_en))
                 for s_pos in singular_pos:
                     if s_pos in poss_only_singular and p_has_explicit_en_pl:
