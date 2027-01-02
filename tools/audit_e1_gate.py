@@ -5540,6 +5540,7 @@ def evaluate_episode_e1(
                 "end_ms": int(_d_ev.end),
                 "en": _d_en_clean,
                 "pl": _d_pl_raw,
+                "jp_audio": str((_d_le or {}).get("jp_audio") or ""),
                 "is_sign": _d_is_sign,
                 "is_song": bool((_d_le or {}).get("is_song")),
                 "is_internal_monologue": _d_is_mono,

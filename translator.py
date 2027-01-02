@@ -5231,6 +5231,36 @@ def _collect_vocal_batch_speakers(events_iterable: Any, style_report: Any = None
     return vocal
 
 
+def _has_explicit_jp_2p_singular(jp_text: str) -> bool:
+    """
+    Standard 16.1g: Returns True when jp_text contains an explicit Japanese 2nd-person
+    singular pronoun (anta/omae/kimi/anata/temee/kisama) without any plural/dual marker.
+    """
+    jp_l = str(jp_text or "").strip().lower()
+    if not jp_l:
+        return False
+    has_sg_pron = any(
+        WhisperDisambiguator._match_jp_token(m, jp_l)
+        for m in (
+            WhisperDisambiguator.MASC_INFORMAL_2ND_PERSON
+            + WhisperDisambiguator.EQUAL_JUNIOR_2ND_PERSON
+            + ["anata", "あなた"]
+        )
+    )
+    if not has_sg_pron:
+        return False
+    if any(
+        WhisperDisambiguator._match_jp_token(m, jp_l)
+        for m in (
+            WhisperDisambiguator.HARD_2P_PLURAL_MARKERS
+            + WhisperDisambiguator.DUAL_MARKERS
+            + ["みんな", "minna", "皆", "全員", "zen'in"]
+        )
+    ):
+        return False
+    return True
+
+
 def _propagate_turn_addressee_number(
     batch_events: List[Any],
     batch_whisper: Optional[Any] = None,
@@ -5377,7 +5407,10 @@ def _propagate_turn_addressee_number(
             for n in grp:
                 if n["num"] in ("DUAL", "PLURAL"):
                     result[n["oid"]] = n["num"]
-                elif n["has_2p"] and not n["has_sg_voc"]:
+                elif n["has_sg_hard"]:
+                    # Standard 16.1g: Never overwrite explicit singular vocative or JP 2P singular pronoun with PLURAL
+                    result[n["oid"]] = "SINGULAR"
+                elif n["has_2p"] and not n["is_generic"]:
                     result[n["oid"]] = target_num
         else:
             has_sg_hard = any(n["has_sg_hard"] for n in grp)
@@ -7575,6 +7608,16 @@ def _detect_intra_turn_2p_number_drift(pass1_items: List[Dict[str, Any]]) -> Dic
                 p_has_explicit_en_pl = bool(_EN_EXPLICIT_2P_PLURAL_MARKER_DRIFT_RE.search(p_en))
                 for s_pos in singular_pos:
                     if s_pos in poss_only_singular and p_has_explicit_en_pl:
+                        continue
+                    s_it = pass1_items[s_pos]
+                    s_jp = str(
+                        s_it.get("jp_audio")
+                        or s_it.get("audio_jp")
+                        or s_it.get("jp")
+                        or s_it.get("whisper_text")
+                        or ""
+                    )
+                    if p_has_explicit_en_pl and _has_explicit_jp_2p_singular(s_jp):
                         continue
                     drift_map.setdefault(p_pos, [])
                     if s_pos not in drift_map[p_pos]:
@@ -12146,21 +12189,56 @@ class MultimodalTranslator:
             is_generic_2p = (not is_internal_monologue) and (not is_voc) and is_generic_impersonal_you(clean_text, jp_audio=jp_audio_line)
             if not is_internal_monologue and not is_generic_2p and not is_voc:
                 if turn_num_hint in ("DUAL", "PLURAL") and not is_plural_or_dual_addr:
-                    has_male_ctx = (
-                        bool(getattr(self, "scene_has_male", False))
-                        or bool(getattr(event, "scene_has_male_participant", False))
-                        or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
-                        or line_spk_gender == "mężczyzna"
-                        or p0_spk_gram == "MASCULINE"
-                        or line_addr_cat in ("mężczyzna", "mężczyzna_dual", "grupa_mężczyzn")
+                    # Standard 16.1g: 3-state PLURAL gender classification (female_only -> grupa_kobiet,
+                    # verified male context -> grupa_mężczyzn, unknown/mixed -> grupa_mieszana)
+                    _seq_fem_only_16g = bool(
+                        active_seq is not None
+                        and bool(
+                            active_seq.get("female_only_scene", False)
+                            if isinstance(active_seq, dict)
+                            else getattr(active_seq, "female_only_scene", False)
+                        )
+                        and not bool(
+                            active_seq.get("male_only_scene", False)
+                            if isinstance(active_seq, dict)
+                            else getattr(active_seq, "male_only_scene", False)
+                        )
                     )
-                    is_fem_ctx = self._is_female_only_scene(original_idx, active_seq=active_seq, event=event) and not has_male_ctx
+                    _ver_male_spk = bool(
+                        speaker_gender_verified
+                        and (line_spk_gender == "mężczyzna" or p0_spk_gram == "MASCULINE")
+                    )
+                    _ver_male_addr = bool(
+                        line_addr_cat in ("mężczyzna", "mężczyzna_dual")
+                        and eff_tgt_conf >= 0.90
+                        and line_addr_lbl
+                        and self._is_verified_actor_gender_ssot(line_addr_lbl, allow_inline_gender_tag=False)
+                    )
+                    if _seq_fem_only_16g and not _ver_male_spk and not _ver_male_addr:
+                        has_male_ctx = False
+                        is_fem_ctx = True
+                    else:
+                        has_male_ctx = (
+                            bool(getattr(self, "scene_has_male", False))
+                            or bool(getattr(event, "scene_has_male_participant", False))
+                            or str(getattr(event, "plural_group_gender", "") or "").upper() == "VIRILE"
+                            or _ver_male_spk
+                            or _ver_male_addr
+                        )
+                        is_fem_ctx = self._is_female_only_scene(original_idx, active_seq=active_seq, event=event) and not has_male_ctx
                     if turn_num_hint == "DUAL":
                         line_addr_cat = "kobieta_dual" if is_fem_ctx else ("mężczyzna_dual" if has_male_ctx else "para_mieszana_dual")
                         line_addr_lbl = "Dwie Kobiety (Liczebnik podwójny: obie)" if is_fem_ctx else ("Dwóch Mężczyzn (Liczebnik podwójny: obaj)" if has_male_ctx else "Para Mieszana (Liczebnik zbiorowy: oboje / dwoje)")
                     else:
-                        line_addr_cat = "grupa_kobiet" if is_fem_ctx else "grupa_mężczyzn"
-                        line_addr_lbl = "Grupa Kobiet (L. mnoga niemęskoosobowa)" if is_fem_ctx else "Grupa Mężczyzn (L. mnoga męskoosobowa)"
+                        if is_fem_ctx:
+                            line_addr_cat = "grupa_kobiet"
+                            line_addr_lbl = "Grupa Kobiet (L. mnoga niemęskoosobowa)"
+                        elif has_male_ctx:
+                            line_addr_cat = "grupa_mężczyzn"
+                            line_addr_lbl = "Grupa Mężczyzn (L. mnoga męskoosobowa)"
+                        else:
+                            line_addr_cat = "grupa_mieszana"
+                            line_addr_lbl = "Grupa Mieszana (Zbiorowość/L. mnoga męskoosobowa)"
                     is_plural_or_dual_addr = True
                     eff_addr_cat = line_addr_cat
                     eff_tgt_conf = max(eff_tgt_conf, 0.95)
